@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.3 | God Rays & Sunlight Shafts Edition
+-- XandMe Wet Visual Suite v1.4 | Soft Highlights & Cinematic Focus
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -48,6 +48,9 @@ local S={
     exposure=-.04,shadowSoftness=.22,shadowLift=.57,highlightProtection=.60,
     bloomIntensity=.15,bloomSize=27,bloomThreshold=1.13,
     contrast=.14,saturation=.12,ccBrightness=0,
+    highlightSoftness=.35,shadowDetail=.50,
+    dofEnabled=false,dofFocusDistance=24,dofInFocusRadius=20,
+    dofNearIntensity=0,dofFarIntensity=.12,
     fogEnabled=true,atmosphereDensity=.32,atmosphereHaze=1.50,
     atmosphereGlare=.13,atmosphereOffset=.04,fogDistance=.52,fogTint=.45,
     sunRaysEnabled=true,sunRaysIntensity=.55,sunRaysSpread=.89,
@@ -128,7 +131,9 @@ local SAVE_FIELDS={
     "overlayDarkness","overlayExpand","maxLayers","lightingEnabled",
     "brightness","envSpecular","envDiffuse","exposure","shadowSoftness",
     "shadowLift","highlightProtection","bloomIntensity","bloomSize","bloomThreshold",
-    "contrast","saturation","ccBrightness","fogEnabled",
+    "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail",
+    "dofEnabled","dofFocusDistance","dofInFocusRadius",
+    "dofNearIntensity","dofFarIntensity","fogEnabled",
     "atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset",
     "fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread",
     "sunlightGlow",
@@ -144,6 +149,9 @@ local FIELD_RANGES={
     shadowLift={0,1},highlightProtection={0,1},
     bloomIntensity={0,.4},bloomSize={0,56},bloomThreshold={.5,2},
     contrast={0,.4},saturation={0,.4},ccBrightness={-.1,.1},
+    highlightSoftness={0,1},shadowDetail={0,1},
+    dofFocusDistance={1,200},dofInFocusRadius={0,100},
+    dofNearIntensity={0,1},dofFarIntensity={0,1},
     atmosphereDensity={0,.6},atmosphereHaze={0,3.5},
     atmosphereGlare={0,1},atmosphereOffset={-.35,.65},
     fogDistance={0,1},fogTint={0,1},sunRaysIntensity={0,1},
@@ -320,7 +328,10 @@ local function applyLighting()
     local exposure=clamp(S.exposure+profile.exposure-.20*protection,-.55,.45)
     safeSet(Lighting,"Brightness",brightness)
     safeSet(Lighting,"EnvironmentDiffuseScale",S.envDiffuse)
-    safeSet(Lighting,"EnvironmentSpecularScale",S.envSpecular)
+    -- Reduce environmental highlight strength without changing materials or maps.
+    -- This is an approximation, not a specular anti-aliasing filter.
+    local soft=S.highlightSoftness
+    safeSet(Lighting,"EnvironmentSpecularScale",clamp(S.envSpecular*(1-.35*soft),0,1))
     safeSet(Lighting,"ExposureCompensation",exposure)
     safeSet(Lighting,"GlobalShadows",true)
     safeSet(Lighting,"ShadowSoftness",S.shadowSoftness)
@@ -337,15 +348,47 @@ local function applyLighting()
     -- Sunlight glow adds restrained lens bloom, not global white haze.
     local glow=if S.sunRaysEnabled then S.sunlightGlow else 0
     bloom.Intensity=clamp(
-        S.bloomIntensity*profile.bloom*(1-protection*.24)*(1+.22*glow),0,.38)
-    bloom.Size=S.bloomSize
-    bloom.Threshold=clamp(S.bloomThreshold+.14*protection-.07*glow,.65,2)
+        S.bloomIntensity*profile.bloom*(1-protection*.24)*(1+.22*glow)
+        *(1-.22*soft),0,.38)
+    bloom.Size=clamp(S.bloomSize+18*soft,0,56)
+    bloom.Threshold=clamp(S.bloomThreshold+.14*protection-.07*glow+.04*soft,.65,2)
     local color=getEffect("ColorCorrectionEffect","XWM_Color")
     color.Enabled=true
-    color.Brightness=S.ccBrightness-.008*protection
-    color.Contrast=clamp(S.contrast+profile.contrast,0,.4)
+    -- Limit contrast-driven loss of dark texture detail. Keep the original
+    -- map lighting, shadow geometry and local lights intact.
+    color.Brightness=clamp(S.ccBrightness-.008*protection,-.1,.1)
+    color.Contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail,0,.4)
     color.Saturation=clamp(S.saturation+profile.saturation,0,.4)
     color.TintColor=profile.tint
+
+    -- Optional photographic depth of field. Never disable another
+    -- effect authored by the experience or stack on an active external DOF.
+    local focus=Lighting:FindFirstChild("XWM_DOF")
+    if focus and not focus:IsA("DepthOfFieldEffect") then focus=nil end
+    if S.dofEnabled then
+        local external=false
+        for _,parent in ipairs({Lighting,Workspace.CurrentCamera}) do
+            for _,fx in ipairs(parent:GetChildren()) do
+                if fx:IsA("DepthOfFieldEffect") and fx~=focus and fx.Enabled then
+                    external=true
+                    break
+                end
+            end
+            if external then break end
+        end
+        if external then
+            if focus then focus.Enabled=false end
+        else
+            if not focus then focus=getEffect("DepthOfFieldEffect","XWM_DOF") end
+            focus.FocusDistance=S.dofFocusDistance
+            focus.InFocusRadius=S.dofInFocusRadius
+            focus.NearIntensity=S.dofNearIntensity
+            focus.FarIntensity=S.dofFarIntensity
+            focus.Enabled=true
+        end
+    elseif focus then
+        focus.Enabled=false
+    end
 
     local at=Lighting:FindFirstChildOfClass("Atmosphere")
     if not at and S.fogEnabled then
@@ -1012,10 +1055,15 @@ slider(c,"Brightness","brightness",.5,4,"lighting")
 slider(c,"Exposure","exposure",-.5,.5,"lighting")
 slider(c,"Shadow Softness","shadowSoftness",0,1,"lighting")
 slider(c,"Shadow Lift","shadowLift",0,1,"lighting")
+slider(c,"Shadow Detail","shadowDetail",0,1,"lighting")
 slider(c,"Highlight Protection","highlightProtection",0,1,"lighting")
+slider(c,"Highlight Softness","highlightSoftness",0,1,"lighting")
 slider(c,"Environment Specular","envSpecular",0,1,"lighting")
 slider(c,"Environment Diffuse","envDiffuse",0,1,"lighting")
 slider(c,"Bloom","bloomIntensity",0,.4,"lighting")
+slider(c,"Bloom Radius","bloomSize",0,56,"lighting")
+slider(c,"Bloom Threshold","bloomThreshold",.5,2,"lighting")
+slider(c,"Color Brightness","ccBrightness",-.1,.1,"lighting")
 slider(c,"Contrast","contrast",0,.4,"lighting")
 slider(c,"Saturation","saturation",0,.4,"lighting")
 slider(c,"Terrain Water Reflection","terrainWaterReflectance",0,1,"lighting")
@@ -1024,6 +1072,19 @@ rowButton(c,"Terapkan pencahayaan",function()
     applyLighting();status="Pencahayaan diperbarui";syncControls()
 end)
 
+local focusSection=section(pages.lighting,"CAMERA / DEPTH OF FIELD")
+toggle(focusSection,"Depth of Field (DOF)","dofEnabled","lighting")
+slider(focusSection,"Focus Distance (studs)","dofFocusDistance",1,200,"lighting")
+slider(focusSection,"In-Focus Radius (studs)","dofInFocusRadius",0,100,"lighting")
+slider(focusSection,"Near Blur","dofNearIntensity",0,1,"lighting")
+slider(focusSection,"Far Blur","dofFarIntensity",0,1,"lighting")
+rowButton(focusSection,"Reset DOF",function()
+    S.dofEnabled=false
+    S.dofFocusDistance=24;S.dofInFocusRadius=20
+    S.dofNearIntensity=0;S.dofFarIntensity=.12
+    changed("lighting")
+    status="DOF kembali ke default";syncControls()
+end)
 local fogSection=section(pages.fog,"CINEMATIC ATMOSPHERE")
 toggle(fogSection,"Aktifkan kabut atmosfer","fogEnabled","fog")
 slider(fogSection,"Fog Density","atmosphereDensity",0,.6,"fog")
@@ -1351,6 +1412,6 @@ function Suite:Destroy()
 end
 showTab(S.selectedTab)
 syncControls()
-fullApply()
+if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.3] God Rays / Sunlight Shafts ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.4] Soft Highlights / DOF ready. Press F3 or V.")
