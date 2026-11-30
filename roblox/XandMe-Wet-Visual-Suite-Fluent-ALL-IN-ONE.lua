@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.4 | Soft Highlights & Cinematic Focus
+-- XandMe Wet Visual Suite v1.5 | Map Lifecycle Recovery
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -278,11 +278,23 @@ local function restoreParts()
         partOriginals[part]=nil
     end
 end
+local function dropLayer(part)
+    local layer=layers[part]
+    layers[part]=nil
+    if layer then pcall(function()layer:Destroy()end) end
+end
 local function clearLayers()
-    for part,layer in pairs(layers) do
-        if layer then pcall(function()layer:Destroy()end) end
-        layers[part]=nil
-    end
+    for part in pairs(layers) do dropLayer(part) end
+end
+local function ensureWetRoot()
+    if wetRoot.Parent==Workspace then return end
+    -- The game's map cleanup may also remove our client-only folder.
+    -- Never recreate or modify the game's own map containers.
+    clearLayers()
+    pcall(function() wetRoot:Destroy() end)
+    wetRoot=Instance.new("Folder")
+    wetRoot.Name="XWM_WetLayers_"..tostring(LocalPlayer.UserId)
+    wetRoot.Parent=Workspace
 end
 local function saveProps(obj,props,target)
     for _,key in ipairs(props) do
@@ -396,7 +408,10 @@ local function applyLighting()
         at.Name="XWM_Atmosphere"
         at.Parent=Lighting
         ownedEffects[#ownedEffects+1]=at
-    elseif at and not oldAtmosphere and at.Name~="XWM_Atmosphere" then
+    elseif at and at~=oldAtmosphere and at.Name~="XWM_Atmosphere" then
+        if oldAtmosphere and oldAtmosphere.Parent and atmosphereOriginal then
+            restoreProps(oldAtmosphere,atmosphereOriginal)
+        end
         oldAtmosphere=at
         atmosphereOriginal={}
         saveProps(at,{"Density","Offset","Color","Decay","Glare","Haze"},atmosphereOriginal)
@@ -437,7 +452,10 @@ local function applyLighting()
         rays.Name="XWM_SunRays"
         rays.Parent=Lighting
         ownedEffects[#ownedEffects+1]=rays
-    elseif rays.Name~="XWM_SunRays" and not previousSunRays then
+    elseif rays.Name~="XWM_SunRays" and rays~=previousSunRays then
+        if previousSunRays and previousSunRays.Parent and sunRaysOriginal then
+            restoreProps(previousSunRays,sunRaysOriginal)
+        end
         previousSunRays=rays
         sunRaysOriginal={}
         saveProps(rays,{"Enabled","Intensity","Spread"},sunRaysOriginal)
@@ -517,7 +535,10 @@ local function applyCharacter(model)
     if not model or not model.Parent then return end
     trackedCharacters[model]=true
     for _,v in ipairs(model:GetDescendants())do
-        if v:IsA("BasePart") then applyCharacterPart(v,model)end
+        if v:IsA("BasePart") then
+            dropLayer(v)
+            applyCharacterPart(v,model)
+        end
     end
 end
 local function scanCharacters()
@@ -581,8 +602,13 @@ local function updateLayer(source,layer)
 end
 local function applyWetPart(part)
     if not Suite.Alive or not S.enabled or not S.varnishEnabled then return end
-    if not wetCandidate(part) then return end
+    if not part:IsDescendantOf(Workspace) or not wetCandidate(part) then return end
+    ensureWetRoot()
     local layer=layers[part]
+    if layer and layer.Parent~=wetRoot then
+        dropLayer(part)
+        layer=nil
+    end
     if not layer then
         local count=0
         for _ in pairs(layers) do count+=1 end
@@ -604,10 +630,10 @@ local function applyWetPart(part)
 end
 local function refreshLayers()
     for source,layer in pairs(layers)do
-        if not S.enabled or not S.varnishEnabled or not source.Parent
-            or not wetCandidate(source) then
-            layer:Destroy()
-            layers[source]=nil
+        if not S.enabled or not S.varnishEnabled
+            or not source:IsDescendantOf(Workspace)
+            or layer.Parent~=wetRoot or not wetCandidate(source) then
+            dropLayer(source)
         else
             updateLayer(source,layer)
         end
@@ -620,8 +646,9 @@ local function scanWet()
     if S.enabled and S.varnishEnabled then
         local count=0
         for _,obj in ipairs(Workspace:GetDescendants())do
-            if not Suite.Alive then break end
-            if obj:IsA("Part") and not obj:IsDescendantOf(wetRoot) then
+            if not Suite.Alive or not S.enabled or not S.varnishEnabled then break end
+            if obj:IsA("Part") and obj:IsDescendantOf(Workspace)
+                and not obj:IsDescendantOf(wetRoot) then
                 applyWetPart(obj)
                 count+=1
                 if count%120==0 then task.wait()end
@@ -1236,6 +1263,15 @@ toggle(d,"Objek baru otomatis","autoApply","system")
 rowButton(d,"Terapkan semuanya",function()
     fullApply();syncControls()
 end)
+rowButton(d,"Refresh Map Effects",function()
+    if not S.enabled then
+        status="Suite Off - aktifkan dahulu"
+    else
+        fullApply()
+        status="Map diperbarui dengan pengaturan aktif"
+    end
+    syncControls()
+end,Color3.fromRGB(60,88,124))
 rowButton(d,"Preset Glossy",function()
     S.quality="Custom"
     S.charReflectance=.52;S.overlayReflectance=.1
@@ -1360,38 +1396,144 @@ end
 track(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera))
 watchCamera()
 
-track(Workspace.DescendantAdded:Connect(function(obj)
-    if not Suite.Alive or not S.enabled or not S.autoApply then return end
-    if obj:IsDescendantOf(wetRoot) then return end
-    if obj:IsA("BasePart") then
-        task.defer(function()
-            if not Suite.Alive or not obj.Parent then return end
-            local model=characterAncestor(obj)
-            if model then applyCharacterPart(obj,model)
-            else applyWetPart(obj)end
-        end)
-    elseif obj:IsA("Model") then
-        task.defer(function()
-            if Suite.Alive and obj.Parent and obj:FindFirstChildOfClass("Humanoid")then
-                applyCharacter(obj)
+-- Map streaming and replacement lifecycle. No per-frame full-map scan and
+-- no property-change loop that fights the experience's own lighting scripts.
+local pendingMapParts={}
+local queueRunning=false
+local recoveryScheduled=false
+local lastRecovery=-math.huge
+local lastMapRemoval=-math.huge
+local removedMapParts=0
+local addedMapParts=0
+local mapRootRemoved=false
+local function autoActive()
+    return Suite.Alive and S.enabled and S.autoApply
+end
+local function queueMapPart(obj)
+    if not autoActive() then return end
+    pendingMapParts[obj]=true
+    if queueRunning then return end
+    queueRunning=true
+    task.defer(function()
+        while autoActive() and next(pendingMapParts) do
+            for _=1,96 do
+                local item=next(pendingMapParts)
+                if not item then break end
+                pendingMapParts[item]=nil
+                if item:IsDescendantOf(Workspace) and not item:IsDescendantOf(wetRoot) then
+                    if item:IsA("Humanoid") then
+                        local model=item.Parent
+                        if model and model:IsA("Model") then applyCharacter(model) end
+                    elseif item:IsA("BasePart") then
+                        local model=characterAncestor(item)
+                        if model then
+                            trackedCharacters[model]=true
+                            dropLayer(item)
+                            applyCharacterPart(item,model)
+                        else
+                            applyWetPart(item)
+                        end
+                    end
+                end
             end
-        end)
+            if next(pendingMapParts) then task.wait() end
+        end
+        table.clear(pendingMapParts)
+        queueRunning=false
+    end)
+end
+local function scheduleMapRecovery()
+    if not autoActive() or recoveryScheduled or os.clock()-lastRecovery<5 then return end
+    recoveryScheduled=true
+    task.delay(1,function()
+        recoveryScheduled=false
+        if not autoActive() then return end
+        lastRecovery=os.clock()
+        -- Keep current settings; only recover missing suite effects. Do not
+        -- repeatedly overwrite lighting values that the game changes.
+        if S.lightingEnabled and (
+            not Lighting:FindFirstChild("XWM_Bloom")
+            or not Lighting:FindFirstChild("XWM_Color")
+            or (S.fogEnabled and not Lighting:FindFirstChildOfClass("Atmosphere"))
+            or (S.sunRaysEnabled and not Lighting:FindFirstChildOfClass("SunRaysEffect"))
+        ) then
+            for i=#ownedEffects,1,-1 do
+                if not ownedEffects[i].Parent then table.remove(ownedEffects,i) end
+            end
+            applyLighting()
+        end
+        refreshLayers()
+        scanCharacters()
+        task.spawn(scanWet)
+        status="Map reload: efek aktif dipulihkan"
+        syncControls()
+    end)
+end
+track(Workspace.DescendantRemoving:Connect(function(obj)
+    if obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
+    pendingMapParts[obj]=nil
+    if obj:IsA("BasePart") then
+        -- The event runs before removal. Release the layer slot immediately,
+        -- then destroy only our separate overlay outside the signal.
+        local layer=layers[obj]
+        layers[obj]=nil
+        local original=partOriginals[obj]
+        if layer or original then
+            task.defer(function()
+                if layer then pcall(function() layer:Destroy() end) end
+                if original and partOriginals[obj]==original
+                    and not obj:IsDescendantOf(Workspace) then
+                    safeSet(obj,"Material",original.Material)
+                    safeSet(obj,"Reflectance",original.Reflectance)
+                    partOriginals[obj]=nil
+                end
+            end)
+        end
+        if autoActive() and obj.Anchored and not characterAncestor(obj) then
+            if os.clock()-lastMapRemoval>15 then
+                removedMapParts=0;addedMapParts=0;mapRootRemoved=false
+            end
+            removedMapParts+=1
+            lastMapRemoval=os.clock()
+        end
+    elseif obj:IsA("Model") or obj:IsA("Folder") then
+        trackedCharacters[obj]=nil
+        if autoActive() and obj.Parent==Workspace
+            and not (obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid")) then
+            if os.clock()-lastMapRemoval>15 then removedMapParts=0;addedMapParts=0 end
+            mapRootRemoved=true
+            lastMapRemoval=os.clock()
+        end
     end
 end))
-track(Players.PlayerAdded:Connect(function(player)
-    track(player.CharacterAdded:Connect(function(ch)
-        task.delay(.35,function()
-            if Suite.Alive and ch.Parent then applyCharacter(ch)end
-        end)
-    end))
+track(Workspace.DescendantAdded:Connect(function(obj)
+    if not autoActive() or obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
+    if obj:IsA("BasePart") or obj:IsA("Humanoid") then queueMapPart(obj) end
+    if obj:IsA("BasePart") and obj.Anchored and os.clock()-lastMapRemoval<=15 then
+        addedMapParts+=1
+        if mapRootRemoved or (removedMapParts>=32 and addedMapParts>=24) then
+            scheduleMapRecovery()
+            mapRootRemoved=false;removedMapParts=0;addedMapParts=0
+        end
+    end
 end))
-for _,player in ipairs(Players:GetPlayers())do
-    track(player.CharacterAdded:Connect(function(ch)
+local characterConnections={}
+local function watchPlayer(player)
+    if characterConnections[player] then return end
+    characterConnections[player]=player.CharacterAdded:Connect(function(ch)
         task.delay(.35,function()
-            if Suite.Alive and ch.Parent then applyCharacter(ch)end
+            if not autoActive() or not ch:IsDescendantOf(Workspace) then return end
+            applyCharacter(ch)
+            if player==LocalPlayer then scheduleMapRecovery() end
         end)
-    end))
+    end)
 end
+track(Players.PlayerAdded:Connect(watchPlayer))
+track(Players.PlayerRemoving:Connect(function(player)
+    local connection=characterConnections[player]
+    if connection then connection:Disconnect();characterConnections[player]=nil end
+end))
+for _,player in ipairs(Players:GetPlayers()) do watchPlayer(player) end
 
 function Suite:Restore()
     restoreAll()
@@ -1400,6 +1542,9 @@ end
 function Suite:Destroy()
     if not self.Alive then return end
     self.Alive=false
+    table.clear(pendingMapParts)
+    for _,conn in pairs(characterConnections) do conn:Disconnect() end
+    table.clear(characterConnections)
     for _,conn in ipairs(connections)do pcall(function()conn:Disconnect()end)end
     table.clear(connections)
     if cameraConn then pcall(function()cameraConn:Disconnect()end)end
@@ -1414,4 +1559,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.4] Soft Highlights / DOF ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.5] Map recovery ready. Press F3 or V.")
