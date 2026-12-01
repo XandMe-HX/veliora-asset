@@ -46,7 +46,7 @@ local FIELD_RANGES={
 
 local qualities={Balanced=true,Ultra=true,["High Ultra"]=true,Max=true,Off=true,Custom=true}
 local modes={Auto=true,Day=true,["Golden Hour"]=true,Sunset=true,Dusk=true,Night=true,["Neon Night"]=true,Cinematic=true,Realistic=true}
-local uiDefaults={theme="Noir Native",opacity=100,glass=70,glow=35,border=50,round=18,scale=100,animations=true,speed=100,rememberTheme=true}
+local uiDefaults={theme="Noir Native",opacity=100,glass=70,glow=35,border=50,round=18,scale=100,animations=true,speed=100,rememberTheme=true,reducedMotion=false,sound=false}
 local uiRanges={opacity={40,100},glass={0,100},glow={0,100},border={0,100},round={8,24},scale={70,130},speed={0,200}}
 local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.huge end
 function Schema.Name(v)
