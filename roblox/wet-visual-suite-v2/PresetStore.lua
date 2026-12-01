@@ -5,9 +5,9 @@ local Schema=require(folder:WaitForChild("StorageSchema"))
 local Store={}
 Store.__index=Store
 local validators={presets=Schema.Presets,ui=Schema.Preferences}
-function Store.new()
+function Store.new(sessionOnly)
     local self=setmetatable({data={presets=Schema.Empty(),ui=Schema.Preferences({})},rev={},mode={},busy=false},Store)
-    self.remote=folder:WaitForChild("Storage",3)
+    self.remote=not sessionOnly and folder:WaitForChild("Storage",3) or nil
     for _,section in ipairs({"presets","ui"}) do
         self.mode[section]="Session only"
         if self.remote and self.remote:IsA("RemoteFunction") then
@@ -75,7 +75,9 @@ function Store:Duplicate(slot)
     if not entry then return false,"Empty slot" end
     for i=1,5 do
         if not data.slots[tostring(i)] then
-            data.slots[tostring(i)]={name=Schema.Name(entry.name.." Copy"),data=Schema.Visual(entry.data,false)}
+            local endPos=utf8.offset(entry.name,28)
+            local stem=endPos and entry.name:sub(1,endPos-1) or entry.name
+            data.slots[tostring(i)]={name=Schema.Name(stem.." Copy"),data=Schema.Visual(entry.data,false)}
             data.selectedSlot=i
             return self:_save("presets",data)
         end
