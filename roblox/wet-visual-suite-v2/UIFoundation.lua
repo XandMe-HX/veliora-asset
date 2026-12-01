@@ -1,6 +1,7 @@
--- Wet Visual Suite v2.0 / STEP 8.2
+-- Wet Visual Suite v2.0 / STEP 8.3
 -- Native Roblox Studio client UI foundation. No visual-engine side effects.
 -- ModuleScript: require it from a LocalScript in an experience you own.
+local ThemeManager = require(script.Parent:WaitForChild("ThemeManager"))
 local Foundation = {}
 Foundation.__index = Foundation
 
@@ -68,7 +69,7 @@ local function tabsFor(name)
     return {"General", "Advanced"}
 end
 
-function Foundation.new(parent)
+function Foundation.new(parent, preferences)
     assert(typeof(parent) == "Instance" and parent:IsA("PlayerGui"),
         "UIFoundation.new expects a PlayerGui")
     local self = setmetatable({
@@ -76,6 +77,7 @@ function Foundation.new(parent)
         _page = "Overview", _pages = {}, _order = {},
         _connections = {}, _nav = {}, _tabs = {}, _selectedTabs = {},
     }, Foundation)
+    self.Theme = ThemeManager.new(preferences)
     self.Gui = make("ScreenGui", nil, "WetVisualSuiteV2Foundation", {
         ResetOnSpawn = false, IgnoreGuiInset = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -90,6 +92,10 @@ function Foundation.new(parent)
         MaxSize = Vector2.new(960,620),
     })
     corner(self.Window, 18)
+    self.WindowStroke = make("UIStroke", self.Window, "ThemeBorder", {
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Thickness = 1,
+    })
+    self.WindowScale = make("UIScale", self.Window, "ThemeScale", {Scale=1})
     self.Sidebar = make("Frame", self.Window, "Sidebar", {
         Size = UDim2.new(0,210,1,0),
         BackgroundColor3 = COLORS.sidebar, BorderSizePixel = 0,
@@ -124,8 +130,12 @@ function Foundation.new(parent)
         BorderSizePixel = 0,
     })
     self.Crumb = label(self.Topbar, "Breadcrumb", "Wet Visual Suite / Overview", 12, {
-        Size = UDim2.new(1,-60,1,0), Position = UDim2.fromOffset(16,0),
+        Size = UDim2.new(1,-128,1,0), Position = UDim2.fromOffset(16,0),
         TextColor3 = COLORS.muted,
+    })
+    self.ThemeButton = button(self.Topbar, "Theme", "Theme", {
+        AnchorPoint = Vector2.new(1,.5), Position = UDim2.new(1,-48,.5,0),
+        Size = UDim2.fromOffset(64,30), TextSize=11,
     })
     local close = button(self.Topbar, "Close", "X", {
         AnchorPoint = Vector2.new(1,.5), Position = UDim2.new(1,-12,.5,0),
@@ -193,14 +203,112 @@ function Foundation.new(parent)
             end)
         end
     end
+    self.CloseButton = close
+    connect(self, self.ThemeButton.Activated, function()
+        self:SetTheme(self:GetTheme()=="Noir Native" and "Aurora Glass" or "Noir Native")
+    end)
     connect(self, close.Activated, function() self:SetOpen(false) end)
     connect(self, self.Launcher.Activated, function() self:SetOpen(true) end)
     connect(self, self.CollapseButton.Activated, function()
         self:SetCollapsed(not self._collapsed)
     end)
+    self:_registerTheme()
+    self:_buildThemePicker()
     self:_refresh()
     self.Gui.Parent = parent
     return self
+end
+
+
+-- Semantic bindings keep active states correct after a theme change.
+function Foundation:_registerTheme()
+    local theme = self.Theme
+    local function surface(role)
+        return function(_,_,manager) return manager:SurfaceTransparency(role) end
+    end
+    local function register(object, spec) theme:Register(object,spec) end
+    register(self.Window,{
+        BackgroundColor3="window",
+        BackgroundTransparency=surface("window"),
+    })
+    register(self.Window.Corner,{
+        CornerRadius=function(_,p) return UDim.new(0,p.round) end,
+    })
+    register(self.WindowStroke,{
+        Color=function(tokens,p,manager) return manager:IsAurora() and tokens.border:Lerp(tokens.glow,p.glow/100) or tokens.border end,
+        Transparency=function(_,p,manager)
+            local amount=p.border/100
+            if manager:IsAurora() then amount=math.max(amount,p.glow/100*.35) end
+            return 1-amount
+        end,
+        Thickness=function(_,p,manager) return manager:IsAurora() and (1+2*p.glow/100) or 1 end,
+    })
+    -- The requested scale is capped by available space in STEP 8.8.
+    -- Until then retain the responsive foundation size, avoiding clipping.
+    register(self.Sidebar,{BackgroundColor3="sidebar",BackgroundTransparency=surface("sidebar")})
+    register(self.Topbar,{BackgroundColor3="sidebar",BackgroundTransparency=surface("sidebar")})
+    for _, item in ipairs({self.Brand,self.Title}) do register(item,{TextColor3="text"}) end
+    for _, item in ipairs({self.Version,self.Crumb,self.Description,self.Status}) do register(item,{TextColor3="muted"}) end
+    for _, item in ipairs({self.CollapseButton,self.CloseButton,self.ThemeButton,self.Launcher}) do
+        register(item,{BackgroundColor3="surface",TextColor3="text",BackgroundTransparency=surface("surface")})
+    end
+    local nav=self.Sidebar.Navigation
+    register(nav,{ScrollBarImageColor3="scrollbar"})
+    for page,item in pairs(self._nav) do
+        local key=page
+        register(item,{
+            BackgroundColor3=function(t) return self._page==key and t.selected or t.sidebar end,
+            TextColor3=function(t) return self._page==key and t.text or t.muted end,
+            BackgroundTransparency=surface("sidebar"),
+        })
+    end
+    for item, info in pairs(self._tabs) do
+        local key,tab=info.page,info.tab
+        local function active() return self._page==key and self._selectedTabs[key]==tab end
+        register(item,{
+            BackgroundColor3=function(t) return active() and t.accent or t.surface end,
+            TextColor3=function(t) return active() and t.ink or t.text end,
+            BackgroundTransparency=function(_,_,manager) return active() and 0 or manager:SurfaceTransparency("surface") end,
+        })
+    end
+    for _,record in pairs(self._pages) do
+        for _,view in pairs(record.views) do register(view,{ScrollBarImageColor3="scrollbar"}) end
+    end
+end
+
+-- Only real theme actions are shown at this stage. Remaining appearance
+-- controls will use the same preference API when reusable components arrive.
+function Foundation:_buildThemePicker()
+    local view=self:GetContent("Settings","Appearance")
+    local title=label(view,"ThemeTitle","Choose appearance",16,{
+        Size=UDim2.new(1,-8,0,28), LayoutOrder=1,
+        Font=Enum.Font.GothamMedium,
+    })
+    self.Theme:Register(title,{TextColor3="text"})
+    for index,name in ipairs({"Noir Native","Aurora Glass"}) do
+        local key=name
+        local choice=button(view,"Theme_"..index,key,{
+            Size=UDim2.new(1,-8,0,40),LayoutOrder=index+1,
+        })
+        self.Theme:Register(choice,{
+            BackgroundColor3=function(t) return self:GetTheme()==key and t.accent or t.surface end,
+            TextColor3=function(t) return self:GetTheme()==key and t.ink or t.text end,
+        })
+        connect(self,choice.Activated,function() self:SetTheme(key) end)
+    end
+end
+
+function Foundation:GetTheme() return self.Theme:GetTheme() end
+function Foundation:SetTheme(name,animate)
+    if not self._alive then return false end
+    return self.Theme:SetTheme(name,animate)
+end
+function Foundation:SetThemePreference(key,value,animate)
+    if not self._alive then return false end
+    return self.Theme:SetPreference(key,value,animate)
+end
+function Foundation:ExportThemePreferences()
+    return self.Theme:ExportPreferences()
 end
 
 function Foundation:_refresh()
@@ -211,18 +319,14 @@ function Foundation:_refresh()
     self.Description.Text = self._pages[name].description
     for page, record in pairs(self._pages) do
         local active = page == name
-        self._nav[page].BackgroundColor3 = active and COLORS.selected or COLORS.sidebar
-        self._nav[page].TextColor3 = active and COLORS.text or COLORS.muted
         for tab, view in pairs(record.views) do
             view.Visible = active and tab == selectedTab
         end
     end
     for item, info in pairs(self._tabs) do
         item.Visible = info.page == name
-        local selected = item.Visible and info.tab == selectedTab
-        item.BackgroundColor3 = selected and COLORS.text or COLORS.surface
-        item.TextColor3 = selected and COLORS.window or COLORS.text
     end
+    self.Theme:Apply(false)
 end
 
 function Foundation:GetPages() return table.clone(self._order) end
@@ -280,6 +384,7 @@ function Foundation:Destroy()
     self._alive = false
     for _, connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
+    self.Theme:Destroy()
     self.Gui:Destroy()
     table.clear(self._pages)
     table.clear(self._nav)
