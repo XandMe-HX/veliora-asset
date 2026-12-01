@@ -3,6 +3,8 @@ return function(parent)
     local Engine=require(script.Parent.VisualEngineStudio)
     local Foundation=require(script.Parent.UIFoundation)
     local Pages=require(script.Parent.VisualPages)
+    local Lighting=game:GetService("Lighting")
+    local originalClock=Lighting.ClockTime
     local engine=Engine.new()
     local ui=Foundation.new(parent)
     local pages
@@ -30,7 +32,6 @@ return function(parent)
         assert(engine:Get("mode")==snap.mode)
         assert(engine:Set("enabled",true))
         assert(engine:Get("enabled"))
-        local Lighting=game:GetService("Lighting")
         assert(engine:Set("quality","Off"))
         Lighting.ClockTime=9
         assert(engine:Set("enabled",true))
@@ -45,6 +46,7 @@ return function(parent)
     if pages then pages:Destroy() end
     ui:Destroy()
     engine:Destroy()
+    Lighting.ClockTime=originalClock
     if not ok then error(err,0) end
     print("[WVS] Studio page integration smoke tests passed")
 end
