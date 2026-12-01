@@ -19,6 +19,8 @@ is intentionally Studio-only. Do not install the old v1.7 LocalScript alongside 
     - VisualPages (ModuleScript)
     - ThemeManager (ModuleScript)
     - Components (ModuleScript)
+      - UIClick (optional Sound, use an audio asset you own or have permission to use)
+    - MotionController (ModuleScript)
     - PresetStore (ModuleScript)
     - PresetPanel (ModuleScript)
 
@@ -68,3 +70,9 @@ writes, and a rejected conflicting legacy import.
 References:
 - https://create.roblox.com/docs/cloud-services/data-stores
 - https://create.roblox.com/docs/scripting/security/client-server-boundary
+
+## STEP 8.7 motion testing
+
+F3 opens/closes the window when no TextBox is focused, the input is not consumed and no modal is active. Reduced Motion or animation speed zero completes transitions immediately. Sound Feedback defaults Off; it plays only if the developer supplies the optional UIClick Sound template. The main window uses scale motion rather than a full CanvasGroup fade to avoid large offscreen textures. Drag, resize and position persistence are STEP 8.8.
+
+Run the MotionController.spec ModuleScript from a temporary LocalScript with PlayerGui to test rapid reversals and cleanup. Actual runtime verification is still required.
