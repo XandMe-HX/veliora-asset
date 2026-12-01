@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.5 | Map Lifecycle Recovery
+-- XandMe Wet Visual Suite v1.6 | Cinematic Shadow Tone
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -48,7 +48,7 @@ local S={
     exposure=-.04,shadowSoftness=.22,shadowLift=.57,highlightProtection=.60,
     bloomIntensity=.15,bloomSize=27,bloomThreshold=1.13,
     contrast=.14,saturation=.12,ccBrightness=0,
-    highlightSoftness=.35,shadowDetail=.50,
+    highlightSoftness=.35,shadowDetail=.50,shadowTone=.35,
     dofEnabled=false,dofFocusDistance=24,dofInFocusRadius=20,
     dofNearIntensity=0,dofFarIntensity=.12,
     fogEnabled=true,atmosphereDensity=.32,atmosphereHaze=1.50,
@@ -131,7 +131,7 @@ local SAVE_FIELDS={
     "overlayDarkness","overlayExpand","maxLayers","lightingEnabled",
     "brightness","envSpecular","envDiffuse","exposure","shadowSoftness",
     "shadowLift","highlightProtection","bloomIntensity","bloomSize","bloomThreshold",
-    "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail",
+    "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail","shadowTone",
     "dofEnabled","dofFocusDistance","dofInFocusRadius",
     "dofNearIntensity","dofFarIntensity","fogEnabled",
     "atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset",
@@ -149,7 +149,7 @@ local FIELD_RANGES={
     shadowLift={0,1},highlightProtection={0,1},
     bloomIntensity={0,.4},bloomSize={0,56},bloomThreshold={.5,2},
     contrast={0,.4},saturation={0,.4},ccBrightness={-.1,.1},
-    highlightSoftness={0,1},shadowDetail={0,1},
+    highlightSoftness={0,1},shadowDetail={0,1},shadowTone={0,1},
     dofFocusDistance={1,200},dofInFocusRadius={0,100},
     dofNearIntensity={0,1},dofFarIntensity={0,1},
     atmosphereDensity={0,.6},atmosphereHaze={0,3.5},
@@ -368,8 +368,11 @@ local function applyLighting()
     color.Enabled=true
     -- Limit contrast-driven loss of dark texture detail. Keep the original
     -- map lighting, shadow geometry and local lights intact.
-    color.Brightness=clamp(S.ccBrightness-.008*protection,-.1,.1)
-    color.Contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail,0,.4)
+    -- Gentle global color grading, not a light sensor or a shadow-only HDR curve.
+    -- Preserve authored local lights; do not add light sources or disable shadows.
+    local tone=clamp(S.shadowTone,0,1)
+    color.Brightness=clamp(S.ccBrightness-.008*protection+.035*tone,-.1,.1)
+    color.Contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail-.10*tone,-.07,.4)
     color.Saturation=clamp(S.saturation+profile.saturation,0,.4)
     color.TintColor=profile.tint
 
@@ -1083,6 +1086,15 @@ slider(c,"Exposure","exposure",-.5,.5,"lighting")
 slider(c,"Shadow Softness","shadowSoftness",0,1,"lighting")
 slider(c,"Shadow Lift","shadowLift",0,1,"lighting")
 slider(c,"Shadow Detail","shadowDetail",0,1,"lighting")
+slider(c,"Cinematic Shadow Tone","shadowTone",0,1,"lighting")
+rowButton(c,"Soft Cinematic Shadows",function()
+    S.shadowTone=.60
+    S.shadowDetail=.70
+    S.contrast=.15
+    S.ccBrightness=0
+    changed("lighting")
+    status="Soft cinematic grading";syncControls()
+end,Color3.fromRGB(60,88,124))
 slider(c,"Highlight Protection","highlightProtection",0,1,"lighting")
 slider(c,"Highlight Softness","highlightSoftness",0,1,"lighting")
 slider(c,"Environment Specular","envSpecular",0,1,"lighting")
@@ -1559,4 +1571,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.5] Map recovery ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.6] Cinematic Shadow Tone ready. Press F3 or V.")
