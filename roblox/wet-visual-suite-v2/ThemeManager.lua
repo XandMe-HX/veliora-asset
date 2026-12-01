@@ -23,10 +23,12 @@ local DEFAULTS = {
     theme="Noir Native", opacity=100, glass=70, glow=35, border=50,
     round=18, scale=100, animations=true, speed=100, rememberTheme=true,
     reducedMotion=false, sound=false,
+    rememberWindow=true,snapLauncher=true,windowX=.5,windowY=.5,windowW=960,windowH=620,launcherX=1,launcherY=.5,
 }
 local RANGES = {
     opacity={40,100}, glass={0,100}, glow={0,100}, border={0,100},
     round={8,24}, scale={70,130}, speed={0,200},
+    windowX={0,1},windowY={0,1},windowW={340,1600},windowH={280,1000},launcherX={0,1},launcherY={0,1},
 }
 local function valid(key, value)
     if key=="theme" then
@@ -50,6 +52,7 @@ function Manager.new(preferences)
         end
     end
     if not p.rememberTheme then p.theme=DEFAULTS.theme end
+    if not p.rememberWindow then for _,k in ipairs({"windowX","windowY","windowW","windowH"}) do p[k]=DEFAULTS[k] end end
     return setmetatable({_alive=true,_prefs=p,_registry={},_tweens={}},Manager)
 end
 function Manager:GetTheme() return self._prefs.theme end
@@ -58,6 +61,7 @@ function Manager:GetPreferences() return table.clone(self._prefs) end
 function Manager:ExportPreferences()
     local out=self:GetPreferences()
     if not out.rememberTheme then out.theme=DEFAULTS.theme end
+    if not out.rememberWindow then for _,k in ipairs({"windowX","windowY","windowW","windowH"}) do out[k]=DEFAULTS[k] end end
     return out
 end
 function Manager:IsAurora() return self:GetTheme()=="Aurora Glass" end
@@ -144,6 +148,19 @@ function Manager:SetPreference(key,value,animate)
     if result==nil then return false end
     self._prefs[key]=result
     return self:Apply(animate==true)
+end
+function Manager:SetGeometry(values)
+    if not self._alive or type(values)~="table" then return false end
+    local clean={}
+    local keys={windowX=true,windowY=true,windowW=true,windowH=true,launcherX=true,launcherY=true}
+    for k,v in pairs(values) do
+        if not keys[k] then return false end
+        local n=valid(k,v)
+        if n==nil then return false end
+        clean[k]=n
+    end
+    for k,v in pairs(clean) do self._prefs[k]=v end
+    return true
 end
 function Manager:Destroy()
     if not self._alive then return end
