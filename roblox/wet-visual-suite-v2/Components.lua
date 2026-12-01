@@ -101,6 +101,7 @@ function C:_sound()
 end
 function C:HasModal() return self._modal~=nil end
 function C:DismissTransient()
+    self:_endDrag(false)
     if self._dropdown then self._dropdown:SetExpanded(false,true) end
     for h in pairs(self._handles) do
         if h._hideTooltip then h._hideTooltip() end
@@ -220,7 +221,10 @@ function C:_endDrag(commit)
     if not d then return end
     self._drag=nil
     if d.scroll and d.scroll.Parent then d.scroll.ScrollingEnabled=d.wasScrolling end
-    if commit and d.handle._alive then invoke(d.commit,d.handle:GetValue()) end
+    if d.handle._alive then
+        if commit then invoke(d.commit,d.handle:GetValue())
+        elseif d.rollback then d.handle:SetValue(d.startValue,true) end
+    end
 end
 function C:Slider(parent,opts)
     local min,max,step=opts.min,opts.max,opts.step or .01
@@ -258,7 +262,8 @@ function C:Slider(parent,opts)
     function h:GetValue() return value end
     function h:SetValue(n,silent)
         if not self._alive or disabled then return false end
-        n=normalize(n);if n==nil then return false end
+        if not finite(n) then return false end
+        n=silent and math.clamp(n,min,max) or normalize(n)
         local changed=n~=value;value=n;draw()
         if changed and not silent then invoke(opts.onChange,value) end
         return true
@@ -268,8 +273,8 @@ function C:Slider(parent,opts)
         return false
     end
     function h:SetDisabled(v)
+        if v==true and owner._drag and owner._drag.handle==self then owner:_endDrag(false) end
         disabled=v==true
-        if disabled and owner._drag and owner._drag.handle==self then owner:_endDrag(false) end
         hit.Selectable=not disabled;hit.Active=not disabled;input.TextEditable=not disabled
         reset.Active=not disabled;reset.Selectable=not disabled
         self:Refresh(fill);self:Refresh(thumb);self:Refresh(reset)
@@ -290,7 +295,7 @@ function C:Slider(parent,opts)
         local touch=i.UserInputType==Enum.UserInputType.Touch
         if not touch and i.UserInputType~=Enum.UserInputType.MouseButton1 then return end
         local scroll=root:FindFirstAncestorWhichIsA("ScrollingFrame")
-        owner._drag={handle=h,input=i,touch=touch,update=update,commit=opts.onCommit,scroll=scroll,wasScrolling=scroll and scroll.ScrollingEnabled}
+        owner._drag={handle=h,input=i,touch=touch,update=update,commit=opts.onCommit,rollback=opts.onCommit~=nil and opts.onChange==nil,startValue=value,scroll=scroll,wasScrolling=scroll and scroll.ScrollingEnabled}
         if scroll then scroll.ScrollingEnabled=false end
         update(i.Position.X)
     end)
