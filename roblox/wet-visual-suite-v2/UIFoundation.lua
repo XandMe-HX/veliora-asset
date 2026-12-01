@@ -339,11 +339,12 @@ function Foundation:_syncAppearance()
         local disabled=((key=="glass" or key=="glow") and p.theme~="Aurora Glass")
             or (key=="speed" and not p.animations)
         -- Temporarily enable only if needed to sync a disabled control.
-        if self._appearanceDisabled and self._appearanceDisabled[key] and control:GetValue()~=p[key] then
+        self._appearanceDisabled=self._appearanceDisabled or {}
+        if self._appearanceDisabled[key] and control:GetValue()~=p[key] then
             control:SetDisabled(false)
+            self._appearanceDisabled[key]=false
         end
         if control:GetValue()~=p[key] then control:SetValue(p[key],true) end
-        self._appearanceDisabled=self._appearanceDisabled or {}
         if self._appearanceDisabled[key]~=disabled then
             control:SetDisabled(disabled)
             self._appearanceDisabled[key]=disabled
