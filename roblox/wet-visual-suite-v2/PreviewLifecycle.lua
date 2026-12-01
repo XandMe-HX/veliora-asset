@@ -40,6 +40,7 @@ function Lifecycle:Mount(state)
             self.Panel.selected=state.selectedSlot
             self.Panel:Refresh(true)
         end
+        if state and state.preferencesDirty then self.Panel:QueueUI() end
         local ui=self.UI
         table.insert(self._connections,ui.Gui.Destroying:Connect(function() self:_request(ui) end))
         table.insert(self._connections,ui.Gui.AncestryChanged:Connect(function()
@@ -53,7 +54,10 @@ function Lifecycle:_request(ui)
     if not self._alive or self._pending or self.UI~=ui then return end
     self._pending=true
     local state=ui:CaptureUIState()
-    if self.Panel then state.selectedSlot=self.Panel.selected end
+    if self.Panel then
+        state.selectedSlot=self.Panel.selected
+        state.preferencesDirty=self.Panel._dirty
+    end
     task.defer(function()
         if not self._alive then return end
         self:_unmount()
