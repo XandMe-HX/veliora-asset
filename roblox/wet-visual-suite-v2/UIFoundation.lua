@@ -3,6 +3,8 @@
 -- ModuleScript: require it from a LocalScript in an experience you own.
 local ThemeManager = require(script.Parent:WaitForChild("ThemeManager"))
 local Components = require(script.Parent:WaitForChild("Components"))
+local UIS=game:GetService("UserInputService")
+local MotionController=require(script.Parent:WaitForChild("MotionController"))
 local Foundation = {}
 Foundation.__index = Foundation
 
@@ -83,7 +85,8 @@ function Foundation.new(parent, preferences)
         ResetOnSpawn = false, IgnoreGuiInset = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     })
-    self.Components = Components.new(self.Theme,self.Gui)
+    self.Motion=MotionController.new(self.Theme)
+    self.Components = Components.new(self.Theme,self.Gui,self.Motion)
     self._appearanceControls = {}
     self._navIcons = {}
     self._navLabels = {}
@@ -199,7 +202,7 @@ function Foundation.new(parent, preferences)
             return self._page==key and t.text or t.muted
         end})
         self._nav[name] = navButton
-        connect(self, navButton.Activated, function() self:SetPage(name) end)
+        connect(self, navButton.Activated, function() self:SetPage(name,true) end)
         for tabIndex, tabName in ipairs(tabNames) do
             local view = make("ScrollingFrame", self.Body, name .. "_" .. tabName, {
                 Size = UDim2.fromScale(1,1), BackgroundTransparency = 1,
@@ -218,7 +221,7 @@ function Foundation.new(parent, preferences)
             record.views[tabName] = view
             self._tabs[tabButton] = {page = name, tab = tabName}
             connect(self, tabButton.Activated, function()
-                if self._page == name then self:SetTab(tabName) end
+                if self._page == name then self:SetTab(tabName,true) end
             end)
         end
     end
@@ -226,10 +229,13 @@ function Foundation.new(parent, preferences)
     connect(self, self.ThemeButton.Activated, function()
         self:SetTheme(self:GetTheme()=="Noir Native" and "Aurora Glass" or "Noir Native")
     end)
-    connect(self, close.Activated, function() self:SetOpen(false) end)
-    connect(self, self.Launcher.Activated, function() self:SetOpen(true) end)
+    connect(self, close.Activated, function() self:SetOpen(false,true) end)
+    connect(self, self.Launcher.Activated, function() self:SetOpen(true,true) end)
+    connect(self, UIS.InputBegan, function(input,processed)
+        self:HandleShortcut(input.KeyCode,processed,UIS:GetFocusedTextBox()~=nil)
+    end)
     connect(self, self.CollapseButton.Activated, function()
-        self:SetCollapsed(not self._collapsed)
+        self:SetCollapsed(not self._collapsed,true)
     end)
     self:_registerTheme()
     self:_buildThemePicker()
@@ -324,12 +330,19 @@ function Foundation:_buildThemePicker()
     })
     self._appearanceControls.rememberTheme=remember
     local interface=self:GetContent("Settings","Interface")
-    local motion=self.Components:SectionCard(interface,"Motion","Controls theme transition motion. Other motion is added in STEP 8.7.")
+    local motion=self.Components:SectionCard(interface,"Motion","Smooth Premium motion. Reduced Motion disables interface transitions.")
     self._appearanceControls.animations=self.Components:Toggle(motion.Content,{
         label="Enable Animations",default=prefs.animations,
         onChange=function(value) self:SetThemePreference("animations",value,false) end,
     })
     slider(motion.Content,"speed","Animation Speed (%)",0,200,10)
+    for _,entry in ipairs({{"reducedMotion","Reduced Motion"},{"sound","Sound Feedback (requires local UI sound)"}}) do
+        local key=entry[1]
+        self._appearanceControls[key]=self.Components:Toggle(motion.Content,{
+            label=entry[2],default=prefs[key],
+            onChange=function(value) self:SetThemePreference(key,value,false) end,
+        })
+    end
     self:_syncAppearance()
 end
 function Foundation:_syncAppearance()
@@ -337,7 +350,7 @@ function Foundation:_syncAppearance()
     if self._themeChoice then self._themeChoice:SetValue(p.theme,true) end
     for key,control in pairs(self._appearanceControls) do
         local disabled=((key=="glass" or key=="glow") and p.theme~="Aurora Glass")
-            or (key=="speed" and not p.animations)
+            or (key=="speed" and (not p.animations or p.reducedMotion))
         -- Temporarily enable only if needed to sync a disabled control.
         self._appearanceDisabled=self._appearanceDisabled or {}
         if self._appearanceDisabled[key] and control:GetValue()~=p[key] then
@@ -365,6 +378,7 @@ function Foundation:SetThemePreference(key,value,animate)
     if not self._alive then return false end
     local ok=self.Theme:SetPreference(key,value,animate)
     if ok then
+        if self.Motion:Duration(.25)==0 then self.Motion:FinishAll() end
         self:_syncAppearance()
         if self.OnPreferencesChanged then self.OnPreferencesChanged() end
     end
@@ -400,35 +414,64 @@ function Foundation:GetContent(page, tab)
     local record = self._pages[page]
     return record and record.views[tab] or nil
 end
-function Foundation:SetPage(name)
+function Foundation:_animatePage(animate)
+    if not animate or self.Motion:Duration(.18)==0 then return end
+    self.Motion:Cancel(self.Body,false)
+    self.Body.Position=UDim2.fromOffset(16,182)
+    self.Motion:Play(self.Body,{Position=UDim2.fromOffset(16,177)},.18)
+end
+function Foundation:SetPage(name,animate)
     if not self._alive or not self._pages[name] then return false end
+    local changed=self._page~=name
     self._page = name
+    self.Components:DismissTransient()
     self:_refresh()
+    if changed then self:_animatePage(animate) end
     return true
 end
-function Foundation:SetTab(name)
+function Foundation:SetTab(name,animate)
     if not self._alive or not self._pages[self._page].views[name] then return false end
+    local changed=self._selectedTabs[self._page]~=name
     self._selectedTabs[self._page] = name
+    self.Components:DismissTransient()
     self:_refresh()
+    if changed then self:_animatePage(animate) end
+    return true
+end
+function Foundation:HandleShortcut(key,processed,typing)
+    if not self._alive or processed or typing or key~=Enum.KeyCode.F3 then return false end
+    if self.Components:HasModal() then return false end
+    self:SetOpen(not self._open,true)
     return true
 end
 function Foundation:IsOpen() return self._open end
-function Foundation:SetOpen(open)
+function Foundation:SetOpen(open,animate)
     if not self._alive then return false end
-    self._open = open == true
-    self.Window.Visible = self._open
-    self.Launcher.Visible = not self._open
-    self.Components:SetVisible(self._open)
+    open=open==true
+    self._open=open
+    self.Motion:Cancel(self.WindowScale,false)
+    if open then
+        if not self.Window.Visible then self.WindowScale.Scale=.96 end
+        self.Window.Visible=true
+        self.Launcher.Visible=false
+        self.Components:SetVisible(true)
+        self.Motion:Play(self.WindowScale,{Scale=1},.26,nil,not animate)
+    else
+        self.Components:SetVisible(false)
+        self.Launcher.Visible=true
+        self.Motion:Play(self.WindowScale,{Scale=.96},.18,function()
+            if self._alive and not self._open then self.Window.Visible=false end
+        end,not animate)
+    end
     return true
 end
 function Foundation:IsCollapsed() return self._collapsed end
-function Foundation:SetCollapsed(collapsed)
+function Foundation:SetCollapsed(collapsed,animate)
     if not self._alive then return false end
     self._collapsed = collapsed == true
     local width = self._collapsed and 56 or 210
-    self.Sidebar.Size = UDim2.new(0,width,1,0)
-    self.Main.Position = UDim2.fromOffset(width,0)
-    self.Main.Size = UDim2.new(1,-width,1,0)
+    self.Motion:Play(self.Sidebar,{Size=UDim2.new(0,width,1,0)},.24,nil,not animate,Enum.EasingStyle.Sine)
+    self.Motion:Play(self.Main,{Position=UDim2.fromOffset(width,0),Size=UDim2.new(1,-width,1,0)},.24,nil,not animate,Enum.EasingStyle.Sine)
     self.Brand.Text = self._collapsed and "W" or "Wet Visual Suite"
     self.Version.Visible = not self._collapsed
     self.CollapseButton.Text = self._collapsed and ">" or "Collapse sidebar"
@@ -451,6 +494,7 @@ function Foundation:Destroy()
     for _, connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
     self.Components:Destroy()
+    self.Motion:Destroy()
     self.Theme:Destroy()
     self.Gui:Destroy()
     table.clear(self._pages)
