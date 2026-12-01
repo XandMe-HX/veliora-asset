@@ -130,9 +130,9 @@ function C:_handle(root)
         self._bindings[object]=spec
         owner.Theme:Register(object,spec)
     end
-    function h:Refresh(object)
+    function h:Refresh(object,animate,seconds)
         if self._alive and self._bindings[object] then
-            owner.Theme:Register(object,self._bindings[object])
+            owner.Theme:Register(object,self._bindings[object],animate,seconds)
         end
     end
     function h:Destroy(external)
@@ -178,10 +178,10 @@ function C:_button(h,b,active,disabled,primary)
             return (selected() or primary) and t.ink or t.text
         end,
     })
-    h:Connect(b.MouseEnter,function() hovered=true;h:Refresh(b) end)
-    h:Connect(b.MouseLeave,function() hovered=false;h:Refresh(b) end)
-    h:Connect(b.SelectionGained,function() hovered=true;h:Refresh(b) end)
-    h:Connect(b.SelectionLost,function() hovered=false;h:Refresh(b);self:_motion(scale,{Scale=1},.1) end)
+    h:Connect(b.MouseEnter,function() hovered=true;h:Refresh(b,true,.14) end)
+    h:Connect(b.MouseLeave,function() hovered=false;h:Refresh(b,true,.14) end)
+    h:Connect(b.SelectionGained,function() hovered=true;h:Refresh(b,true,.14) end)
+    h:Connect(b.SelectionLost,function() hovered=false;h:Refresh(b,true,.14);self:_motion(scale,{Scale=1},.1) end)
     h:Connect(b.MouseButton1Down,function() if not locked() then self:_motion(scale,{Scale=.98},.1) end end)
     h:Connect(b.MouseButton1Up,function() self:_motion(scale,{Scale=1},.1) end)
     h:Connect(b.MouseLeave,function() self:_motion(scale,{Scale=1},.1) end)
@@ -317,7 +317,7 @@ function C:Toggle(parent,opts)
     h:Bind(thumb,{BackgroundColor3=function(t) return disabled and t.muted or value and t.ink or t.text end})
     local function draw(animate)
         self:_motion(thumb,{Position=UDim2.fromOffset(value and 21 or 3,3)},.15,nil,not animate)
-        h:Refresh(track);h:Refresh(thumb)
+        h:Refresh(track,animate,.15);h:Refresh(thumb,animate,.15)
     end
     function h:GetValue() return value end
     function h:SetValue(v,silent)
@@ -402,7 +402,7 @@ function C:Tab(parent,opts)
     function h:SetValue(v,silent)
         if not self._alive or not seen[v] then return false end
         local changed=v~=value;value=v
-        for _,b in ipairs(buttons) do self:Refresh(b) end
+        for _,b in ipairs(buttons) do self:Refresh(b,changed and not silent,.18) end
         if changed and not silent then invoke(opts.onChange,value) end
         return true
     end
