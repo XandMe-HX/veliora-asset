@@ -79,12 +79,12 @@ function Manager:_cancel(object)
         tween.instance:Destroy()
     end
 end
-function Manager:_apply(object,spec,animate)
+function Manager:_apply(object,spec,animate,seconds)
     self:_cancel(object)
     local tokens=THEMES[self._prefs.theme]
     local goals={}
     local p=self._prefs
-    local duration=math.min(2,.25*100/math.max(p.speed,1))
+    local duration=math.min(2,(seconds or .25)*100/math.max(p.speed,1))
     local motion=animate==true and p.animations and not p.reducedMotion and p.speed>0
     for property, resolver in pairs(spec) do
         local value
@@ -114,10 +114,10 @@ function Manager:_apply(object,spec,animate)
         tween:Play()
     end
 end
-function Manager:Register(object,spec)
+function Manager:Register(object,spec,animate,seconds)
     if not self._alive or typeof(object)~="Instance" or type(spec)~="table" then return false end
     self._registry[object]=table.clone(spec)
-    self:_apply(object,spec,false)
+    self:_apply(object,spec,animate==true,seconds)
     return true
 end
 function Manager:Unregister(object)
