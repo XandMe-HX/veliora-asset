@@ -48,7 +48,7 @@ end
 
 function C.new(theme,screen)
     assert(theme and screen:IsA("ScreenGui"),"Expected ThemeManager and ScreenGui")
-    local self=setmetatable({_alive=true,Theme=theme,Screen=screen,_handles={},_connections={}},C)
+    local self=setmetatable({_alive=true,Theme=theme,Screen=screen,_handles={},_roots={},_connections={}},C)
     self.Overlay=make("Frame",screen,"ComponentOverlay",{Size=UDim2.fromScale(1,1),
         BackgroundTransparency=1,ZIndex=30,Active=false})
     self.ToastStack=make("Frame",self.Overlay,"ToastStack",{AnchorPoint=Vector2.new(1,1),
@@ -82,6 +82,17 @@ function C:_handle(root)
     local h={Root=root,_alive=true,_connections={},_bindings={},_children={},_cleanup={}}
     local owner=self
     self._handles[h]=true
+    self._roots[root]=h
+    local ancestor=root.Parent
+    while ancestor do
+        local parentHandle=self._roots[ancestor]
+        if parentHandle then
+            table.insert(parentHandle._children,h)
+            h._parentHandle=parentHandle
+            break
+        end
+        ancestor=ancestor.Parent
+    end
     function h:Connect(signal,fn)
         local con=signal:Connect(fn)
         table.insert(self._connections,con)
@@ -100,10 +111,19 @@ function C:_handle(root)
         if not self._alive then return end
         self._alive=false
         for _,fn in ipairs(self._cleanup) do invoke(fn) end
-        for _,child in ipairs(self._children) do child:Destroy() end
+        local children=table.clone(self._children)
+        for _,child in ipairs(children) do child:Destroy() end
+        table.clear(self._children)
+        if self._parentHandle then
+            local siblings=self._parentHandle._children
+            local index=table.find(siblings,self)
+            if index then table.remove(siblings,index) end
+            self._parentHandle=nil
+        end
         for _,con in ipairs(self._connections) do con:Disconnect() end
         for object in pairs(self._bindings) do owner.Theme:Unregister(object) end
         owner._handles[self]=nil
+        owner._roots[self.Root]=nil
         if not external then self.Root:Destroy() end
     end
     h:Connect(root.Destroying,function() h:Destroy(true) end)
@@ -459,6 +479,15 @@ function C:Notification(opts)
     local duration=finite(opts.duration) and math.clamp(opts.duration,1,15) or 3
     task.delay(duration,function() if h._alive then h:Destroy() end end)
     return h
+end
+function C:SetVisible(visible)
+    if not self._alive then return end
+    self.Overlay.Visible=visible==true
+    if not visible then
+        self:_endDrag(false)
+        if self._dropdown then self._dropdown:SetExpanded(false) end
+        if self._modal then self._modal:Cancel() end
+    end
 end
 function C:Destroy()
     if not self._alive then return end
