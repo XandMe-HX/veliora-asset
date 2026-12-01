@@ -5,6 +5,7 @@ local ThemeManager = require(script.Parent:WaitForChild("ThemeManager"))
 local Components = require(script.Parent:WaitForChild("Components"))
 local UIS=game:GetService("UserInputService")
 local MotionController=require(script.Parent:WaitForChild("MotionController"))
+local LayoutController=require(script.Parent:WaitForChild("LayoutController"))
 local Foundation = {}
 Foundation.__index = Foundation
 
@@ -230,7 +231,6 @@ function Foundation.new(parent, preferences)
         self:SetTheme(self:GetTheme()=="Noir Native" and "Aurora Glass" or "Noir Native")
     end)
     connect(self, close.Activated, function() self:SetOpen(false,true) end)
-    connect(self, self.Launcher.Activated, function() self:SetOpen(true,true) end)
     connect(self, UIS.InputBegan, function(input,processed)
         self:HandleShortcut(input.KeyCode,processed,UIS:GetFocusedTextBox()~=nil)
     end)
@@ -241,6 +241,8 @@ function Foundation.new(parent, preferences)
     self:_buildThemePicker()
     self:_refresh()
     self.Gui.Parent = parent
+    self.Layout=LayoutController.new(self)
+    self.Layout:Apply()
     return self
 end
 
@@ -343,6 +345,16 @@ function Foundation:_buildThemePicker()
             onChange=function(value) self:SetThemePreference(key,value,false) end,
         })
     end
+    local layout=self.Components:SectionCard(interface,"Window & Layout","Scale is limited automatically to available screen space.")
+    slider(layout.Content,"scale","UI Scale (%)",70,130,5)
+    for _,entry in ipairs({{"rememberWindow","Remember Window"},{"snapLauncher","Snap Launcher"}}) do
+        local key=entry[1]
+        self._appearanceControls[key]=self.Components:Toggle(layout.Content,{
+            label=entry[2],default=prefs[key],
+            onChange=function(value) self:SetThemePreference(key,value,false) end,
+        })
+    end
+    self.Components:Button(layout.Content,{label="Reset Window Position",onClick=function() self:ResetWindowPosition() end})
     self:_syncAppearance()
 end
 function Foundation:_syncAppearance()
@@ -379,6 +391,7 @@ function Foundation:SetThemePreference(key,value,animate)
     local ok=self.Theme:SetPreference(key,value,animate)
     if ok then
         if self.Motion:Duration(.25)==0 then self.Motion:FinishAll() end
+        if self.Layout and (key=="scale" or key=="snapLauncher" or key=="rememberWindow" or key=="windowX" or key=="windowY" or key=="windowW" or key=="windowH" or key=="launcherX" or key=="launcherY") then self.Layout:CancelDrag();self.Layout:Apply() end
         self:_syncAppearance()
         if self.OnPreferencesChanged then self.OnPreferencesChanged() end
     end
@@ -415,10 +428,51 @@ function Foundation:GetContent(page, tab)
     return record and record.views[tab] or nil
 end
 function Foundation:_animatePage(animate)
-    if not animate or self.Motion:Duration(.18)==0 then return end
+    local base=self._bodyPosition or UDim2.fromOffset(16,177)
     self.Motion:Cancel(self.Body,false)
-    self.Body.Position=UDim2.fromOffset(16,182)
-    self.Motion:Play(self.Body,{Position=UDim2.fromOffset(16,177)},.18)
+    self.Body.Position=base
+    if not animate or self.Motion:Duration(.18)==0 then return end
+    self.Body.Position=base+UDim2.fromOffset(0,5)
+    self.Motion:Play(self.Body,{Position=base},.18)
+end
+function Foundation:_applyHeader(short)
+    self.Motion:Cancel(self.Body,false)
+    self.Topbar.Size=UDim2.new(1,0,0,short and 40 or 53)
+    self.Title.Position=UDim2.fromOffset(16,short and 44 or 65)
+    self.Description.Visible=not short
+    self.TabBar.Position=UDim2.fromOffset(16,short and 80 or 131)
+    local y=short and 120 or 177
+    self._bodyPosition=UDim2.fromOffset(16,y)
+    self.Body.Position=self._bodyPosition
+    self.Body.Size=UDim2.new(1,-32,1,-(y+38))
+end
+function Foundation:SetGeometryPreferences(values)
+    if not self._alive or not self.Theme:SetGeometry(values) then return false end
+    if self.Layout then self.Layout:Apply() end
+    if self.OnPreferencesChanged then self.OnPreferencesChanged() end
+    return true
+end
+function Foundation:ResetWindowPosition()
+    if self.Layout then self.Layout:CancelDrag() end
+    return self:SetGeometryPreferences({windowX=.5,windowY=.5,windowW=960,windowH=620})
+end
+function Foundation:CaptureUIState()
+    -- In-session geometry survives rebuilding even when persistence is disabled.
+    return {preferences=self.Theme:GetPreferences(),page=self._page,tabs=table.clone(self._selectedTabs),collapsed=self._collapsed,open=self._open}
+end
+function Foundation:RestoreUIState(state)
+    if not self._alive or type(state)~="table" then return end
+    for page,tab in pairs(state.tabs or {}) do
+        if self._pages[page] and self._pages[page].views[tab] then self._selectedTabs[page]=tab end
+    end
+    local prefs=state.preferences or {}
+    local geometry={}
+    for _,key in ipairs({"windowX","windowY","windowW","windowH","launcherX","launcherY"}) do geometry[key]=prefs[key] end
+    self.Theme:SetGeometry(geometry)
+    if self.Layout then self.Layout:Apply() end
+    self:SetCollapsed(state.collapsed,false)
+    self:SetPage(state.page,false)
+    self:SetOpen(state.open,false)
 end
 function Foundation:SetPage(name,animate)
     if not self._alive or not self._pages[name] then return false end
@@ -449,17 +503,19 @@ function Foundation:SetOpen(open,animate)
     if not self._alive then return false end
     open=open==true
     self._open=open
+    if self.Layout then self.Layout:CancelDrag() end
+    local scale=self.Layout and self.Layout:GetScale() or 1
     self.Motion:Cancel(self.WindowScale,false)
     if open then
-        if not self.Window.Visible then self.WindowScale.Scale=.96 end
+        if not self.Window.Visible then self.WindowScale.Scale=scale*.96 end
         self.Window.Visible=true
         self.Launcher.Visible=false
         self.Components:SetVisible(true)
-        self.Motion:Play(self.WindowScale,{Scale=1},.26,nil,not animate)
+        self.Motion:Play(self.WindowScale,{Scale=scale},.26,nil,not animate)
     else
         self.Components:SetVisible(false)
         self.Launcher.Visible=true
-        self.Motion:Play(self.WindowScale,{Scale=.96},.18,function()
+        self.Motion:Play(self.WindowScale,{Scale=scale*.96},.18,function()
             if self._alive and not self._open then self.Window.Visible=false end
         end,not animate)
     end
@@ -469,17 +525,24 @@ function Foundation:IsCollapsed() return self._collapsed end
 function Foundation:SetCollapsed(collapsed,animate)
     if not self._alive then return false end
     self._collapsed = collapsed == true
-    local width = self._collapsed and 56 or 210
+    self:_applySidebar(animate)
+    return true
+end
+function Foundation:_applySidebar(animate)
+    local forced=self.Layout and self.Layout:IsCompact() or false
+    local collapsed=self._collapsed or forced
+    local width=collapsed and 56 or 210
+    self.CollapseButton.Visible=not forced
     self.Motion:Play(self.Sidebar,{Size=UDim2.new(0,width,1,0)},.24,nil,not animate,Enum.EasingStyle.Sine)
     self.Motion:Play(self.Main,{Position=UDim2.fromOffset(width,0),Size=UDim2.new(1,-width,1,0)},.24,nil,not animate,Enum.EasingStyle.Sine)
-    self.Brand.Text = self._collapsed and "W" or "Wet Visual Suite"
-    self.Version.Visible = not self._collapsed
-    self.CollapseButton.Text = self._collapsed and ">" or "Collapse sidebar"
+    self.Brand.Text = collapsed and "W" or "Wet Visual Suite"
+    self.Version.Visible = not collapsed
+    self.CollapseButton.Text = collapsed and ">" or "Collapse sidebar"
     for _, name in ipairs(self._order) do
-        self._navLabels[name].Visible=not self._collapsed
+        self._navLabels[name].Visible=not collapsed
         local icon=self._navIcons[name].Root
-        icon.AnchorPoint=self._collapsed and Vector2.new(.5,.5) or Vector2.new(0,.5)
-        icon.Position=self._collapsed and UDim2.fromScale(.5,.5) or UDim2.new(0,10,.5,0)
+        icon.AnchorPoint=collapsed and Vector2.new(.5,.5) or Vector2.new(0,.5)
+        icon.Position=collapsed and UDim2.fromScale(.5,.5) or UDim2.new(0,10,.5,0)
     end
     return true
 end
@@ -493,6 +556,7 @@ function Foundation:Destroy()
     self._alive = false
     for _, connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
+    if self.Layout then self.Layout:Destroy() end
     self.Components:Destroy()
     self.Motion:Destroy()
     self.Theme:Destroy()
