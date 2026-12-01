@@ -64,7 +64,7 @@ local PROFILES={
     strongRays={fogEnabled=true,sunRaysEnabled=true,sunRaysIntensity=.85,sunRaysSpread=.95,sunlightGlow=.63,atmosphereDensity=.30,atmosphereHaze=1.45,atmosphereGlare=.20,atmosphereOffset=.04,fogDistance=.58,highlightProtection=.64},
     sunbeams={fogEnabled=true,sunRaysEnabled=true,sunRaysIntensity=.72,sunRaysSpread=.90,sunlightGlow=.51,atmosphereDensity=.28,atmosphereHaze=1.30,atmosphereGlare=.22,highlightProtection=.67},
 }
-function Pages.new(ui,engine)
+function Pages.new(ui,engine,hasPresetPanel)
     local self=setmetatable({_alive=true,UI=ui,Engine=engine,C=ui.Components,_cards={},_bindings={},_labels={},_orders={}},Pages)
     for _,page in ipairs(ui:GetPages()) do
         local tabs=SCHEMA[page]
@@ -79,7 +79,7 @@ function Pages.new(ui,engine)
             end
         end
     end
-    self:_extras()
+    self:_extras(hasPresetPanel)
     self._connection=engine:Subscribe(function() self:Sync() end)
     self:Sync()
     return self
@@ -165,7 +165,7 @@ function Pages:_quality(card)
         self:_button(card,key,function() self:_run(function() return self.Engine:Set("quality",key) end) end)
     end
 end
-function Pages:_extras()
+function Pages:_extras(hasPresetPanel)
     local E=self.Engine
     local overview=self:_card("Overview","General","Engine Status","Studio-only preview. Effects start disabled.")
     overview.Root.LayoutOrder=0
@@ -197,8 +197,10 @@ function Pages:_extras()
         end)
     end)
     self:_profile(self:_card("Camera","Advanced","Restore Lens Defaults","Existing external enabled DOF is respected."),"Reset DOF","resetDOF")
-    self:_quality(self:_card("Presets","General","Built-in Visual Presets","These are actual v1.7 quality presets. Personal slots are added in STEP 8.6."))
-    self:_note(self:_card("Presets","Advanced","Personal Preset Storage"),"Five-slot migration and persistent storage are not enabled in this build.")
+    self:_quality(self:_card("Presets","General","Built-in Visual Presets","These are actual v1.7 quality presets."))
+    if not hasPresetPanel then
+        self:_note(self:_card("Presets","Advanced","Personal Preset Storage"),"Preset panel is not mounted in this test.")
+    end
     local sys=self:_card("Settings","Engine","Actions","Map recovery follows Auto Apply. No continuous property override loop.")
     self:_action(sys,"Refresh Map Effects","refresh")
     self:_action(sys,"Restore Original","restore",true)
