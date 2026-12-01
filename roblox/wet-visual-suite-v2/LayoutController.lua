@@ -35,6 +35,7 @@ function Layout.new(ui)
     root.Name="SafeViewport";root.Size=UDim2.fromScale(1,1)
     root.BackgroundTransparency=1;root.BorderSizePixel=0;root.Parent=ui.Gui
     self.Root=root
+    ui.Layout=self
     ui.Window.Parent=root;ui.Launcher.Parent=root
     ui.Launcher.AnchorPoint=Vector2.zero
     local bounds=ui.Window:FindFirstChild("DesktopBounds")
@@ -51,7 +52,7 @@ function Layout.new(ui)
     connect(self,resize.InputBegan,function(i) self:_begin("resize",i) end)
     connect(self,ui.Launcher.InputBegan,function(i) self:_begin("launcher",i) end)
     connect(self,ui.Launcher.Activated,function(i)
-        if i and i.UserInputType==Enum.UserInputType.Gamepad1 then ui:SetOpen(true,true) end
+        if i and (i.UserInputType==Enum.UserInputType.Keyboard or i.UserInputType.Name:match("^Gamepad")) then ui:SetOpen(true,true) end
     end)
     connect(self,UIS.InputChanged,function(i)
         local d=self._drag
