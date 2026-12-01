@@ -1,0 +1,41 @@
+-- Studio client smoke test. Place UIFoundation and this ModuleScript together.
+-- Run require(thisModule)(Players.LocalPlayer:WaitForChild("PlayerGui")) in a LocalScript.
+return function(parent)
+    local Foundation = require(script.Parent:WaitForChild("UIFoundation", 5))
+    local ui = Foundation.new(parent)
+    local ok, message = pcall(function()
+        assert(ui:GetPage() == "Overview", "Overview must be the initial page")
+        assert(#ui:GetPages() == 11, "Expected eleven registered pages")
+        for _, page in ipairs(ui:GetPages()) do
+            assert(ui:SetPage(page), "Cannot select " .. page)
+            assert(ui:GetPage() == page)
+            assert(ui:GetContent(page, ui:GetTab()) ~= nil)
+        end
+        assert(ui:GetPage() == "Settings")
+        assert(ui:SetTab("Engine"))
+        assert(ui:GetTab() == "Engine")
+        assert(not ui:SetTab("Missing"))
+        assert(ui:GetTab() == "Engine")
+        assert(not ui:SetPage("Missing"))
+        assert(ui:GetPage() == "Settings")
+        ui:SetPage("Overview")
+        ui:SetPage("Settings")
+        assert(ui:GetTab() == "Engine", "Per-page tab state was lost")
+        ui:SetCollapsed(true)
+        assert(ui:IsCollapsed())
+        ui:SetCollapsed(false)
+        assert(not ui:IsCollapsed())
+        ui:SetOpen(false)
+        assert(not ui:IsOpen() and not ui.Window.Visible)
+        ui:SetOpen(true)
+        assert(ui:IsOpen() and ui.Window.Visible)
+        assert(ui.Gui.Parent == parent)
+    end)
+    local gui = ui.Gui
+    ui:Destroy()
+    ui:Destroy()
+    assert(gui.Parent == nil, "Destroy must remove the owned GUI")
+    assert(not ui:SetPage("Overview"), "Destroyed controller must reject changes")
+    if not ok then error(message, 0) end
+    print("[WVS] UI foundation smoke tests passed")
+end
