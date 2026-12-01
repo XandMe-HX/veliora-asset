@@ -18,6 +18,7 @@ local trackedCharacters=setmetatable({},{__mode="k"})
 local layers={}
 local ownedEffects={}
 local lightingOriginal={}
+local lightingTouched=false
 local terrainOriginal={}
 local oldAtmosphere=nil
 local atmosphereOriginal=nil
@@ -264,6 +265,7 @@ local FOG_MODE_MULTIPLIER={
 }
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
+    lightingTouched=true
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
     if profile.clock~=nil then safeSet(Lighting,"ClockTime",profile.clock) end
     -- Gentle tone mapping of existing game lighting:
@@ -418,6 +420,8 @@ local function applyLighting()
     safeSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
 end
 local function restoreLighting()
+    if not lightingTouched then return end
+    lightingTouched=false
     restoreProps(Lighting,lightingOriginal)
     restoreProps(Terrain,terrainOriginal)
     if oldAtmosphere and oldAtmosphere.Parent and atmosphereOriginal then
@@ -607,7 +611,7 @@ local function scanWet()
 end
 local function fullApply()
     S.enabled=true
-    applyLighting()
+    if S.lightingEnabled then applyLighting() else restoreLighting() end
     scanCharacters()
     refreshLayers()
     task.spawn(scanWet)
@@ -720,8 +724,8 @@ function Suite:Subscribe(fn) return changedEvent.Event:Connect(fn) end
 function Suite:GetStatus() return status end
 function Suite:GetDiagnostics()
     local layerCount,characterCount=0,0
-    for _ in pairs(layers) do layerCount+=1 end
-    for _ in pairs(trackedCharacters) do characterCount+=1 end
+    for source,layer in pairs(layers) do if source.Parent and layer.Parent then layerCount+=1 end end
+    for model in pairs(trackedCharacters) do if model.Parent then characterCount+=1 end end
     return {layers=layerCount,characters=characterCount,scanning=scanRunning}
 end
 function Suite:Set(key,value)
