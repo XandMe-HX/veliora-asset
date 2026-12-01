@@ -14,8 +14,9 @@ function Layout.Compute(view,p,touch)
     local maxW,maxH=ax/scale,ay/scale
     local w=math.min(math.clamp(finite(p.windowW,960),340,1600),maxW)
     local h=math.min(math.clamp(finite(p.windowH,620),280,1000),maxH)
-    local compact=vx<760 or vy<500 or w<700 or (touch and vx<1000)
-    if compact then w=math.min(960,maxW);h=math.min(620,maxH) end
+    local mobile=vx<760 or vy<500 or (touch and vx<1000)
+    if mobile then w=math.min(960,maxW);h=math.min(620,maxH) end
+    local compact=mobile or w<700
     local hw,hh=w*scale/2,h*scale/2
     local x=math.clamp(unit(p.windowX,.5)*vx,margin+hw,math.max(margin+hw,vx-margin-hw))
     local y=math.clamp(unit(p.windowY,.5)*vy,margin+hh,math.max(margin+hh,vy-margin-hh))
@@ -23,7 +24,7 @@ function Layout.Compute(view,p,touch)
     local lx=math.clamp(unit(p.launcherX,1)*vx-ls/2,margin,math.max(margin,vx-margin-ls))
     local ly=math.clamp(unit(p.launcherY,.5)*vy-ls/2,margin,math.max(margin,vy-margin-ls))
     if p.snapLauncher then lx=unit(p.launcherX,1)<.5 and margin or vx-margin-ls end
-    return {w=w,h=h,scale=scale,x=x,y=y,lx=lx,ly=ly,launcherSize=ls,compact=compact,short=h<430}
+    return {w=w,h=h,scale=scale,x=x,y=y,lx=lx,ly=ly,launcherSize=ls,compact=compact,mobile=mobile,short=h<430}
 end
 local function connect(self,signal,fn)
     table.insert(self._connections,signal:Connect(fn))
@@ -93,7 +94,7 @@ function Layout:Apply(overrides,freeLauncher)
     ui.Window.Position=UDim2.fromOffset(g.x,g.y)
     ui.Launcher.Size=UDim2.fromOffset(g.launcherSize,g.launcherSize)
     ui.Launcher.Position=UDim2.fromOffset(g.lx,g.ly)
-    self.ResizeHandle.Visible=not g.compact
+    self.ResizeHandle.Visible=not g.mobile
     if self._compact~=g.compact then
         self._compact=g.compact
         ui:_applySidebar(false)
@@ -107,7 +108,7 @@ function Layout:_begin(kind,input)
     if not self._alive or self._drag or not self._geometry or self.UI.Components:HasModal() then return end
     local touch=input.UserInputType==Enum.UserInputType.Touch
     if not touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-    if kind=="resize" and self:IsCompact() then return end
+    if kind=="resize" and self._geometry.mobile then return end
     if kind~="launcher" and not self.UI:IsOpen() then return end
     local g=self._geometry
     self._drag={kind=kind,input=input,touch=touch,start=point(input),geometry=table.clone(g),moved=false}
