@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.6 | Cinematic Shadow Tone
+-- XandMe Wet Visual Suite v1.7 | Gloss & Fluent Refresh
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -38,7 +38,7 @@ wetRoot.Parent=Workspace
 
 local S={
     enabled=true,autoApply=true,
-    charEnabled=true,charReflectance=.45,charAccessoryBoost=.12,
+    charEnabled=true,charReflectance=.45,charAccessoryBoost=.12,charGlossBias=.45,
     charMaterial=Enum.Material.SmoothPlastic,shinyAccessories=true,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
     applyToNamedObjects=true,overlayReflectance=.08,
@@ -48,7 +48,7 @@ local S={
     exposure=-.04,shadowSoftness=.22,shadowLift=.57,highlightProtection=.60,
     bloomIntensity=.15,bloomSize=27,bloomThreshold=1.13,
     contrast=.14,saturation=.12,ccBrightness=0,
-    highlightSoftness=.35,shadowDetail=.50,shadowTone=.35,
+    highlightSoftness=.35,shadowDetail=.50,shadowTone=.35,specularRetention=.65,
     dofEnabled=false,dofFocusDistance=24,dofInFocusRadius=20,
     dofNearIntensity=0,dofFarIntensity=.12,
     fogEnabled=true,atmosphereDensity=.32,atmosphereHaze=1.50,
@@ -125,13 +125,13 @@ local MODE_PROFILES={
 
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
-    "enabled","autoApply","charEnabled","charReflectance","charAccessoryBoost",
+    "enabled","autoApply","charEnabled","charReflectance","charAccessoryBoost","charGlossBias",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
     "overlayDarkness","overlayExpand","maxLayers","lightingEnabled",
     "brightness","envSpecular","envDiffuse","exposure","shadowSoftness",
     "shadowLift","highlightProtection","bloomIntensity","bloomSize","bloomThreshold",
-    "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail","shadowTone",
+    "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail","shadowTone","specularRetention",
     "dofEnabled","dofFocusDistance","dofInFocusRadius",
     "dofNearIntensity","dofFarIntensity","fogEnabled",
     "atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset",
@@ -141,7 +141,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
-    charReflectance={0,1},charAccessoryBoost={0,.6},
+    charReflectance={0,1},charAccessoryBoost={0,.6},charGlossBias={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
     overlayDarkness={0,.35},overlayExpand={.01,.12},
     maxLayers={100,1200},brightness={.5,4},envSpecular={0,1},
@@ -149,7 +149,7 @@ local FIELD_RANGES={
     shadowLift={0,1},highlightProtection={0,1},
     bloomIntensity={0,.4},bloomSize={0,56},bloomThreshold={.5,2},
     contrast={0,.4},saturation={0,.4},ccBrightness={-.1,.1},
-    highlightSoftness={0,1},shadowDetail={0,1},shadowTone={0,1},
+    highlightSoftness={0,1},shadowDetail={0,1},shadowTone={0,1},specularRetention={0,1},
     dofFocusDistance={1,200},dofInFocusRadius={0,100},
     dofNearIntensity={0,1},dofFarIntensity={0,1},
     atmosphereDensity={0,.6},atmosphereHaze={0,3.5},
@@ -343,7 +343,9 @@ local function applyLighting()
     -- Reduce environmental highlight strength without changing materials or maps.
     -- This is an approximation, not a specular anti-aliasing filter.
     local soft=S.highlightSoftness
-    safeSet(Lighting,"EnvironmentSpecularScale",clamp(S.envSpecular*(1-.35*soft),0,1))
+    -- Global environment specular only; no new illumination or local light sources.
+    local retention=clamp(S.specularRetention,0,1)
+    safeSet(Lighting,"EnvironmentSpecularScale",clamp(S.envSpecular*(1-.35*soft*(1-retention)),0,1))
     safeSet(Lighting,"ExposureCompensation",exposure)
     safeSet(Lighting,"GlobalShadows",true)
     safeSet(Lighting,"ShadowSoftness",S.shadowSoftness)
@@ -529,6 +531,9 @@ local function applyCharacterPart(part,model)
     -- Nonlinear slider: left stays subtle, right produces strong glossy.
     local raw=clamp(S.charReflectance,0,1)
     local result=1-(1-raw)^1.6
+    -- Extra coating bias, monotonic with exact 0 and 1 endpoints.
+    -- This does not measure ambient light or create reflections in total darkness.
+    result=clamp(result+result*(1-result)*clamp(S.charGlossBias,0,1),0,1)
     if accessoryAncestor(part,model) then
         result=clamp(result*(1+S.charAccessoryBoost),0,1)
     end
@@ -738,38 +743,38 @@ local blue=Color3.fromRGB(0,120,212)
 local fg=Color3.fromRGB(241,242,247)
 local sub=Color3.fromRGB(172,177,187)
 local main=make("Frame",gui,{
-    Name="Main",Size=UDim2.fromOffset(740,450),
+    Name="Main",Size=UDim2.fromOffset(820,540),
     AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
-    BackgroundColor3=dark,BackgroundTransparency=.08,
+    BackgroundColor3=dark,BackgroundTransparency=.035,
     BorderSizePixel=0,Visible=false
 })
 corner(main,8)
 make("UIStroke",main,{Color=Color3.fromRGB(100,105,113),Transparency=.55,Thickness=1})
 local scale=make("UIScale",main,{Scale=1})
 local sidebar=make("Frame",main,{
-    Size=UDim2.fromOffset(178,450),BackgroundColor3=Color3.fromRGB(24,24,24),
+    Size=UDim2.new(0,190,1,0),BackgroundColor3=Color3.fromRGB(24,24,24),
     BackgroundTransparency=.08,BorderSizePixel=0
 })
 corner(sidebar,8)
-make("TextLabel",sidebar,{
-    Size=UDim2.fromOffset(160,30),Position=UDim2.fromOffset(14,14),
+local brand=make("TextLabel",sidebar,{
+    Size=UDim2.fromOffset(172,30),Position=UDim2.fromOffset(14,14),
     BackgroundTransparency=1,Text="WET VISUAL SUITE",
     TextColor3=fg,Font=Enum.Font.GothamBold,TextSize=15,
     TextXAlignment=Enum.TextXAlignment.Left
 })
-make("TextLabel",sidebar,{
-    Size=UDim2.fromOffset(158,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="Fluent-inspired  ·  Local",
+local versionLabel=make("TextLabel",sidebar,{
+    Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.7",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
 local nav=make("Frame",sidebar,{
-    Position=UDim2.fromOffset(12,85),Size=UDim2.new(1,-24,0,330),
+    Position=UDim2.fromOffset(12,80),Size=UDim2.new(1,-24,0,350),
     BackgroundTransparency=1
 })
-make("UIListLayout",nav,{Padding=UDim.new(0,7)})
+local navLayout=make("UIGridLayout",nav,{CellSize=UDim2.new(1,0,0,42),CellPadding=UDim2.fromOffset(6,5),SortOrder=Enum.SortOrder.LayoutOrder})
 local content=make("Frame",main,{
-    Position=UDim2.fromOffset(178,0),Size=UDim2.new(1,-178,1,0),
+    Position=UDim2.fromOffset(190,0),Size=UDim2.new(1,-190,1,0),
     BackgroundTransparency=1
 })
 local topbar=make("TextButton",content,{
@@ -777,17 +782,28 @@ local topbar=make("TextButton",content,{
     AutoButtonColor=false
 })
 local title=make("TextLabel",topbar,{
-    Position=UDim2.fromOffset(18,14),Size=UDim2.new(1,-34,0,27),
-    BackgroundTransparency=1,Text="Characters",TextSize=19,
+    Position=UDim2.fromOffset(18,13),Size=UDim2.new(1,-78,0,29),
+    BackgroundTransparency=1,Text="Characters",TextSize=21,
     Font=Enum.Font.GothamBold,TextColor3=fg,
     TextXAlignment=Enum.TextXAlignment.Left
 })
+local closeButton=make("TextButton",topbar,{
+    Size=UDim2.fromOffset(34,32),AnchorPoint=Vector2.new(1,0),
+    Position=UDim2.new(1,-14,0,12),Text="×",TextSize=23,
+    BackgroundColor3=Color3.fromRGB(53,53,53),BackgroundTransparency=.25,
+    TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true
+})
+corner(closeButton,6)
+track(closeButton.Activated:Connect(function()
+    S.menuOpen=false
+    main.Visible=false
+end))
 local statusLabel=make("TextLabel",content,{
     Size=UDim2.new(1,-36,0,20),
     Position=UDim2.new(0,18,1,-26),
     BackgroundTransparency=1,Text=status,
     TextXAlignment=Enum.TextXAlignment.Left,
-    Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub
+    Font=Enum.Font.Gotham,TextSize=12,TextColor3=sub,TextTruncate=Enum.TextTruncate.AtEnd
 })
 local pages={}
 local navButtons={}
@@ -800,16 +816,26 @@ local names={
     {"presets","My Presets"},
     {"system","System"}
 }
-for _,item in ipairs(names)do
+local navMarkers={}
+for index,item in ipairs(names)do
     local key,label=item[1],item[2]
     local btn=make("TextButton",nav,{
-        Size=UDim2.new(1,0,0,39),BackgroundColor3=muted,
-        BackgroundTransparency=.28,Text=label,
+        Size=UDim2.new(1,0,0,42),BackgroundColor3=muted,
+        BackgroundTransparency=1,Text=label,LayoutOrder=index,
         Font=Enum.Font.GothamMedium,TextSize=13,
         TextColor3=fg,AutoButtonColor=false
     })
     corner(btn,6)
     navButtons[key]=btn
+    local marker=make("Frame",btn,{Size=UDim2.fromOffset(3,18),
+        Position=UDim2.new(0,4,.5,-9),BackgroundColor3=blue,BorderSizePixel=0,Visible=false})
+    corner(marker,2);navMarkers[key]=marker
+    track(btn.MouseEnter:Connect(function()
+        if S.selectedTab~=key then btn.BackgroundTransparency=.60 end
+    end))
+    track(btn.MouseLeave:Connect(function()
+        if S.selectedTab~=key then btn.BackgroundTransparency=1 end
+    end))
     local page=make("ScrollingFrame",content,{
         Name=key,Position=UDim2.fromOffset(18,61),
         Size=UDim2.new(1,-36,1,-102),
@@ -830,9 +856,11 @@ local function showTab(name)
         page.Visible=selected
         local button=navButtons[key]
         TweenService:Create(button,TweenInfo.new(.13),{
-            BackgroundColor3=if selected then blue else muted,
-            BackgroundTransparency=if selected then 0 else .28
+            BackgroundColor3=muted,
+            BackgroundTransparency=if selected then .05 else 1
         }):Play()
+        navMarkers[key].Visible=selected
+        button.TextColor3=if selected then fg else sub
     end
     for _,item in ipairs(names)do
         if item[1]==name then title.Text=item[2]break end
@@ -849,19 +877,20 @@ local function section(page,label)
     })
     corner(box,7)
     make("UIStroke",box,{Color=Color3.fromRGB(85,90,99),Transparency=.6,Thickness=1})
+    make("UIPadding",box,{PaddingTop=UDim.new(0,12),PaddingBottom=UDim.new(0,12),PaddingLeft=UDim.new(0,14),PaddingRight=UDim.new(0,14)})
+    make("UIListLayout",box,{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder})
     local header=make("TextLabel",box,{
-        Position=UDim2.fromOffset(12,8),Size=UDim2.new(1,-24,0,24),
+        LayoutOrder=1,Size=UDim2.new(1,0,0,24),
         BackgroundTransparency=1,Text=label,
         Font=Enum.Font.GothamBold,TextSize=13,TextColor3=fg,
         TextXAlignment=Enum.TextXAlignment.Left
     })
     local holder=make("Frame",box,{
-        Position=UDim2.fromOffset(12,36),
-        Size=UDim2.new(1,-24,0,0),AutomaticSize=Enum.AutomaticSize.Y,
+        LayoutOrder=2,
+        Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,
         BackgroundTransparency=1
     })
     make("UIListLayout",holder,{Padding=UDim.new(0,9)})
-    make("UIPadding",holder,{PaddingBottom=UDim.new(0,12)})
     return holder
 end
 local redraw={}
@@ -952,13 +981,15 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         Font=Enum.Font.Gotham,TextSize=13,
         TextXAlignment=Enum.TextXAlignment.Left
     })
-    local numeric=make("TextLabel",row,{
-        Size=UDim2.fromOffset(90,19),AnchorPoint=Vector2.new(1,0),
-        Position=UDim2.fromScale(1,0),Text="",
-        BackgroundTransparency=1,TextColor3=sub,
-        Font=Enum.Font.Gotham,TextSize=12,
-        TextXAlignment=Enum.TextXAlignment.Right
+    local numeric=make("TextBox",row,{
+        Size=UDim2.fromOffset(76,25),AnchorPoint=Vector2.new(1,0),
+        Position=UDim2.fromScale(1,0),Text="",ClearTextOnFocus=false,
+        BackgroundColor3=Color3.fromRGB(27,27,29),BackgroundTransparency=.05,
+        TextColor3=fg,Font=Enum.Font.GothamMedium,TextSize=12,
+        TextXAlignment=Enum.TextXAlignment.Center
     })
+    corner(numeric,5)
+    make("UIStroke",numeric,{Thickness=1,Color=Color3.fromRGB(85,85,90),Transparency=.4})
     local trackFrame=make("Frame",row,{
         Position=UDim2.fromOffset(7,33),Size=UDim2.new(1,-14,0,7),
         BackgroundColor3=Color3.fromRGB(78,81,89),BorderSizePixel=0
@@ -983,7 +1014,7 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         local alpha=clamp((val-minValue)/(maxValue-minValue),0,1)
         fill.Size=UDim2.fromScale(alpha,1)
         knob.Position=UDim2.fromScale(alpha,.5)
-        numeric.Text=string.format("%.3f",val)
+        if not numeric:IsFocused() then numeric.Text=string.format("%.3f",val) end
     end
     redraw[#redraw+1]=draw
     local function setX(x)
@@ -994,6 +1025,15 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         draw()
         changed(kind)
     end
+    track(numeric.FocusLost:Connect(function()
+        local value=tonumber(numeric.Text)
+        if value and value==value and math.abs(value)<math.huge then
+            S[key]=clamp(value,minValue,maxValue)
+            changed(kind)
+        end
+        numeric.Text=string.format("%.3f",S[key])
+        draw()
+    end))
     track(hit.InputBegan:Connect(function(input)
         if activeSlider then return end
         local typ=input.UserInputType
@@ -1048,8 +1088,17 @@ optionGrid(timeOptions,MODE_ORDER,"mode",applyMode,3)
 local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
 toggle(a,"Aksesori ikut mengilap","shinyAccessories","char")
-slider(a,"Gloss karakter • maksimum","charReflectance",0,1,"char")
-slider(a,"Boost aksesori","charAccessoryBoost",0,.6,"char")
+slider(a,"Character Gloss","charReflectance",0,1,"char")
+slider(a,"Gloss Boost","charGlossBias",0,1,"char")
+slider(a,"Accessory Boost","charAccessoryBoost",0,.6,"char")
+slider(a,"Specular Retention (global)","specularRetention",0,1,"lighting")
+rowButton(a,"Gloss Boost • Strong",function()
+    S.charGlossBias=.85
+    S.specularRetention=1
+    changed("char")
+    changed("lighting")
+    status="Gloss boost aktif";syncControls()
+end,Color3.fromRGB(60,88,124))
 rowButton(a,"Material SmoothPlastic",function()
     S.charMaterial=Enum.Material.SmoothPlastic
     changed("char")
@@ -1343,7 +1392,7 @@ track(UIS.InputChanged:Connect(function(input)
             activeSlider.callback(input.Position.X)
         end
     end
-    for _,drag in ipairs({launcherDrag,panelDrag})do
+    for _,drag in pairs({launcherDrag,panelDrag})do
         if drag and ((drag.touch and input==drag.input) or
             (not drag.touch and input.UserInputType==Enum.UserInputType.MouseMovement)) then
             local delta=Vector2.new(input.Position.X,input.Position.Y)-drag.start
@@ -1396,7 +1445,36 @@ local function resize()
     local camera=Workspace.CurrentCamera
     if not camera then return end
     local vp=camera.ViewportSize
-    scale.Scale=clamp(math.min((vp.X-20)/740,(vp.Y-50)/450),.45,1)
+    local compact=vp.X<640
+    local factor=if compact then .88 else 1
+    local width=math.max(1,math.min(820,(vp.X-20)/factor))
+    local height=math.max(1,math.min(540,(vp.Y-55)/factor))
+    scale.Scale=factor
+    main.Size=UDim2.fromOffset(width,height)
+    if compact then
+        sidebar.Size=UDim2.new(1,0,0,148)
+        brand.Position=UDim2.fromOffset(12,5)
+        versionLabel.Visible=false
+        nav.Position=UDim2.fromOffset(10,37)
+        nav.Size=UDim2.new(1,-20,0,105)
+        navLayout.CellSize=UDim2.new(1/3,-4,0,31)
+        navLayout.CellPadding=UDim2.fromOffset(6,4)
+        content.Position=UDim2.fromOffset(0,148)
+        content.Size=UDim2.new(1,0,1,-148)
+    else
+        sidebar.Size=UDim2.new(0,190,1,0)
+        brand.Position=UDim2.fromOffset(14,14)
+        versionLabel.Visible=true
+        nav.Position=UDim2.fromOffset(12,80)
+        nav.Size=UDim2.new(1,-24,1,-90)
+        navLayout.CellSize=UDim2.new(1,0,0,math.clamp((height-125)/7,24,42))
+        navLayout.CellPadding=UDim2.fromOffset(6,5)
+        content.Position=UDim2.fromOffset(190,0)
+        content.Size=UDim2.new(1,-190,1,0)
+    end
+    -- Center the window on orientation/viewport changes so it remains reachable.
+    main.AnchorPoint=Vector2.new(.5,.5)
+    main.Position=UDim2.fromScale(.5,.5)
 end
 local cameraConn=nil
 local function watchCamera()
@@ -1571,4 +1649,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.6] Cinematic Shadow Tone ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.7] Gloss & Fluent Refresh ready. Press F3 or V.")
