@@ -120,12 +120,13 @@ function Schema.Presets(data)
 end
 function Schema.Migrate(data)
     if type(data)~="table" or type(data.slots)~="table" then return nil end
-    local version=tonumber(data.version) or 1
+    local version=data.version==nil and 1 or tonumber(data.version)
     if version~=1 and version~=2 and version~=3 then return nil end
     local out=Schema.Empty()
     local count=0
     for i=1,3 do
-        local slot=data.slots[tostring(i)] or data.slots[i]
+        local slot=data.slots[tostring(i)]
+        if slot==nil then slot=data.slots[i] end
         if slot~=nil then
             if type(slot)~="table" or type(slot.data)~="table" then return nil end
             local copy=table.clone(slot.data)
