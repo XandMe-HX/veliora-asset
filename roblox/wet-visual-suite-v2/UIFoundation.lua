@@ -1,7 +1,8 @@
--- Wet Visual Suite v2.0 / STEP 8.3
+-- Wet Visual Suite v2.0 / STEP 8.4
 -- Native Roblox Studio client UI foundation. No visual-engine side effects.
 -- ModuleScript: require it from a LocalScript in an experience you own.
 local ThemeManager = require(script.Parent:WaitForChild("ThemeManager"))
+local Components = require(script.Parent:WaitForChild("Components"))
 local Foundation = {}
 Foundation.__index = Foundation
 
@@ -82,6 +83,10 @@ function Foundation.new(parent, preferences)
         ResetOnSpawn = false, IgnoreGuiInset = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     })
+    self.Components = Components.new(self.Theme,self.Gui)
+    self._appearanceControls = {}
+    self._navIcons = {}
+    self._navLabels = {}
     self.Window = make("Frame", self.Gui, "Window", {
         Size = UDim2.new(1, -32, 1, -32),
         Position = UDim2.fromScale(.5,.5), AnchorPoint = Vector2.new(.5,.5),
@@ -178,7 +183,21 @@ function Foundation.new(parent, preferences)
             Size = UDim2.new(1,-4,0,36), LayoutOrder = index,
             TextXAlignment = Enum.TextXAlignment.Left,
         })
-        make("UIPadding", navButton, "TextPadding", {PaddingLeft = UDim.new(0,10)})
+        navButton.Text=""
+        local key=name
+        local icon=self.Components:Icon(navButton,key,18,function(t)
+            return self._page==key and t.text or t.muted
+        end)
+        icon.Root.AnchorPoint=Vector2.new(0,.5)
+        icon.Root.Position=UDim2.new(0,10,.5,0)
+        self._navIcons[name]=icon
+        local navLabel=label(navButton,"NavLabel",name,13,{
+            Size=UDim2.new(1,-40,1,0),Position=UDim2.fromOffset(36,0),
+        })
+        self._navLabels[name]=navLabel
+        self.Theme:Register(navLabel,{TextColor3=function(t)
+            return self._page==key and t.text or t.muted
+        end})
         self._nav[name] = navButton
         connect(self, navButton.Activated, function() self:SetPage(name) end)
         for tabIndex, tabName in ipairs(tabNames) do
@@ -276,36 +295,73 @@ function Foundation:_registerTheme()
     end
 end
 
--- Only real theme actions are shown at this stage. Remaining appearance
--- controls will use the same preference API when reusable components arrive.
+-- Appearance uses the same reusable controls as later visual pages.
 function Foundation:_buildThemePicker()
     local view=self:GetContent("Settings","Appearance")
-    local title=label(view,"ThemeTitle","Choose appearance",16,{
-        Size=UDim2.new(1,-8,0,28), LayoutOrder=1,
-        Font=Enum.Font.GothamMedium,
+    local card=self.Components:SectionCard(view,"Interface Theme","Choose appearance and adjust the interface. These settings do not change the world.")
+    local prefs=self.Theme:GetPreferences()
+    self._themeChoice=self.Components:Tab(card.Content,{
+        options={"Noir Native","Aurora Glass"},default=prefs.theme,
+        onChange=function(name) self:SetTheme(name) end,
     })
-    self.Theme:Register(title,{TextColor3="text"})
-    for index,name in ipairs({"Noir Native","Aurora Glass"}) do
-        local key=name
-        local choice=button(view,"Theme_"..index,key,{
-            Size=UDim2.new(1,-8,0,40),LayoutOrder=index+1,
+    local appearance=self.Components:SectionCard(view,"Window Appearance","Glass and glow are available in Aurora Glass.")
+    appearance.Root.LayoutOrder=2
+    local function slider(parent,key,name,min,max,step)
+        local control=self.Components:Slider(parent,{
+            label=name,min=min,max=max,step=step,default=prefs[key],
+            onChange=function(value) self:SetThemePreference(key,value,false) end,
         })
-        self.Theme:Register(choice,{
-            BackgroundColor3=function(t) return self:GetTheme()==key and t.accent or t.surface end,
-            TextColor3=function(t) return self:GetTheme()==key and t.ink or t.text end,
-        })
-        connect(self,choice.Activated,function() self:SetTheme(key) end)
+        self._appearanceControls[key]=control
+    end
+    slider(appearance.Content,"opacity","Window Opacity (%)",40,100,1)
+    slider(appearance.Content,"glass","Glass Intensity (%)",0,100,1)
+    slider(appearance.Content,"glow","Glow Intensity (%)",0,100,1)
+    slider(appearance.Content,"border","Border Intensity (%)",0,100,1)
+    slider(appearance.Content,"round","Corner Radius (px)",8,24,1)
+    local remember=self.Components:Toggle(appearance.Content,{
+        label="Remember Theme",default=prefs.rememberTheme,
+        onChange=function(value) self:SetThemePreference("rememberTheme",value,false) end,
+    })
+    self._appearanceControls.rememberTheme=remember
+    local interface=self:GetContent("Settings","Interface")
+    local motion=self.Components:SectionCard(interface,"Motion","Controls theme transition motion. Other motion is added in STEP 8.7.")
+    self._appearanceControls.animations=self.Components:Toggle(motion.Content,{
+        label="Enable Animations",default=prefs.animations,
+        onChange=function(value) self:SetThemePreference("animations",value,false) end,
+    })
+    slider(motion.Content,"speed","Animation Speed (%)",0,200,10)
+    self:_syncAppearance()
+end
+function Foundation:_syncAppearance()
+    local p=self.Theme:GetPreferences()
+    if self._themeChoice then self._themeChoice:SetValue(p.theme,true) end
+    for key,control in pairs(self._appearanceControls) do
+        local disabled=((key=="glass" or key=="glow") and p.theme~="Aurora Glass")
+            or (key=="speed" and not p.animations)
+        -- Temporarily enable only if needed to sync a disabled control.
+        if self._appearanceDisabled and self._appearanceDisabled[key] and control:GetValue()~=p[key] then
+            control:SetDisabled(false)
+        end
+        if control:GetValue()~=p[key] then control:SetValue(p[key],true) end
+        self._appearanceDisabled=self._appearanceDisabled or {}
+        if self._appearanceDisabled[key]~=disabled then
+            control:SetDisabled(disabled)
+            self._appearanceDisabled[key]=disabled
+        end
     end
 end
-
 function Foundation:GetTheme() return self.Theme:GetTheme() end
 function Foundation:SetTheme(name,animate)
     if not self._alive then return false end
-    return self.Theme:SetTheme(name,animate)
+    local ok=self.Theme:SetTheme(name,animate)
+    if ok then self:_syncAppearance() end
+    return ok
 end
 function Foundation:SetThemePreference(key,value,animate)
     if not self._alive then return false end
-    return self.Theme:SetPreference(key,value,animate)
+    local ok=self.Theme:SetPreference(key,value,animate)
+    if ok then self:_syncAppearance() end
+    return ok
 end
 function Foundation:ExportThemePreferences()
     return self.Theme:ExportPreferences()
@@ -355,6 +411,7 @@ function Foundation:SetOpen(open)
     self._open = open == true
     self.Window.Visible = self._open
     self.Launcher.Visible = not self._open
+    self.Components:SetVisible(self._open)
     return true
 end
 function Foundation:IsCollapsed() return self._collapsed end
@@ -368,9 +425,11 @@ function Foundation:SetCollapsed(collapsed)
     self.Brand.Text = self._collapsed and "W" or "Wet Visual Suite"
     self.Version.Visible = not self._collapsed
     self.CollapseButton.Text = self._collapsed and ">" or "Collapse sidebar"
-    for index, name in ipairs(self._order) do
-        -- Text initials/indices are temporary navigation markers; icons arrive in STEP 8.4.
-        self._nav[name].Text = self._collapsed and string.format("%02d",index) or name
+    for _, name in ipairs(self._order) do
+        self._navLabels[name].Visible=not self._collapsed
+        local icon=self._navIcons[name].Root
+        icon.AnchorPoint=self._collapsed and Vector2.new(.5,.5) or Vector2.new(0,.5)
+        icon.Position=self._collapsed and UDim2.fromScale(.5,.5) or UDim2.new(0,10,.5,0)
     end
     return true
 end
@@ -384,10 +443,14 @@ function Foundation:Destroy()
     self._alive = false
     for _, connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
+    self.Components:Destroy()
     self.Theme:Destroy()
     self.Gui:Destroy()
     table.clear(self._pages)
     table.clear(self._nav)
+    table.clear(self._navIcons)
+    table.clear(self._navLabels)
+    table.clear(self._appearanceControls)
     table.clear(self._tabs)
 end
 
