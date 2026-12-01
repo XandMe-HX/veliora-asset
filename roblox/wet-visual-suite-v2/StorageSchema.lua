@@ -46,8 +46,8 @@ local FIELD_RANGES={
 
 local qualities={Balanced=true,Ultra=true,["High Ultra"]=true,Max=true,Off=true,Custom=true}
 local modes={Auto=true,Day=true,["Golden Hour"]=true,Sunset=true,Dusk=true,Night=true,["Neon Night"]=true,Cinematic=true,Realistic=true}
-local uiDefaults={theme="Noir Native",opacity=100,glass=70,glow=35,border=50,round=18,scale=100,animations=true,speed=100,rememberTheme=true,reducedMotion=false,sound=false}
-local uiRanges={opacity={40,100},glass={0,100},glow={0,100},border={0,100},round={8,24},scale={70,130},speed={0,200}}
+local uiDefaults={theme="Noir Native",opacity=100,glass=70,glow=35,border=50,round=18,scale=100,animations=true,speed=100,rememberTheme=true,reducedMotion=false,sound=false,rememberWindow=true,snapLauncher=true,windowX=.5,windowY=.5,windowW=960,windowH=620,launcherX=1,launcherY=.5}
+local uiRanges={opacity={40,100},glass={0,100},glow={0,100},border={0,100},round={8,24},scale={70,130},speed={0,200},windowX={0,1},windowY={0,1},windowW={340,1600},windowH={280,1000},launcherX={0,1},launcherY={0,1}}
 local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.huge end
 function Schema.Name(v)
     if type(v)~="string" or #v>128 or not utf8.len(v) then return nil end
@@ -97,6 +97,7 @@ function Schema.Preferences(data)
         out[k]=v
     end
     if not out.rememberTheme then out.theme="Noir Native" end
+    if not out.rememberWindow then for _,k in ipairs({"windowX","windowY","windowW","windowH"}) do out[k]=uiDefaults[k] end end
     return out
 end
 function Schema.Empty() return {version=4,slots={},selectedSlot=1} end
