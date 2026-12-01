@@ -24,6 +24,11 @@ return function()
         assert(life.UI.Theme:GetPreferences().windowX==.8)
         assert(engine:Get("charGlossBias")==.85)
         assert(life.Engine==engine)
+        local saveDeadline=os.clock()+5
+        repeat task.wait() until not life.Panel._dirty or os.clock()>saveDeadline
+        assert(not life.Panel._dirty,"Pending UI save must resume after rebuild")
+        assert(life.Store:Get("ui").windowX==.8)
+        assert(life.Store:Get("ui").theme=="Noir Native")
     end)
     life:Destroy();engine:Destroy()
     if not ok then error(err,0) end
