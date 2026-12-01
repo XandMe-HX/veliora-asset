@@ -17,7 +17,7 @@ function Motion:Cancel(object,finish)
     r.connection:Disconnect()
     r.destroying:Disconnect()
     r.tween:Cancel();r.tween:Destroy()
-    if finish then
+    if finish and object.Parent then
         for k,v in pairs(r.goals) do object[k]=v end
         if r.done then r.done() end
     end
