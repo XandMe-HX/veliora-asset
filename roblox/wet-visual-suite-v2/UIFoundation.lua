@@ -355,13 +355,19 @@ function Foundation:GetTheme() return self.Theme:GetTheme() end
 function Foundation:SetTheme(name,animate)
     if not self._alive then return false end
     local ok=self.Theme:SetTheme(name,animate)
-    if ok then self:_syncAppearance() end
+    if ok then
+        self:_syncAppearance()
+        if self.OnPreferencesChanged then self.OnPreferencesChanged() end
+    end
     return ok
 end
 function Foundation:SetThemePreference(key,value,animate)
     if not self._alive then return false end
     local ok=self.Theme:SetPreference(key,value,animate)
-    if ok then self:_syncAppearance() end
+    if ok then
+        self:_syncAppearance()
+        if self.OnPreferencesChanged then self.OnPreferencesChanged() end
+    end
     return ok
 end
 function Foundation:ExportThemePreferences()
