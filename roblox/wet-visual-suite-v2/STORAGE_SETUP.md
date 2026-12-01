@@ -21,6 +21,8 @@ is intentionally Studio-only. Do not install the old v1.7 LocalScript alongside 
     - Components (ModuleScript)
       - UIClick (optional Sound, use an audio asset you own or have permission to use)
     - MotionController (ModuleScript)
+    - LayoutController (ModuleScript)
+    - PreviewLifecycle (ModuleScript)
     - PresetStore (ModuleScript)
     - PresetPanel (ModuleScript)
 
@@ -73,6 +75,12 @@ References:
 
 ## STEP 8.7 motion testing
 
-F3 opens/closes the window when no TextBox is focused, the input is not consumed and no modal is active. Reduced Motion or animation speed zero completes transitions immediately. Sound Feedback defaults Off; it plays only if the developer supplies the optional UIClick Sound template. The main window uses scale motion rather than a full CanvasGroup fade to avoid large offscreen textures. Drag, resize and position persistence are STEP 8.8.
+F3 opens/closes the window when no TextBox is focused, the input is not consumed and no modal is active. Reduced Motion or animation speed zero completes transitions immediately. Sound Feedback defaults Off; it plays only if the developer supplies the optional UIClick Sound template. The main window uses scale motion rather than a full CanvasGroup fade to avoid large offscreen textures. Drag, resize and position persistence are integrated in STEP 8.8.
 
 Run the MotionController.spec ModuleScript from a temporary LocalScript with PlayerGui to test rapid reversals and cleanup. Actual runtime verification is still required.
+
+## STEP 8.8 responsive and recovery testing
+
+Settings > Interface includes UI Scale (70–130%), Remember Window, Snap Launcher and Reset Window Position. The actual scale is capped to fit the safe viewport. Drag the breadcrumb in the top bar to move the window; resize from the bottom-right corner on desktop. On narrow or short viewports the sidebar collapses automatically, and the header compacts. The launcher supports touch and mouse dragging; a tap opens the window, and snap aligns it to a horizontal edge. Window geometry is normalized across resolutions; Remember Window Off resets window geometry on the next session, not during a GUI rebuild. Launcher position remains independent.
+
+Run LayoutController.spec with PlayerGui and PreviewLifecycle.spec without arguments from temporary LocalScripts. For a manual rebuild test remove only WetVisualSuiteV2Foundation from PlayerGui during Play mode. Confirm that the same engine remains alive, with the previous page, tab, theme and geometry. Recovery is scoped to the owned ScreenGui while the LocalScript is alive; it pauses after three rebuilds within ten seconds. Do not use it to circumvent game or platform controls. A destroyed LocalScript is not recovered. Test mouse/touch and different Studio device emulations; the static checks do not replace these tests.
