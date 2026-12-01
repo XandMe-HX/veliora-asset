@@ -79,6 +79,8 @@ function PresetPanel.new(ui,engine,store)
     self.UIStatus=info(prefs)
     action(prefs,"Save UI Preferences",function() self:SaveUI(true) end)
     self:Refresh(true)
+    self._saveGeneration=0
+    ui.OnPreferencesChanged=function() self:QueueUI() end
     return self
 end
 function PresetPanel:Refresh(names)
@@ -107,16 +109,30 @@ function PresetPanel:Run(callback)
     self:Refresh(called and ok==true)
     self.C:Notification({title=called and ok and "Preset operation" or "Operation failed",message=called and tostring(message) or "Operation interrupted"})
 end
+function PresetPanel:QueueUI()
+    if not self._alive then return end
+    self._saveGeneration+=1
+    local generation=self._saveGeneration
+    self.UIStatus.Text="UI preferences changed; waiting to save"
+    task.delay(2.5,function()
+        if self._alive and self._saveGeneration==generation then self:SaveUI(false) end
+    end)
+end
 function PresetPanel:SaveUI(show)
     if not self._alive then return end
+    if show then self._saveGeneration+=1 end
+    local generation=self._saveGeneration
     local ok,message=self.Store:SaveUI(self.UI:ExportThemePreferences())
     if not self._alive then return end
-    self.UIStatus.Text="UI storage: "..self.Store:Status("ui").." | "..tostring(message)
+    if generation==self._saveGeneration then
+        self.UIStatus.Text="UI storage: "..self.Store:Status("ui").." | "..tostring(message)
+    end
     if show then self.C:Notification({title=ok and "UI preferences" or "Save failed",message=message}) end
 end
 function PresetPanel:Destroy()
     if not self._alive then return end
     self._alive=false
+    self.UI.OnPreferencesChanged=nil
     for _,c in ipairs(self._cards) do c:Destroy() end
     table.clear(self._cards)
 end
