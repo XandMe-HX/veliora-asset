@@ -22,6 +22,7 @@ local THEMES = {
 local DEFAULTS = {
     theme="Noir Native", opacity=100, glass=70, glow=35, border=50,
     round=18, scale=100, animations=true, speed=100, rememberTheme=true,
+    reducedMotion=false, sound=false,
 }
 local RANGES = {
     opacity={40,100}, glass={0,100}, glow={0,100}, border={0,100},
@@ -72,8 +73,10 @@ function Manager:_cancel(object)
     local tween=self._tweens[object]
     if tween then
         self._tweens[object]=nil
-        tween:Cancel()
-        tween:Destroy()
+        tween.connection:Disconnect()
+        tween.destroying:Disconnect()
+        tween.instance:Cancel()
+        tween.instance:Destroy()
     end
 end
 function Manager:_apply(object,spec,animate)
@@ -81,8 +84,8 @@ function Manager:_apply(object,spec,animate)
     local tokens=THEMES[self._prefs.theme]
     local goals={}
     local p=self._prefs
-    local duration=.25*100/math.max(p.speed,1)
-    local motion=animate==true and p.animations and p.speed>0
+    local duration=math.min(2,.25*100/math.max(p.speed,1))
+    local motion=animate==true and p.animations and not p.reducedMotion and p.speed>0
     for property, resolver in pairs(spec) do
         local value
         if type(resolver)=="function" then value=resolver(tokens,p,self)
@@ -98,7 +101,16 @@ function Manager:_apply(object,spec,animate)
     end
     if next(goals) then
         local tween=TweenService:Create(object,TweenInfo.new(duration,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),goals)
-        self._tweens[object]=tween
+        local record={instance=tween}
+        self._tweens[object]=record
+        record.destroying=object.Destroying:Connect(function() self:_cancel(object) end)
+        record.connection=tween.Completed:Connect(function()
+            if self._tweens[object]~=record then return end
+            self._tweens[object]=nil
+            record.connection:Disconnect()
+            record.destroying:Disconnect()
+            tween:Destroy()
+        end)
         tween:Play()
     end
 end
