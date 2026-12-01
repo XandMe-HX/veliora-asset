@@ -1,0 +1,289 @@
+-- Wet Visual Suite v2.0 / STEP 8.2
+-- Native Roblox Studio client UI foundation. No visual-engine side effects.
+-- ModuleScript: require it from a LocalScript in an experience you own.
+local Foundation = {}
+Foundation.__index = Foundation
+
+local PAGES = {
+    {"Overview", "Visual engine at a glance."},
+    {"Looks", "Graphics quality and visual profiles."},
+    {"Lighting", "Light balance and color grading."},
+    {"Shadows", "Shadow properties and tone."},
+    {"Characters", "Surface and material appearance."},
+    {"Reflection", "Surface reflections and wet overlays."},
+    {"Water", "Terrain water properties."},
+    {"Atmosphere", "Fog and atmospheric effects."},
+    {"Camera", "Optical focus and depth of field."},
+    {"Presets", "Personal visual configurations."},
+    {"Settings", "Appearance, interface and engine preferences."},
+}
+local COLORS = {
+    window = Color3.fromRGB(17,17,17),
+    sidebar = Color3.fromRGB(28,28,28),
+    surface = Color3.fromRGB(36,36,36),
+    selected = Color3.fromRGB(54,54,54),
+    text = Color3.fromRGB(245,245,245),
+    muted = Color3.fromRGB(163,163,163),
+}
+local function make(class, parent, name, props)
+    local item = Instance.new(class)
+    item.Name = name
+    for key, value in pairs(props or {}) do
+        item[key] = value
+    end
+    item.Parent = parent
+    return item
+end
+local function corner(parent, radius)
+    make("UICorner", parent, "Corner", {CornerRadius = UDim.new(0, radius)})
+end
+local function label(parent, name, text, size, props)
+    local values = {
+        BackgroundTransparency = 1, Text = text,
+        TextColor3 = COLORS.text, TextSize = size,
+        Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }
+    for key, value in pairs(props or {}) do values[key] = value end
+    return make("TextLabel", parent, name, values)
+end
+local function button(parent, name, text, props)
+    local values = {
+        Text = text, TextColor3 = COLORS.text, TextSize = 13,
+        Font = Enum.Font.GothamMedium, AutoButtonColor = false,
+        BorderSizePixel = 0, BackgroundColor3 = COLORS.surface,
+        Selectable = true, TextTruncate = Enum.TextTruncate.AtEnd,
+    }
+    for key, value in pairs(props or {}) do values[key] = value end
+    local item = make("TextButton", parent, name, values)
+    corner(item, 8)
+    return item
+end
+local function connect(self, signal, callback)
+    local connection = signal:Connect(callback)
+    self._connections[#self._connections + 1] = connection
+end
+local function tabsFor(name)
+    if name == "Settings" then return {"Appearance", "Interface", "Engine"} end
+    return {"General", "Advanced"}
+end
+
+function Foundation.new(parent)
+    assert(typeof(parent) == "Instance" and parent:IsA("PlayerGui"),
+        "UIFoundation.new expects a PlayerGui")
+    local self = setmetatable({
+        _alive = true, _open = true, _collapsed = false,
+        _page = "Overview", _pages = {}, _order = {},
+        _connections = {}, _nav = {}, _tabs = {}, _selectedTabs = {},
+    }, Foundation)
+    self.Gui = make("ScreenGui", nil, "WetVisualSuiteV2Foundation", {
+        ResetOnSpawn = false, IgnoreGuiInset = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    })
+    self.Window = make("Frame", self.Gui, "Window", {
+        Size = UDim2.new(1, -32, 1, -32),
+        Position = UDim2.fromScale(.5,.5), AnchorPoint = Vector2.new(.5,.5),
+        BackgroundColor3 = COLORS.window, BorderSizePixel = 0,
+        ClipsDescendants = true,
+    })
+    make("UISizeConstraint", self.Window, "DesktopBounds", {
+        MaxSize = Vector2.new(960,620),
+    })
+    corner(self.Window, 18)
+    self.Sidebar = make("Frame", self.Window, "Sidebar", {
+        Size = UDim2.new(0,210,1,0),
+        BackgroundColor3 = COLORS.sidebar, BorderSizePixel = 0,
+        ClipsDescendants = true,
+    })
+    self.Brand = label(self.Sidebar, "Brand", "Wet Visual Suite", 16, {
+        Size = UDim2.new(1,-24,0,30), Position = UDim2.fromOffset(12,12),
+        Font = Enum.Font.GothamBold,
+    })
+    self.Version = label(self.Sidebar, "Version", "VISUAL ENGINE / 2.0", 10, {
+        Size = UDim2.new(1,-24,0,18), Position = UDim2.fromOffset(12,42),
+        TextColor3 = COLORS.muted,
+    })
+    local nav = make("ScrollingFrame", self.Sidebar, "Navigation", {
+        Position = UDim2.fromOffset(8,70), Size = UDim2.new(1,-16,1,-126),
+        BackgroundTransparency = 1, BorderSizePixel = 0,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(),
+        ScrollBarThickness = 3, ScrollingDirection = Enum.ScrollingDirection.Y,
+    })
+    make("UIListLayout", nav, "NavLayout", {
+        SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0,4),
+    })
+    self.CollapseButton = button(self.Sidebar, "Collapse", "Collapse sidebar", {
+        Position = UDim2.new(0,8,1,-46), Size = UDim2.new(1,-16,0,36),
+    })
+    self.Main = make("Frame", self.Window, "Main", {
+        Position = UDim2.fromOffset(210,0), Size = UDim2.new(1,-210,1,0),
+        BackgroundTransparency = 1,
+    })
+    self.Topbar = make("Frame", self.Main, "Topbar", {
+        Size = UDim2.new(1,0,0,53), BackgroundColor3 = COLORS.sidebar,
+        BorderSizePixel = 0,
+    })
+    self.Crumb = label(self.Topbar, "Breadcrumb", "Wet Visual Suite / Overview", 12, {
+        Size = UDim2.new(1,-60,1,0), Position = UDim2.fromOffset(16,0),
+        TextColor3 = COLORS.muted,
+    })
+    local close = button(self.Topbar, "Close", "X", {
+        AnchorPoint = Vector2.new(1,.5), Position = UDim2.new(1,-12,.5,0),
+        Size = UDim2.fromOffset(30,30),
+    })
+    self.Title = label(self.Main, "Title", "", 24, {
+        Position = UDim2.fromOffset(16,65), Size = UDim2.new(1,-32,0,32),
+        Font = Enum.Font.GothamBold,
+    })
+    self.Description = label(self.Main, "Description", "", 12, {
+        Position = UDim2.fromOffset(16,99), Size = UDim2.new(1,-32,0,22),
+        TextColor3 = COLORS.muted,
+    })
+    self.TabBar = make("Frame", self.Main, "Tabs", {
+        Position = UDim2.fromOffset(16,131), Size = UDim2.new(1,-32,0,34),
+        BackgroundTransparency = 1,
+    })
+    self.Body = make("Frame", self.Main, "Body", {
+        Position = UDim2.fromOffset(16,177), Size = UDim2.new(1,-32,1,-221),
+        BackgroundTransparency = 1, ClipsDescendants = true,
+    })
+    self.Status = label(self.Main, "Status", "UI foundation / visual controls not connected", 11, {
+        Position = UDim2.new(0,16,1,-33), Size = UDim2.new(1,-32,0,22),
+        TextColor3 = COLORS.muted,
+    })
+    self.Launcher = button(self.Gui, "Launcher", "W", {
+        Size = UDim2.fromOffset(46,46), AnchorPoint = Vector2.new(1,.5),
+        Position = UDim2.new(1,-12,.5,0), TextSize = 22, Visible = false,
+    })
+    self.Launcher.Corner.CornerRadius = UDim.new(1,0)
+
+    for index, entry in ipairs(PAGES) do
+        local name, description = entry[1], entry[2]
+        local tabNames = tabsFor(name)
+        self._order[index] = name
+        self._selectedTabs[name] = tabNames[1]
+        local record = {description = description, tabs = tabNames, views = {}}
+        self._pages[name] = record
+        local navButton = button(nav, name, name, {
+            Size = UDim2.new(1,-4,0,36), LayoutOrder = index,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        })
+        make("UIPadding", navButton, "TextPadding", {PaddingLeft = UDim.new(0,10)})
+        self._nav[name] = navButton
+        connect(self, navButton.Activated, function() self:SetPage(name) end)
+        for tabIndex, tabName in ipairs(tabNames) do
+            local view = make("ScrollingFrame", self.Body, name .. "_" .. tabName, {
+                Size = UDim2.fromScale(1,1), BackgroundTransparency = 1,
+                BorderSizePixel = 0, ScrollBarThickness = 4,
+                ScrollingDirection = Enum.ScrollingDirection.Y,
+                AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                CanvasSize = UDim2.new(), Visible = false,
+            })
+            make("UIListLayout", view, "ContentLayout", {
+                Padding = UDim.new(0,12), SortOrder = Enum.SortOrder.LayoutOrder,
+            })
+            local tabButton = button(self.TabBar, name .. "_" .. tabName, tabName, {
+                Position = UDim2.new((tabIndex-1)/#tabNames, 0, 0, 0),
+                Size = UDim2.new(1/#tabNames,-6,1,0), Visible = false,
+            })
+            record.views[tabName] = view
+            self._tabs[tabButton] = {page = name, tab = tabName}
+            connect(self, tabButton.Activated, function()
+                if self._page == name then self:SetTab(tabName) end
+            end)
+        end
+    end
+    connect(self, close.Activated, function() self:SetOpen(false) end)
+    connect(self, self.Launcher.Activated, function() self:SetOpen(true) end)
+    connect(self, self.CollapseButton.Activated, function()
+        self:SetCollapsed(not self._collapsed)
+    end)
+    self:_refresh()
+    self.Gui.Parent = parent
+    return self
+end
+
+function Foundation:_refresh()
+    local name = self._page
+    local selectedTab = self._selectedTabs[name]
+    self.Crumb.Text = "Wet Visual Suite / " .. name
+    self.Title.Text = name
+    self.Description.Text = self._pages[name].description
+    for page, record in pairs(self._pages) do
+        local active = page == name
+        self._nav[page].BackgroundColor3 = active and COLORS.selected or COLORS.sidebar
+        self._nav[page].TextColor3 = active and COLORS.text or COLORS.muted
+        for tab, view in pairs(record.views) do
+            view.Visible = active and tab == selectedTab
+        end
+    end
+    for item, info in pairs(self._tabs) do
+        item.Visible = info.page == name
+        local selected = item.Visible and info.tab == selectedTab
+        item.BackgroundColor3 = selected and COLORS.text or COLORS.surface
+        item.TextColor3 = selected and COLORS.window or COLORS.text
+    end
+end
+
+function Foundation:GetPages() return table.clone(self._order) end
+function Foundation:GetPage() return self._page end
+function Foundation:GetTab() return self._selectedTabs[self._page] end
+function Foundation:GetContent(page, tab)
+    if not self._alive then return nil end
+    local record = self._pages[page]
+    return record and record.views[tab] or nil
+end
+function Foundation:SetPage(name)
+    if not self._alive or not self._pages[name] then return false end
+    self._page = name
+    self:_refresh()
+    return true
+end
+function Foundation:SetTab(name)
+    if not self._alive or not self._pages[self._page].views[name] then return false end
+    self._selectedTabs[self._page] = name
+    self:_refresh()
+    return true
+end
+function Foundation:IsOpen() return self._open end
+function Foundation:SetOpen(open)
+    if not self._alive then return false end
+    self._open = open == true
+    self.Window.Visible = self._open
+    self.Launcher.Visible = not self._open
+    return true
+end
+function Foundation:IsCollapsed() return self._collapsed end
+function Foundation:SetCollapsed(collapsed)
+    if not self._alive then return false end
+    self._collapsed = collapsed == true
+    local width = self._collapsed and 56 or 210
+    self.Sidebar.Size = UDim2.new(0,width,1,0)
+    self.Main.Position = UDim2.fromOffset(width,0)
+    self.Main.Size = UDim2.new(1,-width,1,0)
+    self.Brand.Text = self._collapsed and "W" or "Wet Visual Suite"
+    self.Version.Visible = not self._collapsed
+    self.CollapseButton.Text = self._collapsed and ">" or "Collapse sidebar"
+    for index, name in ipairs(self._order) do
+        -- Text initials/indices are temporary navigation markers; icons arrive in STEP 8.4.
+        self._nav[name].Text = self._collapsed and string.format("%02d",index) or name
+    end
+    return true
+end
+function Foundation:SetStatus(message)
+    if not self._alive then return false end
+    self.Status.Text = tostring(message)
+    return true
+end
+function Foundation:Destroy()
+    if not self._alive then return end
+    self._alive = false
+    for _, connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    self.Gui:Destroy()
+    table.clear(self._pages)
+    table.clear(self._nav)
+    table.clear(self._tabs)
+end
+
+return Foundation
