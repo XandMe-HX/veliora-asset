@@ -80,6 +80,7 @@ function PresetPanel.new(ui,engine,store)
     action(prefs,"Save UI Preferences",function() self:SaveUI(true) end)
     self:Refresh(true)
     self._saveGeneration=0
+    self._dirty=false
     ui.OnPreferencesChanged=function() self:QueueUI() end
     return self
 end
@@ -111,6 +112,7 @@ function PresetPanel:Run(callback)
 end
 function PresetPanel:QueueUI()
     if not self._alive then return end
+    self._dirty=true
     self._saveGeneration+=1
     local generation=self._saveGeneration
     self.UIStatus.Text="UI preferences changed; waiting to save"
@@ -120,11 +122,12 @@ function PresetPanel:QueueUI()
 end
 function PresetPanel:SaveUI(show)
     if not self._alive then return end
-    if show then self._saveGeneration+=1 end
+    if show then self._saveGeneration+=1;self._dirty=true end
     local generation=self._saveGeneration
     local ok,message=self.Store:SaveUI(self.UI:ExportThemePreferences())
     if not self._alive then return end
     if generation==self._saveGeneration then
+        self._dirty=not ok
         self.UIStatus.Text="UI storage: "..self.Store:Status("ui").." | "..tostring(message)
     end
     if show then self.C:Notification({title=ok and "UI preferences" or "Save failed",message=message}) end
