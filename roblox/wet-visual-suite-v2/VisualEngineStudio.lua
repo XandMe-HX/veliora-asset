@@ -720,6 +720,27 @@ function Suite:GetOptions(key)
     return {}
 end
 function Suite:Snapshot() return snapshot() end
+function Suite:LoadSnapshot(data)
+    if not self.Alive then return false end
+    local folder=game:GetService("ReplicatedStorage"):FindFirstChild("WVSStorage")
+    local schema=folder and folder:FindFirstChild("StorageSchema")
+    if not schema then return false end
+    local validated=require(schema).Visual(data,false)
+    if not validated then return false end
+    -- Restore prior effects before applying the exact saved settings.
+    -- Do not re-run a quality preset: that would overwrite custom values.
+    restoreAll()
+    applySnapshot(validated)
+    if S.enabled then
+        lastQuality=S.quality
+        fullApply()
+    else
+        S.quality="Off"
+    end
+    status="Personal preset loaded"
+    notify()
+    return true
+end
 function Suite:Subscribe(fn) return changedEvent.Event:Connect(fn) end
 function Suite:GetStatus() return status end
 function Suite:GetDiagnostics()
