@@ -232,12 +232,14 @@ local function saveProps(obj,props,target)
     end
 end
 
-saveProps(Lighting,{"ClockTime","Brightness","EnvironmentDiffuseScale","EnvironmentSpecularScale",
-    "ExposureCompensation","GlobalShadows","ShadowSoftness",
-    "Ambient","OutdoorAmbient","ColorShift_Top","ColorShift_Bottom"},lightingOriginal)
 local Terrain=Workspace.Terrain
-saveProps(Terrain,{"WaterReflectance","WaterTransparency",
-    "WaterWaveSize","WaterWaveSpeed"},terrainOriginal)
+local function captureLighting()
+    table.clear(lightingOriginal);table.clear(terrainOriginal)
+    saveProps(Lighting,{"ClockTime","Brightness","EnvironmentDiffuseScale","EnvironmentSpecularScale",
+        "ExposureCompensation","GlobalShadows","ShadowSoftness",
+        "Ambient","OutdoorAmbient","ColorShift_Top","ColorShift_Bottom"},lightingOriginal)
+    saveProps(Terrain,{"WaterReflectance","WaterTransparency","WaterWaveSize","WaterWaveSpeed"},terrainOriginal)
+end
 
 local function restoreProps(obj,record)
     for key,value in pairs(record)do safeSet(obj,key,value)end
@@ -265,6 +267,7 @@ local FOG_MODE_MULTIPLIER={
 }
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
+    if not lightingTouched then captureLighting() end
     lightingTouched=true
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
     if profile.clock~=nil then safeSet(Lighting,"ClockTime",profile.clock) end
@@ -434,6 +437,8 @@ local function restoreLighting()
         if fx and fx.Parent then fx:Destroy()end
     end
     table.clear(ownedEffects)
+    oldAtmosphere=nil;atmosphereOriginal=nil
+    previousSunRays=nil;sunRaysOriginal=nil
 end
 
 local function characterAncestor(part)
@@ -638,7 +643,7 @@ local function applyMode(name)
     if not MODE_PROFILES[name] then return end
     local old=S.mode
     S.mode=name
-    if S.enabled and S.lightingEnabled and name=="Auto" and old~="Auto" then
+    if S.enabled and S.lightingEnabled and MODE_PROFILES[name].clock==nil and MODE_PROFILES[old].clock~=nil then
         safeSet(Lighting,"ClockTime",lightingOriginal.ClockTime)
     end
     if S.enabled and S.lightingEnabled then applyLighting() end
