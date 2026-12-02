@@ -1,0 +1,152 @@
+{
+  "version": "2.0.0-standalone-alpha.1",
+  "stage": "A.6",
+  "status": "Packaged for native Studio alpha testing; import, compilation and runtime unverified",
+  "sourceCommit": "b84525225e3ca654379b7b0ba56088cdccb56236",
+  "candidate": {
+    "path": "BundleEntry.client.lua",
+    "gitBlob": "1eba57b1e24ebf9638a65aef2b944169d813ace6"
+  },
+  "sources": {
+    "integrationManifest": "d861587733f5d2dc49fb5269f39dcff208fbf82c",
+    "bootstrapManifest": "e26c570ffcf2815a1c6866efcf2d78458fdde664"
+  },
+  "files": [
+    {
+      "path": "XandMe-Wet-Visual-Suite-v2-ALL-IN-ONE.lua",
+      "gitBlob": "cee9eb8154757ae6ae6572ac20a98ca11e19a8d1",
+      "lines": 3578,
+      "characters": 164693
+    },
+    {
+      "path": "WetVisualSuite-v2.0-standalone-alpha.1.rbxmx",
+      "gitBlob": "db222cf73d8ddb13b6bee55a14d36894c266360c",
+      "characters": 165189,
+      "localScripts": 1,
+      "disabled": true
+    }
+  ],
+  "modules": [
+    {
+      "name": "StorageSchema",
+      "firstLine": 97,
+      "lastLine": 241,
+      "inputBlob": "8dcef91d0e13c552afc4d022d2b735575e877faf"
+    },
+    {
+      "name": "ThemeManager",
+      "firstLine": 245,
+      "lastLine": 415,
+      "inputBlob": "42431ee564507f9962990170b5e47a2a32ff7b8b"
+    },
+    {
+      "name": "MotionController",
+      "firstLine": 419,
+      "lastLine": 482,
+      "inputBlob": "86d4ee627b984ec041adb55311d2dcced06fff6f"
+    },
+    {
+      "name": "Components",
+      "firstLine": 486,
+      "lastLine": 1045,
+      "inputBlob": "c47e7ba939f7d83b33572440e1838e2a238e1a55"
+    },
+    {
+      "name": "LayoutController",
+      "firstLine": 1049,
+      "lastLine": 1202,
+      "inputBlob": "631f920d2b443d1a2a50d6e9cb37621421182a3d"
+    },
+    {
+      "name": "UIFoundation",
+      "firstLine": 1206,
+      "lastLine": 1782,
+      "inputBlob": "63598d4028bced71975a3f4f7a9ee7f42dc43a34"
+    },
+    {
+      "name": "VisualEngineStudio",
+      "firstLine": 1786,
+      "lastLine": 2783,
+      "inputBlob": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd"
+    },
+    {
+      "name": "VisualPages",
+      "firstLine": 2787,
+      "lastLine": 3018,
+      "inputBlob": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6"
+    },
+    {
+      "name": "PresetStore",
+      "firstLine": 3022,
+      "lastLine": 3155,
+      "inputBlob": "e1d1073736a9213a25ec551a974ee24550db3a04"
+    },
+    {
+      "name": "PresetPanel",
+      "firstLine": 3159,
+      "lastLine": 3307,
+      "inputBlob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0"
+    },
+    {
+      "name": "PreviewLifecycle",
+      "firstLine": 3311,
+      "lastLine": 3414,
+      "inputBlob": "5765dd9183dc2c89466af025af0339d8170059a7"
+    }
+  ],
+  "bootstrap": {
+    "firstLine": 3420,
+    "lastLine": 3552,
+    "originalBlob": "4c46dfac5a6441048b9bcd870b77b20b9dd13e23",
+    "change": "Read-only startup diagnostics getter inserted"
+  },
+  "entry": {
+    "firstLine": 3555,
+    "changes": "Version log, protected startup, observation report"
+  },
+  "configuration": {
+    "install": "StarterPlayer/StarterPlayerScripts",
+    "persistenceAttribute": "EnablePersistence",
+    "default": false,
+    "marker": "WVSStandaloneOwner",
+    "explicitStop": "RequestStop",
+    "diagnosticsAttribute": "EnableDiagnostics",
+    "diagnosticsDefault": true
+  },
+  "optionalServer": {
+    "schemaBlob": "8dcef91d0e13c552afc4d022d2b735575e877faf",
+    "serverBlob": "c76ab36bcbaec9facd1773fdf033c1bd655f7e86"
+  },
+  "verification": {
+    "staticChecks": {
+      "pinnedCandidate": true,
+      "moduleBodies": true,
+      "pinnedIntegration": true,
+      "pinnedBootstrapManifest": true,
+      "xmlRoundtrip": true,
+      "oneDisabledLocalScript": true,
+      "studioGuard": true,
+      "noNativeRequires": true,
+      "defaultSession": true,
+      "diagnosticsObservational": true,
+      "mainUnchanged": true,
+      "backupUnchanged": true,
+      "alphaUnchanged": true,
+      "serverUnchanged": true,
+      "legacyUnchanged": true
+    },
+    "nativeLuauCompilation": "not run",
+    "studioImport": "not run",
+    "studioRuntime": "not run",
+    "dataStore": "not run",
+    "memoryAndFPS": "not measured",
+    "renderingRegression": "not run"
+  },
+  "limitations": [
+    "Constructor rollback paths implemented for tracked resources; native failure injection still unverified",
+    "Script self-destruction callbacks are best effort in Deferred signal mode",
+    "Optional native RemoteFunction invocation may yield indefinitely",
+    "Do not run modular Alpha.1 and standalone concurrently",
+    "Memory/FPS and rendering regression unmeasured"
+  ]
+}
