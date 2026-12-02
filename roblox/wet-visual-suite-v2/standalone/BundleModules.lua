@@ -2988,31 +2988,58 @@ return Pages
 end)
 
 registry:Register("PresetStore",{"StorageSchema"},function(import)
--- STEP 8.6: local preset controller. Shared schema belongs in ReplicatedStorage.
+-- STEP A.3: standalone client store, bundled validation and optional Studio backend.
 local Http=game:GetService("HttpService")
-local folder=assert(game:GetService("ReplicatedStorage"):WaitForChild("WVSStorage",10),"WVSStorage missing")
 local Schema=import("StorageSchema")
 local Store={}
 Store.__index=Store
 local validators={presets=Schema.Presets,ui=Schema.Preferences}
+local function validRevision(n)
+    return type(n)=="number" and n>=0 and n<=9007199254740990 and n%1==0
+end
+local function decode(section,result)
+    if type(result)~="table" or not validRevision(result.revision) then return nil end
+    return validators[section](result.data)
+end
+local function discoverRemote()
+    local RS=game:GetService("ReplicatedStorage")
+    local folder=RS:FindFirstChild("WVSStorage") or RS:WaitForChild("WVSStorage",3)
+    if not folder or not folder:IsA("Folder") then return nil end
+    local remote=folder:FindFirstChild("Storage") or folder:WaitForChild("Storage",3)
+    if remote and remote:IsA("RemoteFunction") then return remote end
+    return nil
+end
 function Store.new(sessionOnly)
+    assert(sessionOnly==nil or type(sessionOnly)=="boolean","Expected optional sessionOnly boolean")
     local self=setmetatable({data={presets=Schema.Empty(),ui=Schema.Preferences({})},rev={},mode={},busy=false},Store)
-    self.remote=not sessionOnly and folder:WaitForChild("Storage",3) or nil
+    -- Default is session-only. Only explicit false requests native persistence.
+    self.remote=sessionOnly==false and discoverRemote() or nil
+    self.requestedPersistence=sessionOnly==false
+    self.readErrors={}
     for _,section in ipairs({"presets","ui"}) do
         self.mode[section]="Session only"
         if self.remote and self.remote:IsA("RemoteFunction") then
             local ok,accepted,result=pcall(function() return self.remote:InvokeServer("get",section) end)
-            local data=ok and accepted and type(result)=="table" and validators[section](result.data)
+            local data=ok and accepted==true and decode(section,result)
             if data then
                 self.data[section]=data;self.rev[section]=result.revision;self.mode[section]="DataStore"
+            else
+                self.readErrors[section]=not ok and "Storage request failed" or (accepted==true and "Invalid storage response" or tostring(result))
             end
             if section=="presets" then task.wait(1.05) end
+        elseif self.requestedPersistence then
+            self.readErrors[section]="Optional storage backend unavailable"
         end
     end
     return self
 end
 function Store:Get(section) return validators[section](self.data[section]) end
-function Store:Status(section) return self.mode[section] end
+function Store:Status(section)
+    return self.mode[section]
+end
+function Store:StorageDetail(section)
+    return self.mode[section],self.readErrors[section]
+end
 function Store:_save(section,data)
     if self.busy then return false,"Another storage operation is running" end
     data=validators[section](data)
@@ -3027,9 +3054,9 @@ function Store:_save(section,data)
     end)
     self.busy=false
     if not ok then return false,"Storage request failed" end
-    if not accepted then return false,tostring(result) end
-    local clean=type(result)=="table" and validators[section](result.data)
-    if not clean then return false,"Invalid storage response" end
+    if accepted~=true then return false,tostring(result) end
+    local clean=decode(section,result)
+    if not clean or result.revision~=self.rev[section]+1 then return false,"Invalid storage response; no local commit" end
     self.data[section]=clean;self.rev[section]=result.revision
     return true,"Saved to DataStore"
 end
