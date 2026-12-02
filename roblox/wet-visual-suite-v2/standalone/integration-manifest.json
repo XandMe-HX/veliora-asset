@@ -57,7 +57,7 @@
       "path": "LayoutController.lua",
       "inputBlob": "631f920d2b443d1a2a50d6e9cb37621421182a3d",
       "firstLine": 1049,
-      "lastLine": 1204,
+      "lastLine": 1202,
       "dependencies": [],
       "edits": [
         {
@@ -67,6 +67,10 @@
         {
           "before": "    self.UI.Theme:Unregister(self.ResizeHandle)",
           "after": "    if self.ResizeHandle then self.UI.Theme:Unregister(self.ResizeHandle) end"
+        },
+        {
+          "before": "    self.Root=root\n    ui.Layout=self\n    ui.Window.Parent=root",
+          "after": "    ui.Window.Parent=root"
         }
       ]
     },
@@ -74,8 +78,8 @@
       "name": "UIFoundation",
       "path": "UIFoundation.lua",
       "inputBlob": "63598d4028bced71975a3f4f7a9ee7f42dc43a34",
-      "firstLine": 1208,
-      "lastLine": 1784,
+      "firstLine": 1206,
+      "lastLine": 1782,
       "dependencies": [
         "ThemeManager",
         "Components",
@@ -121,8 +125,8 @@
       "name": "VisualEngineStudio",
       "path": "VisualEngineStudio.lua",
       "inputBlob": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd",
-      "firstLine": 1788,
-      "lastLine": 2785,
+      "firstLine": 1786,
+      "lastLine": 2783,
       "dependencies": [
         "StorageSchema"
       ],
@@ -165,8 +169,8 @@
       "name": "VisualPages",
       "path": "VisualPages.lua",
       "inputBlob": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6",
-      "firstLine": 2789,
-      "lastLine": 3020,
+      "firstLine": 2787,
+      "lastLine": 3018,
       "dependencies": [],
       "edits": [
         {
@@ -183,8 +187,8 @@
       "name": "PresetStore",
       "path": "PresetStore.lua",
       "inputBlob": "e1d1073736a9213a25ec551a974ee24550db3a04",
-      "firstLine": 3024,
-      "lastLine": 3157,
+      "firstLine": 3022,
+      "lastLine": 3155,
       "dependencies": [
         "StorageSchema"
       ],
@@ -231,8 +235,8 @@
       "name": "PresetPanel",
       "path": "PresetPanel.lua",
       "inputBlob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0",
-      "firstLine": 3161,
-      "lastLine": 3303,
+      "firstLine": 3159,
+      "lastLine": 3307,
       "dependencies": [],
       "edits": [
         {
@@ -242,6 +246,18 @@
         {
           "before": "    local function card(page,tab,title,description)",
           "after": "    if acquire then acquire(self) end\n    local function card(page,tab,title,description)"
+        },
+        {
+          "before": "    task.delay(2.5,function()\n        if self._alive and self._saveGeneration==generation then self:SaveUI(false) end\n    end)",
+          "after": "    if self._saveTask then task.cancel(self._saveTask) end\n    self._saveTask=task.delay(2.5,function()\n        self._saveTask=nil\n        if self._alive and self._saveGeneration==generation then self:SaveUI(false) end\n    end)"
+        },
+        {
+          "before": "    if show then self._saveGeneration+=1;self._dirty=true end",
+          "after": "    if show then\n        if self._saveTask then task.cancel(self._saveTask);self._saveTask=nil end\n        self._saveGeneration+=1;self._dirty=true\n    end"
+        },
+        {
+          "before": "    self._alive=false\n    self.UI.OnPreferencesChanged=nil",
+          "after": "    self._alive=false\n    if self._saveTask then task.cancel(self._saveTask);self._saveTask=nil end\n    self.UI.OnPreferencesChanged=nil"
         }
       ]
     },
@@ -249,8 +265,8 @@
       "name": "PreviewLifecycle",
       "path": "PreviewLifecycle.lua",
       "inputBlob": "5765dd9183dc2c89466af025af0339d8170059a7",
-      "firstLine": 3307,
-      "lastLine": 3405,
+      "firstLine": 3311,
+      "lastLine": 3414,
       "dependencies": [
         "UIFoundation",
         "VisualPages",
@@ -296,6 +312,18 @@
         {
           "before": "        self:_unmount()\n        local now=os.clock()",
           "after": "        local cleaned,err=pcall(function() self:_unmount() end)\n        if not cleaned then\n            self._pending=false\n            warn(\"[WVS] UI recovery stopped: \"..tostring(err))\n            return\n        end\n        local now=os.clock()"
+        },
+        {
+          "before": "    if #errors>0 then error(table.concat(errors,\" | \"),0) end",
+          "after": "    if #errors>0 then\n        self._cleanupFailure=table.concat(errors,\" | \")\n        error(self._cleanupFailure,0)\n    end\n    if self._cleanupFailure then error(self._cleanupFailure,0) end"
+        },
+        {
+          "before": "    if not self._alive or self.UI then return false end",
+          "after": "    if not self._alive or self.UI or self._cleanupFailure then return false end"
+        },
+        {
+          "before": "        if not self:Mount(state) then warn(\"[WVS] UI rebuild failed; restart the Studio preview.\") end",
+          "after": "        local mounted,result=pcall(function() return self:Mount(state) end)\n        if not mounted or not result then warn(\"[WVS] UI rebuild failed; restart the Studio preview: \"..tostring(result)) end"
         }
       ]
     }
@@ -437,6 +465,34 @@
     {
       "module": "PreviewLifecycle",
       "reason": "Do not rebuild after unsuccessful teardown"
+    },
+    {
+      "module": "LayoutController",
+      "reason": "Remove redundant ownership assignment"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Remember failed cleanup across subsequent shutdown attempts"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Block remount after cleanup failure"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Catch deferred mount rollback errors"
+    },
+    {
+      "module": "PresetPanel",
+      "reason": "Cancel superseded debounce timers"
+    },
+    {
+      "module": "PresetPanel",
+      "reason": "Explicit save cancels queued autosave"
+    },
+    {
+      "module": "PresetPanel",
+      "reason": "Cancel pending timer on teardown"
     }
   ]
 }
