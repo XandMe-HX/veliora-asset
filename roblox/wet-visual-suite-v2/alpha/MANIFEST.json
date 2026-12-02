@@ -1,0 +1,79 @@
+{
+  "sourceCommit": "f1fddac163a2e0218891134f807c45a7393b1b50",
+  "files": [
+    {
+      "path": "UIFoundation.lua",
+      "sha": "63598d4028bced71975a3f4f7a9ee7f42dc43a34",
+      "characters": 26048
+    },
+    {
+      "path": "ThemeManager.lua",
+      "sha": "42431ee564507f9962990170b5e47a2a32ff7b8b",
+      "characters": 6754
+    },
+    {
+      "path": "Components.lua",
+      "sha": "c47e7ba939f7d83b33572440e1838e2a238e1a55",
+      "characters": 28044
+    },
+    {
+      "path": "VisualEngineStudio.lua",
+      "sha": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd",
+      "characters": 40618
+    },
+    {
+      "path": "VisualPages.lua",
+      "sha": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6",
+      "characters": 14818
+    },
+    {
+      "path": "PresetStore.lua",
+      "sha": "e1d1073736a9213a25ec551a974ee24550db3a04",
+      "characters": 5190
+    },
+    {
+      "path": "PresetPanel.lua",
+      "sha": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0",
+      "characters": 6955
+    },
+    {
+      "path": "MotionController.lua",
+      "sha": "86d4ee627b984ec041adb55311d2dcced06fff6f",
+      "characters": 2393
+    },
+    {
+      "path": "LayoutController.lua",
+      "sha": "631f920d2b443d1a2a50d6e9cb37621421182a3d",
+      "characters": 7362
+    },
+    {
+      "path": "PreviewLifecycle.lua",
+      "sha": "5765dd9183dc2c89466af025af0339d8170059a7",
+      "characters": 3723
+    },
+    {
+      "path": "StorageSchema.lua",
+      "sha": "8dcef91d0e13c552afc4d022d2b735575e877faf",
+      "characters": 7074
+    },
+    {
+      "path": "Storage.server.lua",
+      "sha": "c76ab36bcbaec9facd1773fdf033c1bd655f7e86",
+      "characters": 3006
+    },
+    {
+      "path": "StudioPreview.client.lua",
+      "sha": "63a604cb2ece6474a4ea957591fe5fcc5029dacd",
+      "characters": 953
+    },
+    {
+      "path": "AuditRunner.client.lua",
+      "sha": "dbfbadd269dae572fff7235eabe01df92f61c299",
+      "characters": 1347
+    }
+  ],
+  "generated": [
+    "AlphaDiagnostics"
+  ],
+  "scriptsDisabled": true
+}
