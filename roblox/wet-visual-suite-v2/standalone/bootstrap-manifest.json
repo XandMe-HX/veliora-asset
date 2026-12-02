@@ -1,19 +1,19 @@
 {
-  "stage": "A.4",
-  "status": "Native Studio entry candidate; import/compile/runtime not verified",
+  "stage": "A.5",
+  "status": "Audited native Studio entry candidate; compilation and runtime pending",
   "baseBundle": {
     "path": "BundleModules.lua",
-    "sha": "b8d016f7f33d98e1b3292d60050fe18e4b7e8921"
+    "sha": "b7419ef579030612bb2af3e46dc2b4c7e8b3ec1c"
   },
   "integrationManifest": {
     "path": "integration-manifest.json",
-    "sha": "bd9779c58fbedfe28795a31db16d978bb07852ff"
+    "sha": "f17ade1cf30498cd077b6411339118aa2af04693"
   },
   "bootstrap": {
     "path": "BundleBootstrap.lua",
     "sha": "4c46dfac5a6441048b9bcd870b77b20b9dd13e23",
-    "firstLine": 3365,
-    "lastLine": 3479
+    "firstLine": 3411,
+    "lastLine": 3525
   },
   "output": "BundleEntry.client.lua",
   "entryDependencies": [
@@ -50,56 +50,57 @@
     {
       "name": "Components",
       "firstLine": 486,
-      "lastLine": 1044,
+      "lastLine": 1045,
       "inputBlob": "c47e7ba939f7d83b33572440e1838e2a238e1a55"
     },
     {
       "name": "LayoutController",
-      "firstLine": 1048,
-      "lastLine": 1201,
+      "firstLine": 1049,
+      "lastLine": 1204,
       "inputBlob": "631f920d2b443d1a2a50d6e9cb37621421182a3d"
     },
     {
       "name": "UIFoundation",
-      "firstLine": 1205,
-      "lastLine": 1776,
+      "firstLine": 1208,
+      "lastLine": 1784,
       "inputBlob": "63598d4028bced71975a3f4f7a9ee7f42dc43a34"
     },
     {
       "name": "VisualEngineStudio",
-      "firstLine": 1780,
-      "lastLine": 2753,
+      "firstLine": 1788,
+      "lastLine": 2785,
       "inputBlob": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd"
     },
     {
       "name": "VisualPages",
-      "firstLine": 2757,
-      "lastLine": 2987,
+      "firstLine": 2789,
+      "lastLine": 3020,
       "inputBlob": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6"
     },
     {
       "name": "PresetStore",
-      "firstLine": 2991,
-      "lastLine": 3124,
+      "firstLine": 3024,
+      "lastLine": 3157,
       "inputBlob": "e1d1073736a9213a25ec551a974ee24550db3a04"
     },
     {
       "name": "PresetPanel",
-      "firstLine": 3128,
-      "lastLine": 3269,
+      "firstLine": 3161,
+      "lastLine": 3303,
       "inputBlob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0"
     },
     {
       "name": "PreviewLifecycle",
-      "firstLine": 3273,
-      "lastLine": 3359,
+      "firstLine": 3307,
+      "lastLine": 3405,
       "inputBlob": "5765dd9183dc2c89466af025af0339d8170059a7"
     }
   ],
   "limitations": [
-    "Engine.new and Foundation.new may fail before returning a handle; partial internal constructor allocations cannot be guaranteed cleaned by the outer bootstrap",
+    "Constructor rollback paths implemented for tracked resources; native failure injection still unverified",
     "Script self-destruction callbacks are best effort in Deferred signal mode",
     "Optional native RemoteFunction invocation may yield indefinitely",
-    "Do not run modular Alpha.1 and standalone concurrently"
+    "Do not run modular Alpha.1 and standalone concurrently",
+    "Memory/FPS and rendering regression unmeasured"
   ]
 }
