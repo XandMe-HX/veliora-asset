@@ -3,17 +3,17 @@
   "status": "Audited native Studio entry candidate; compilation and runtime pending",
   "baseBundle": {
     "path": "BundleModules.lua",
-    "sha": "b7419ef579030612bb2af3e46dc2b4c7e8b3ec1c"
+    "sha": "45b548654201396f2dede4919e851838dcf29ee6"
   },
   "integrationManifest": {
     "path": "integration-manifest.json",
-    "sha": "f17ade1cf30498cd077b6411339118aa2af04693"
+    "sha": "d861587733f5d2dc49fb5269f39dcff208fbf82c"
   },
   "bootstrap": {
     "path": "BundleBootstrap.lua",
     "sha": "4c46dfac5a6441048b9bcd870b77b20b9dd13e23",
-    "firstLine": 3411,
-    "lastLine": 3525
+    "firstLine": 3420,
+    "lastLine": 3534
   },
   "output": "BundleEntry.client.lua",
   "entryDependencies": [
@@ -56,43 +56,43 @@
     {
       "name": "LayoutController",
       "firstLine": 1049,
-      "lastLine": 1204,
+      "lastLine": 1202,
       "inputBlob": "631f920d2b443d1a2a50d6e9cb37621421182a3d"
     },
     {
       "name": "UIFoundation",
-      "firstLine": 1208,
-      "lastLine": 1784,
+      "firstLine": 1206,
+      "lastLine": 1782,
       "inputBlob": "63598d4028bced71975a3f4f7a9ee7f42dc43a34"
     },
     {
       "name": "VisualEngineStudio",
-      "firstLine": 1788,
-      "lastLine": 2785,
+      "firstLine": 1786,
+      "lastLine": 2783,
       "inputBlob": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd"
     },
     {
       "name": "VisualPages",
-      "firstLine": 2789,
-      "lastLine": 3020,
+      "firstLine": 2787,
+      "lastLine": 3018,
       "inputBlob": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6"
     },
     {
       "name": "PresetStore",
-      "firstLine": 3024,
-      "lastLine": 3157,
+      "firstLine": 3022,
+      "lastLine": 3155,
       "inputBlob": "e1d1073736a9213a25ec551a974ee24550db3a04"
     },
     {
       "name": "PresetPanel",
-      "firstLine": 3161,
-      "lastLine": 3303,
+      "firstLine": 3159,
+      "lastLine": 3307,
       "inputBlob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0"
     },
     {
       "name": "PreviewLifecycle",
-      "firstLine": 3307,
-      "lastLine": 3405,
+      "firstLine": 3311,
+      "lastLine": 3414,
       "inputBlob": "5765dd9183dc2c89466af025af0339d8170059a7"
     }
   ],
