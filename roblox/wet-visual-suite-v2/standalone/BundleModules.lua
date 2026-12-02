@@ -1085,8 +1085,6 @@ function Layout.new(ui)
     self.Root=root
     root.Name="SafeViewport";root.Size=UDim2.fromScale(1,1)
     root.BackgroundTransparency=1;root.BorderSizePixel=0;root.Parent=ui.Gui
-    self.Root=root
-    ui.Layout=self
     ui.Window.Parent=root;ui.Launcher.Parent=root
     ui.Launcher.AnchorPoint=Vector2.zero
     local bounds=ui.Window:FindFirstChild("DesktopBounds")
@@ -3277,13 +3275,18 @@ function PresetPanel:QueueUI()
     self._saveGeneration+=1
     local generation=self._saveGeneration
     self.UIStatus.Text="UI preferences changed; waiting to save"
-    task.delay(2.5,function()
+    if self._saveTask then task.cancel(self._saveTask) end
+    self._saveTask=task.delay(2.5,function()
+        self._saveTask=nil
         if self._alive and self._saveGeneration==generation then self:SaveUI(false) end
     end)
 end
 function PresetPanel:SaveUI(show)
     if not self._alive then return end
-    if show then self._saveGeneration+=1;self._dirty=true end
+    if show then
+        if self._saveTask then task.cancel(self._saveTask);self._saveTask=nil end
+        self._saveGeneration+=1;self._dirty=true
+    end
     local generation=self._saveGeneration
     local ok,message=self.Store:SaveUI(self.UI:ExportThemePreferences())
     if not self._alive then return end
@@ -3296,6 +3299,7 @@ end
 function PresetPanel:Destroy()
     if not self._alive then return end
     self._alive=false
+    if self._saveTask then task.cancel(self._saveTask);self._saveTask=nil end
     self.UI.OnPreferencesChanged=nil
     for _,c in ipairs(self._cards) do c:Destroy() end
     table.clear(self._cards)
@@ -3325,10 +3329,14 @@ function Lifecycle:_unmount()
     self.Panel=nil;self.Pages=nil;self.UI=nil
     local errors={}
     dispose(panel,errors);dispose(pages,errors);dispose(ui,errors)
-    if #errors>0 then error(table.concat(errors," | "),0) end
+    if #errors>0 then
+        self._cleanupFailure=table.concat(errors," | ")
+        error(self._cleanupFailure,0)
+    end
+    if self._cleanupFailure then error(self._cleanupFailure,0) end
 end
 function Lifecycle:Mount(state)
-    if not self._alive or self.UI then return false end
+    if not self._alive or self.UI or self._cleanupFailure then return false end
     local parent=self.Player:FindFirstChildOfClass("PlayerGui")
     if not parent then return false end
     local ok,err=pcall(function()
@@ -3394,7 +3402,8 @@ function Lifecycle:_request(ui)
         end
         if not self._alive then return end
         self._pending=false
-        if not self:Mount(state) then warn("[WVS] UI rebuild failed; restart the Studio preview.") end
+        local mounted,result=pcall(function() return self:Mount(state) end)
+        if not mounted or not result then warn("[WVS] UI rebuild failed; restart the Studio preview: "..tostring(result)) end
     end)
 end
 function Lifecycle:Destroy()
