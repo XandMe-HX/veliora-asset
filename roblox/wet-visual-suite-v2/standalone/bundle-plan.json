@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "stage": "A.1",
+  "target": "Roblox Studio native LocalScript",
+  "sourceRoot": "roblox/wet-visual-suite-v2/",
+  "output": "standalone/XandMe-Wet-Visual-Suite-v2-ALL-IN-ONE.lua",
+  "runtime": {
+    "studioOnly": true,
+    "clientOnly": true,
+    "install": "StarterPlayer/StarterPlayerScripts",
+    "sessionOnlyDefault": true,
+    "dynamicCode": false
+  },
+  "modules": [
+    {
+      "name": "StorageSchema",
+      "path": "StorageSchema.lua",
+      "blob": "8dcef91d0e13c552afc4d022d2b735575e877faf",
+      "requires": []
+    },
+    {
+      "name": "ThemeManager",
+      "path": "ThemeManager.lua",
+      "blob": "42431ee564507f9962990170b5e47a2a32ff7b8b",
+      "requires": []
+    },
+    {
+      "name": "MotionController",
+      "path": "MotionController.lua",
+      "blob": "86d4ee627b984ec041adb55311d2dcced06fff6f",
+      "requires": []
+    },
+    {
+      "name": "Components",
+      "path": "Components.lua",
+      "blob": "c47e7ba939f7d83b33572440e1838e2a238e1a55",
+      "requires": []
+    },
+    {
+      "name": "LayoutController",
+      "path": "LayoutController.lua",
+      "blob": "631f920d2b443d1a2a50d6e9cb37621421182a3d",
+      "requires": []
+    },
+    {
+      "name": "UIFoundation",
+      "path": "UIFoundation.lua",
+      "blob": "63598d4028bced71975a3f4f7a9ee7f42dc43a34",
+      "requires": [
+        "ThemeManager",
+        "Components",
+        "MotionController",
+        "LayoutController"
+      ]
+    },
+    {
+      "name": "VisualEngineStudio",
+      "path": "VisualEngineStudio.lua",
+      "blob": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd",
+      "requires": [
+        "StorageSchema"
+      ]
+    },
+    {
+      "name": "VisualPages",
+      "path": "VisualPages.lua",
+      "blob": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6",
+      "requires": []
+    },
+    {
+      "name": "PresetStore",
+      "path": "PresetStore.lua",
+      "blob": "e1d1073736a9213a25ec551a974ee24550db3a04",
+      "requires": [
+        "StorageSchema"
+      ]
+    },
+    {
+      "name": "PresetPanel",
+      "path": "PresetPanel.lua",
+      "blob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0",
+      "requires": []
+    },
+    {
+      "name": "PreviewLifecycle",
+      "path": "PreviewLifecycle.lua",
+      "blob": "5765dd9183dc2c89466af025af0339d8170059a7",
+      "requires": [
+        "UIFoundation",
+        "VisualPages",
+        "PresetPanel"
+      ]
+    }
+  ],
+  "entry": {
+    "path": "StudioPreview.client.lua",
+    "blob": "63a604cb2ece6474a4ea957591fe5fcc5029dacd",
+    "requires": [
+      "VisualEngineStudio",
+      "PresetStore",
+      "PreviewLifecycle"
+    ]
+  },
+  "server": {
+    "optional": true,
+    "path": "Storage.server.lua",
+    "blob": "c76ab36bcbaec9facd1773fdf033c1bd655f7e86",
+    "sharedSchema": "StorageSchema.lua",
+    "remote": "ReplicatedStorage/WVSStorage/Storage"
+  },
+  "excluded": [
+    "AuditRunner.client.lua",
+    "*.spec.lua",
+    "alpha/",
+    "legacy v1.7"
+  ],
+  "status": "Architecture only; build not generated; native runtime not tested"
+}
