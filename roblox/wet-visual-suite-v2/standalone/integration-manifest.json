@@ -1,6 +1,6 @@
 {
-  "stage": "A.2",
-  "status": "Integration candidate; not final build; Studio runtime not tested",
+  "stage": "A.3",
+  "status": "Standalone session storage integrated; native runtime not tested",
   "registryBlob": "9480618d02efc4e50e3589e4a2e7733f694c8060",
   "modules": [
     {
@@ -113,7 +113,7 @@
       "path": "PresetStore.lua",
       "inputBlob": "e1d1073736a9213a25ec551a974ee24550db3a04",
       "firstLine": 2991,
-      "lastLine": 3097,
+      "lastLine": 3124,
       "dependencies": [
         "StorageSchema"
       ],
@@ -121,6 +121,38 @@
         {
           "before": "require(folder:WaitForChild(\"StorageSchema\"))",
           "after": "import(\"StorageSchema\")"
+        },
+        {
+          "before": "-- STEP 8.6: local preset controller. Shared schema belongs in ReplicatedStorage.",
+          "after": "-- STEP A.3: standalone client store, bundled validation and optional Studio backend."
+        },
+        {
+          "before": "local folder=assert(game:GetService(\"ReplicatedStorage\"):WaitForChild(\"WVSStorage\",10),\"WVSStorage missing\")\n",
+          "after": ""
+        },
+        {
+          "before": "local validators={presets=Schema.Presets,ui=Schema.Preferences}\nfunction Store.new(sessionOnly)",
+          "after": "local validators={presets=Schema.Presets,ui=Schema.Preferences}\nlocal function validRevision(n)\n    return type(n)==\"number\" and n>=0 and n<=9007199254740990 and n%1==0\nend\nlocal function decode(section,result)\n    if type(result)~=\"table\" or not validRevision(result.revision) then return nil end\n    return validators[section](result.data)\nend\nlocal function discoverRemote()\n    local RS=game:GetService(\"ReplicatedStorage\")\n    local folder=RS:FindFirstChild(\"WVSStorage\") or RS:WaitForChild(\"WVSStorage\",3)\n    if not folder or not folder:IsA(\"Folder\") then return nil end\n    local remote=folder:FindFirstChild(\"Storage\") or folder:WaitForChild(\"Storage\",3)\n    if remote and remote:IsA(\"RemoteFunction\") then return remote end\n    return nil\nend\nfunction Store.new(sessionOnly)\n    assert(sessionOnly==nil or type(sessionOnly)==\"boolean\",\"Expected optional sessionOnly boolean\")"
+        },
+        {
+          "before": "    self.remote=not sessionOnly and folder:WaitForChild(\"Storage\",3) or nil",
+          "after": "    -- Default is session-only. Only explicit false requests native persistence.\n    self.remote=sessionOnly==false and discoverRemote() or nil\n    self.requestedPersistence=sessionOnly==false\n    self.readErrors={}"
+        },
+        {
+          "before": "            local data=ok and accepted and type(result)==\"table\" and validators[section](result.data)",
+          "after": "            local data=ok and accepted==true and decode(section,result)"
+        },
+        {
+          "before": "                self.data[section]=data;self.rev[section]=result.revision;self.mode[section]=\"DataStore\"\n            end\n            if section==\"presets\" then task.wait(1.05) end\n        end",
+          "after": "                self.data[section]=data;self.rev[section]=result.revision;self.mode[section]=\"DataStore\"\n            else\n                self.readErrors[section]=not ok and \"Storage request failed\" or (accepted==true and \"Invalid storage response\" or tostring(result))\n            end\n            if section==\"presets\" then task.wait(1.05) end\n        elseif self.requestedPersistence then\n            self.readErrors[section]=\"Optional storage backend unavailable\"\n        end"
+        },
+        {
+          "before": "function Store:Status(section) return self.mode[section] end",
+          "after": "function Store:Status(section)\n    return self.mode[section]\nend\nfunction Store:StorageDetail(section)\n    return self.mode[section],self.readErrors[section]\nend"
+        },
+        {
+          "before": "    if not accepted then return false,tostring(result) end\n    local clean=type(result)==\"table\" and validators[section](result.data)\n    if not clean then return false,\"Invalid storage response\" end",
+          "after": "    if accepted~=true then return false,tostring(result) end\n    local clean=decode(section,result)\n    if not clean or result.revision~=self.rev[section]+1 then return false,\"Invalid storage response; no local commit\" end"
         }
       ]
     },
@@ -128,8 +160,8 @@
       "name": "PresetPanel",
       "path": "PresetPanel.lua",
       "inputBlob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0",
-      "firstLine": 3101,
-      "lastLine": 3242,
+      "firstLine": 3128,
+      "lastLine": 3269,
       "dependencies": [],
       "edits": []
     },
@@ -137,8 +169,8 @@
       "name": "PreviewLifecycle",
       "path": "PreviewLifecycle.lua",
       "inputBlob": "5765dd9183dc2c89466af025af0339d8170059a7",
-      "firstLine": 3246,
-      "lastLine": 3332,
+      "firstLine": 3273,
+      "lastLine": 3359,
       "dependencies": [
         "UIFoundation",
         "VisualPages",
@@ -161,9 +193,9 @@
     }
   ],
   "knownDeferred": [
-    "PresetStore still requires WVSStorage folder at module initialization; A.3",
-    "Optional UIClick uses the bundle script as its parent",
-    "Bootstrap and cleanup integration deferred to A.4"
+    "Bootstrap and cleanup integration deferred to A.4",
+    "Optional UIClick uses the bundle LocalScript as its parent",
+    "Native persistence and session behavior require Studio verification"
   ],
   "entry": {
     "path": "StudioPreview.client.lua",
@@ -175,5 +207,21 @@
     ],
     "status": "A.4 integration pending"
   },
-  "output": "BundleModules.lua"
+  "output": "BundleModules.lua",
+  "storage": {
+    "sessionOnlyDefault": true,
+    "persistenceOptIn": "Store.new(false)",
+    "schema": "StorageSchema (bundled)",
+    "slots": 5,
+    "version": 4,
+    "legacyVersions": [
+      1,
+      2,
+      3
+    ],
+    "remote": "ReplicatedStorage/WVSStorage/Storage",
+    "serverBlob": "c76ab36bcbaec9facd1773fdf033c1bd655f7e86",
+    "schemaBlob": "8dcef91d0e13c552afc4d022d2b735575e877faf",
+    "startupLookup": "No remote lookup in session-only mode; optional folder/remote lookup up to 3s each; invocation duration not bounded"
+  }
 }
