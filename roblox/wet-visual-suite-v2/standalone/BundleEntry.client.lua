@@ -1,4 +1,4 @@
--- STEP A.4 native Studio entry candidate; not the final release.
+-- STEP A.5 compatibility audit candidate; not the final release.
 -- Native Studio client only; static factories, no external code loading.
 local RunService=game:GetService("RunService")
 if not RunService:IsStudio() or not RunService:IsClient() then return end
@@ -531,10 +531,11 @@ local function invoke(fn,...)
     end
 end
 
-function C.new(theme,screen,motion)
+function C.new(theme,screen,motion,acquire)
     assert(theme and screen:IsA("ScreenGui"),"Expected ThemeManager and ScreenGui")
     local self=setmetatable({_alive=true,Theme=theme,Screen=screen,_handles={},_roots={},_connections={}},C)
     self.Motion=motion
+    if acquire then acquire(self) end
     -- Optional developer-owned, permitted Sound template. No external asset ID.
     local template=script:FindFirstChild("UIClick")
     if template and template:IsA("Sound") then
@@ -1038,7 +1039,7 @@ function C:Destroy()
     local handles={}
     for h in pairs(self._handles) do table.insert(handles,h) end
     for _,h in ipairs(handles) do h:Destroy() end
-    self.Overlay:Destroy()
+    if self.Overlay then self.Overlay:Destroy() end
     if self.ClickSound then self.ClickSound:Destroy() end
 end
 return C
@@ -1079,7 +1080,9 @@ end
 local function point(input) return Vector2.new(input.Position.X,input.Position.Y) end
 function Layout.new(ui)
     local self=setmetatable({UI=ui,_alive=true,_connections={},_scale=1},Layout)
+    ui.Layout=self
     local root=Instance.new("Frame")
+    self.Root=root
     root.Name="SafeViewport";root.Size=UDim2.fromScale(1,1)
     root.BackgroundTransparency=1;root.BorderSizePixel=0;root.Parent=ui.Gui
     self.Root=root
@@ -1196,7 +1199,7 @@ function Layout:Destroy()
     self._alive=false;self._drag=nil
     for _,c in ipairs(self._connections) do c:Disconnect() end
     table.clear(self._connections)
-    self.UI.Theme:Unregister(self.ResizeHandle)
+    if self.ResizeHandle then self.UI.Theme:Unregister(self.ResizeHandle) end
 end
 return Layout
 end)
@@ -1277,7 +1280,7 @@ local function tabsFor(name)
     return {"General", "Advanced"}
 end
 
-function Foundation.new(parent, preferences)
+function Foundation.new(parent, preferences, acquire)
     assert(typeof(parent) == "Instance" and parent:IsA("PlayerGui"),
         "UIFoundation.new expects a PlayerGui")
     local self = setmetatable({
@@ -1285,13 +1288,14 @@ function Foundation.new(parent, preferences)
         _page = "Overview", _pages = {}, _order = {},
         _connections = {}, _nav = {}, _tabs = {}, _selectedTabs = {},
     }, Foundation)
+    if acquire then acquire(self) end
     self.Theme = ThemeManager.new(preferences)
     self.Gui = make("ScreenGui", nil, "WetVisualSuiteV2Foundation", {
         ResetOnSpawn = false, IgnoreGuiInset = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     })
     self.Motion=MotionController.new(self.Theme)
-    self.Components = Components.new(self.Theme,self.Gui,self.Motion)
+    self.Components = Components.new(self.Theme,self.Gui,self.Motion,function(value) self.Components=value end)
     self._appearanceControls = {}
     self._navIcons = {}
     self._navLabels = {}
@@ -1758,19 +1762,23 @@ end
 function Foundation:Destroy()
     if not self._alive then return end
     self._alive = false
-    for _, connection in ipairs(self._connections) do connection:Disconnect() end
+    local errors={}
+    local function attempt(label,fn)
+        local ok,err=pcall(fn)
+        if not ok then table.insert(errors,label..": "..tostring(err)) end
+    end
+    for _,connection in ipairs(self._connections) do
+        attempt("connection",function() connection:Disconnect() end)
+    end
     table.clear(self._connections)
-    if self.Layout then self.Layout:Destroy() end
-    self.Components:Destroy()
-    self.Motion:Destroy()
-    self.Theme:Destroy()
-    self.Gui:Destroy()
-    table.clear(self._pages)
-    table.clear(self._nav)
-    table.clear(self._navIcons)
-    table.clear(self._navLabels)
-    table.clear(self._appearanceControls)
-    table.clear(self._tabs)
+    for _,key in ipairs({"Layout","Components","Motion","Theme","Gui"}) do
+        local value=self[key]
+        if value then attempt(key,function() value:Destroy() end) end
+    end
+    for _,key in ipairs({"_pages","_nav","_navIcons","_navLabels","_appearanceControls","_tabs"}) do
+        if self[key] then table.clear(self[key]) end
+    end
+    if #errors>0 then error(table.concat(errors," | "),0) end
 end
 
 return Foundation
@@ -1786,12 +1794,17 @@ local Players=game:GetService("Players")
 local Workspace=game:GetService("Workspace")
 local Lighting=game:GetService("Lighting")
 local Engine={}
-function Engine.new()
+local function constructEngine(onRollback)
 assert(RunService:IsStudio() and RunService:IsClient(),"Studio client preview only")
 local LocalPlayer=assert(Players.LocalPlayer,"LocalPlayer unavailable")
 local Suite={Alive=true}
 Suite.Alive=true
 local connections={}
+onRollback(function()
+    Suite.Alive=false
+    for _,connection in ipairs(connections) do connection:Disconnect() end
+    table.clear(connections)
+end)
 local partOriginals=setmetatable({},{__mode="k"})
 local trackedCharacters=setmetatable({},{__mode="k"})
 local layers={}
@@ -1804,6 +1817,7 @@ local atmosphereOriginal=nil
 local previousSunRays=nil
 local sunRaysOriginal=nil
 local wetRoot=Instance.new("Folder")
+onRollback(function() wetRoot:Destroy() end)
 wetRoot.Name="XWM_WetLayers_"..tostring(LocalPlayer.UserId)
 wetRoot.Parent=Workspace
 
@@ -2444,6 +2458,7 @@ initial.quality="Ultra"
 S.quality="Off"
 local lastQuality="Ultra"
 local changedEvent=Instance.new("BindableEvent")
+onRollback(function() changedEvent:Destroy() end)
 local function notify() if Suite.Alive then changedEvent:Fire() end end
 
 local FIELD_KIND={}
@@ -2718,6 +2733,11 @@ track(Workspace.DescendantAdded:Connect(function(obj)
     end
 end))
 local characterConnections={}
+onRollback(function()
+    Suite.Alive=false
+    for _,connection in pairs(characterConnections) do connection:Disconnect() end
+    table.clear(characterConnections)
+end)
 local function watchPlayer(player)
     if characterConnections[player] then return end
     characterConnections[player]=player.CharacterAdded:Connect(function(ch)
@@ -2749,6 +2769,18 @@ function Suite:Destroy()
     changedEvent:Destroy()
 end
 return Suite
+end
+function Engine.new()
+    local rollback={}
+    local ok,value=pcall(constructEngine,function(fn) table.insert(rollback,fn) end)
+    if ok then return value end
+    local failures={}
+    for i=#rollback,1,-1 do
+        local cleaned,err=pcall(rollback[i])
+        if not cleaned then table.insert(failures,tostring(err)) end
+    end
+    if #failures>0 then error(tostring(value).." | constructor rollback: "..table.concat(failures," | "),0) end
+    error(value,0)
 end
 return Engine
 end)
@@ -2820,8 +2852,9 @@ local PROFILES={
     strongRays={fogEnabled=true,sunRaysEnabled=true,sunRaysIntensity=.85,sunRaysSpread=.95,sunlightGlow=.63,atmosphereDensity=.30,atmosphereHaze=1.45,atmosphereGlare=.20,atmosphereOffset=.04,fogDistance=.58,highlightProtection=.64},
     sunbeams={fogEnabled=true,sunRaysEnabled=true,sunRaysIntensity=.72,sunRaysSpread=.90,sunlightGlow=.51,atmosphereDensity=.28,atmosphereHaze=1.30,atmosphereGlare=.22,highlightProtection=.67},
 }
-function Pages.new(ui,engine,hasPresetPanel)
+function Pages.new(ui,engine,hasPresetPanel,acquire)
     local self=setmetatable({_alive=true,UI=ui,Engine=engine,C=ui.Components,_cards={},_bindings={},_labels={},_orders={}},Pages)
+    if acquire then acquire(self) end
     for _,page in ipairs(ui:GetPages()) do
         local tabs=SCHEMA[page]
         if tabs then
@@ -3128,8 +3161,9 @@ registry:Register("PresetPanel",{},function(import)
 -- STEP 8.6: native preset UI; no visual formula changes.
 local PresetPanel={}
 PresetPanel.__index=PresetPanel
-function PresetPanel.new(ui,engine,store)
+function PresetPanel.new(ui,engine,store,acquire)
     local self=setmetatable({UI=ui,Engine=engine,Store=store,C=ui.Components,_cards={},_alive=true,selected=store:Get("presets").selectedSlot},PresetPanel)
+    if acquire then acquire(self) end
     local function card(page,tab,title,description)
         local c=self.C:SectionCard(ui:GetContent(page,tab),title,description)
         table.insert(self._cards,c)
@@ -3279,17 +3313,19 @@ Lifecycle.__index=Lifecycle
 function Lifecycle.new(player,engine,store)
     return setmetatable({Player=player,Engine=engine,Store=store,_alive=true,_connections={},_history={}},Lifecycle)
 end
-local function dispose(object)
+local function dispose(object,errors)
     if not object then return end
     local ok,err=pcall(function() object:Destroy() end)
-    if not ok then warn("[WVS UI cleanup] "..tostring(err)) end
+    if not ok then table.insert(errors,tostring(err)) end
 end
 function Lifecycle:_unmount()
     for _,connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
     local panel,pages,ui=self.Panel,self.Pages,self.UI
     self.Panel=nil;self.Pages=nil;self.UI=nil
-    dispose(panel);dispose(pages);dispose(ui)
+    local errors={}
+    dispose(panel,errors);dispose(pages,errors);dispose(ui,errors)
+    if #errors>0 then error(table.concat(errors," | "),0) end
 end
 function Lifecycle:Mount(state)
     if not self._alive or self.UI then return false end
@@ -3300,14 +3336,14 @@ function Lifecycle:Mount(state)
         -- Rebuild is not a new session. Preserve current appearance even
         -- when Remember Theme or Remember Window is disabled.
         if state then prefs.rememberTheme=true;prefs.rememberWindow=true end
-        self.UI=Foundation.new(parent,prefs)
+        self.UI=Foundation.new(parent,prefs,function(value) self.UI=value end)
         if state then
             self.UI:RestoreUIState(state)
             self.UI:SetThemePreference("rememberTheme",state.preferences.rememberTheme,false)
             self.UI:SetThemePreference("rememberWindow",state.preferences.rememberWindow,false)
         end
-        self.Pages=Pages.new(self.UI,self.Engine,true)
-        self.Panel=Panel.new(self.UI,self.Engine,self.Store)
+        self.Pages=Pages.new(self.UI,self.Engine,true,function(value) self.Pages=value end)
+        self.Panel=Panel.new(self.UI,self.Engine,self.Store,function(value) self.Panel=value end)
         if state and state.selectedSlot then
             self.Panel.selected=state.selectedSlot
             self.Panel:Refresh(true)
@@ -3319,7 +3355,12 @@ function Lifecycle:Mount(state)
             if not ui.Gui:IsDescendantOf(self.Player) then self:_request(ui) end
         end))
     end)
-    if not ok then self:_unmount();warn("[WVS mount] "..tostring(err));return false end
+    if not ok then
+        local cleaned,cleanupError=pcall(function() self:_unmount() end)
+        warn("[WVS mount] "..tostring(err))
+        if not cleaned then error("Mount rollback incomplete: "..tostring(cleanupError),0) end
+        return false
+    end
     return true
 end
 function Lifecycle:_request(ui)
@@ -3332,7 +3373,12 @@ function Lifecycle:_request(ui)
     end
     task.defer(function()
         if not self._alive then return end
-        self:_unmount()
+        local cleaned,err=pcall(function() self:_unmount() end)
+        if not cleaned then
+            self._pending=false
+            warn("[WVS] UI recovery stopped: "..tostring(err))
+            return
+        end
         local now=os.clock()
         for i=#self._history,1,-1 do
             if now-self._history[i]>10 then table.remove(self._history,i) end
