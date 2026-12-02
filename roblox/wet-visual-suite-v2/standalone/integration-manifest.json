@@ -1,6 +1,6 @@
 {
-  "stage": "A.3",
-  "status": "Standalone session storage integrated; native runtime not tested",
+  "stage": "A.5",
+  "status": "Compatibility audit candidate; native compile/runtime pending",
   "registryBlob": "9480618d02efc4e50e3589e4a2e7733f694c8060",
   "modules": [
     {
@@ -35,25 +35,47 @@
       "path": "Components.lua",
       "inputBlob": "c47e7ba939f7d83b33572440e1838e2a238e1a55",
       "firstLine": 486,
-      "lastLine": 1044,
+      "lastLine": 1045,
       "dependencies": [],
-      "edits": []
+      "edits": [
+        {
+          "before": "function C.new(theme,screen,motion)",
+          "after": "function C.new(theme,screen,motion,acquire)"
+        },
+        {
+          "before": "    self.Motion=motion\n    -- Optional",
+          "after": "    self.Motion=motion\n    if acquire then acquire(self) end\n    -- Optional"
+        },
+        {
+          "before": "    self.Overlay:Destroy()\n    if self.ClickSound",
+          "after": "    if self.Overlay then self.Overlay:Destroy() end\n    if self.ClickSound"
+        }
+      ]
     },
     {
       "name": "LayoutController",
       "path": "LayoutController.lua",
       "inputBlob": "631f920d2b443d1a2a50d6e9cb37621421182a3d",
-      "firstLine": 1048,
-      "lastLine": 1201,
+      "firstLine": 1049,
+      "lastLine": 1204,
       "dependencies": [],
-      "edits": []
+      "edits": [
+        {
+          "before": "    local root=Instance.new(\"Frame\")",
+          "after": "    ui.Layout=self\n    local root=Instance.new(\"Frame\")\n    self.Root=root"
+        },
+        {
+          "before": "    self.UI.Theme:Unregister(self.ResizeHandle)",
+          "after": "    if self.ResizeHandle then self.UI.Theme:Unregister(self.ResizeHandle) end"
+        }
+      ]
     },
     {
       "name": "UIFoundation",
       "path": "UIFoundation.lua",
       "inputBlob": "63598d4028bced71975a3f4f7a9ee7f42dc43a34",
-      "firstLine": 1205,
-      "lastLine": 1776,
+      "firstLine": 1208,
+      "lastLine": 1784,
       "dependencies": [
         "ThemeManager",
         "Components",
@@ -76,6 +98,22 @@
         {
           "before": "require(script.Parent:WaitForChild(\"LayoutController\"))",
           "after": "import(\"LayoutController\")"
+        },
+        {
+          "before": "function Foundation.new(parent, preferences)",
+          "after": "function Foundation.new(parent, preferences, acquire)"
+        },
+        {
+          "before": "    self.Theme = ThemeManager.new(preferences)",
+          "after": "    if acquire then acquire(self) end\n    self.Theme = ThemeManager.new(preferences)"
+        },
+        {
+          "before": "    self.Components = Components.new(self.Theme,self.Gui,self.Motion)",
+          "after": "    self.Components = Components.new(self.Theme,self.Gui,self.Motion,function(value) self.Components=value end)"
+        },
+        {
+          "before": "    for _, connection in ipairs(self._connections) do connection:Disconnect() end\n    table.clear(self._connections)\n    if self.Layout then self.Layout:Destroy() end\n    self.Components:Destroy()\n    self.Motion:Destroy()\n    self.Theme:Destroy()\n    self.Gui:Destroy()\n    table.clear(self._pages)\n    table.clear(self._nav)\n    table.clear(self._navIcons)\n    table.clear(self._navLabels)\n    table.clear(self._appearanceControls)\n    table.clear(self._tabs)",
+          "after": "    local errors={}\n    local function attempt(label,fn)\n        local ok,err=pcall(fn)\n        if not ok then table.insert(errors,label..\": \"..tostring(err)) end\n    end\n    for _,connection in ipairs(self._connections) do\n        attempt(\"connection\",function() connection:Disconnect() end)\n    end\n    table.clear(self._connections)\n    for _,key in ipairs({\"Layout\",\"Components\",\"Motion\",\"Theme\",\"Gui\"}) do\n        local value=self[key]\n        if value then attempt(key,function() value:Destroy() end) end\n    end\n    for _,key in ipairs({\"_pages\",\"_nav\",\"_navIcons\",\"_navLabels\",\"_appearanceControls\",\"_tabs\"}) do\n        if self[key] then table.clear(self[key]) end\n    end\n    if #errors>0 then error(table.concat(errors,\" | \"),0) end"
         }
       ]
     },
@@ -83,8 +121,8 @@
       "name": "VisualEngineStudio",
       "path": "VisualEngineStudio.lua",
       "inputBlob": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd",
-      "firstLine": 1780,
-      "lastLine": 2753,
+      "firstLine": 1788,
+      "lastLine": 2785,
       "dependencies": [
         "StorageSchema"
       ],
@@ -96,6 +134,30 @@
         {
           "before": "    local folder=game:GetService(\"ReplicatedStorage\"):FindFirstChild(\"WVSStorage\")\n    local schema=folder and folder:FindFirstChild(\"StorageSchema\")\n    if not schema then return false end\n    local validated=require(schema).Visual(data,false)",
           "after": "    -- The same validated schema is bundled as an internal module.\n    -- A.2: no shared schema instance is needed for this validation path.\n    local validated=import(\"StorageSchema\").Visual(data,false)"
+        },
+        {
+          "before": "function Engine.new()",
+          "after": "local function constructEngine(onRollback)"
+        },
+        {
+          "before": "local connections={}",
+          "after": "local connections={}\nonRollback(function()\n    Suite.Alive=false\n    for _,connection in ipairs(connections) do connection:Disconnect() end\n    table.clear(connections)\nend)"
+        },
+        {
+          "before": "local wetRoot=Instance.new(\"Folder\")",
+          "after": "local wetRoot=Instance.new(\"Folder\")\nonRollback(function() wetRoot:Destroy() end)"
+        },
+        {
+          "before": "local changedEvent=Instance.new(\"BindableEvent\")",
+          "after": "local changedEvent=Instance.new(\"BindableEvent\")\nonRollback(function() changedEvent:Destroy() end)"
+        },
+        {
+          "before": "local characterConnections={}",
+          "after": "local characterConnections={}\nonRollback(function()\n    Suite.Alive=false\n    for _,connection in pairs(characterConnections) do connection:Disconnect() end\n    table.clear(characterConnections)\nend)"
+        },
+        {
+          "before": "return Suite\nend\nreturn Engine",
+          "after": "return Suite\nend\nfunction Engine.new()\n    local rollback={}\n    local ok,value=pcall(constructEngine,function(fn) table.insert(rollback,fn) end)\n    if ok then return value end\n    local failures={}\n    for i=#rollback,1,-1 do\n        local cleaned,err=pcall(rollback[i])\n        if not cleaned then table.insert(failures,tostring(err)) end\n    end\n    if #failures>0 then error(tostring(value)..\" | constructor rollback: \"..table.concat(failures,\" | \"),0) end\n    error(value,0)\nend\nreturn Engine"
         }
       ]
     },
@@ -103,17 +165,26 @@
       "name": "VisualPages",
       "path": "VisualPages.lua",
       "inputBlob": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6",
-      "firstLine": 2757,
-      "lastLine": 2987,
+      "firstLine": 2789,
+      "lastLine": 3020,
       "dependencies": [],
-      "edits": []
+      "edits": [
+        {
+          "before": "function Pages.new(ui,engine,hasPresetPanel)",
+          "after": "function Pages.new(ui,engine,hasPresetPanel,acquire)"
+        },
+        {
+          "before": "    for _,page in ipairs(ui:GetPages()) do",
+          "after": "    if acquire then acquire(self) end\n    for _,page in ipairs(ui:GetPages()) do"
+        }
+      ]
     },
     {
       "name": "PresetStore",
       "path": "PresetStore.lua",
       "inputBlob": "e1d1073736a9213a25ec551a974ee24550db3a04",
-      "firstLine": 2991,
-      "lastLine": 3124,
+      "firstLine": 3024,
+      "lastLine": 3157,
       "dependencies": [
         "StorageSchema"
       ],
@@ -160,17 +231,26 @@
       "name": "PresetPanel",
       "path": "PresetPanel.lua",
       "inputBlob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0",
-      "firstLine": 3128,
-      "lastLine": 3269,
+      "firstLine": 3161,
+      "lastLine": 3303,
       "dependencies": [],
-      "edits": []
+      "edits": [
+        {
+          "before": "function PresetPanel.new(ui,engine,store)",
+          "after": "function PresetPanel.new(ui,engine,store,acquire)"
+        },
+        {
+          "before": "    local function card(page,tab,title,description)",
+          "after": "    if acquire then acquire(self) end\n    local function card(page,tab,title,description)"
+        }
+      ]
     },
     {
       "name": "PreviewLifecycle",
       "path": "PreviewLifecycle.lua",
       "inputBlob": "5765dd9183dc2c89466af025af0339d8170059a7",
-      "firstLine": 3273,
-      "lastLine": 3359,
+      "firstLine": 3307,
+      "lastLine": 3405,
       "dependencies": [
         "UIFoundation",
         "VisualPages",
@@ -188,14 +268,43 @@
         {
           "before": "require(script.Parent.PresetPanel)",
           "after": "import(\"PresetPanel\")"
+        },
+        {
+          "before": "local function dispose(object)\n    if not object then return end\n    local ok,err=pcall(function() object:Destroy() end)\n    if not ok then warn(\"[WVS UI cleanup] \"..tostring(err)) end\nend",
+          "after": "local function dispose(object,errors)\n    if not object then return end\n    local ok,err=pcall(function() object:Destroy() end)\n    if not ok then table.insert(errors,tostring(err)) end\nend"
+        },
+        {
+          "before": "    dispose(panel);dispose(pages);dispose(ui)",
+          "after": "    local errors={}\n    dispose(panel,errors);dispose(pages,errors);dispose(ui,errors)\n    if #errors>0 then error(table.concat(errors,\" | \"),0) end"
+        },
+        {
+          "before": "        self.UI=Foundation.new(parent,prefs)",
+          "after": "        self.UI=Foundation.new(parent,prefs,function(value) self.UI=value end)"
+        },
+        {
+          "before": "        self.Pages=Pages.new(self.UI,self.Engine,true)",
+          "after": "        self.Pages=Pages.new(self.UI,self.Engine,true,function(value) self.Pages=value end)"
+        },
+        {
+          "before": "        self.Panel=Panel.new(self.UI,self.Engine,self.Store)",
+          "after": "        self.Panel=Panel.new(self.UI,self.Engine,self.Store,function(value) self.Panel=value end)"
+        },
+        {
+          "before": "    if not ok then self:_unmount();warn(\"[WVS mount] \"..tostring(err));return false end",
+          "after": "    if not ok then\n        local cleaned,cleanupError=pcall(function() self:_unmount() end)\n        warn(\"[WVS mount] \"..tostring(err))\n        if not cleaned then error(\"Mount rollback incomplete: \"..tostring(cleanupError),0) end\n        return false\n    end"
+        },
+        {
+          "before": "        self:_unmount()\n        local now=os.clock()",
+          "after": "        local cleaned,err=pcall(function() self:_unmount() end)\n        if not cleaned then\n            self._pending=false\n            warn(\"[WVS] UI recovery stopped: \"..tostring(err))\n            return\n        end\n        local now=os.clock()"
         }
       ]
     }
   ],
   "knownDeferred": [
-    "Bootstrap and cleanup integration deferred to A.4",
-    "Optional UIClick uses the bundle LocalScript as its parent",
-    "Native persistence and session behavior require Studio verification"
+    "Native Studio and Luau compilation unverified",
+    "Deferred owner destruction still best effort; use explicit stop",
+    "Optional RemoteFunction invocation is not time bounded",
+    "Profiling and full rendering regression pending"
   ],
   "entry": {
     "path": "StudioPreview.client.lua",
@@ -223,5 +332,111 @@
     "serverBlob": "c76ab36bcbaec9facd1773fdf033c1bd655f7e86",
     "schemaBlob": "8dcef91d0e13c552afc4d022d2b735575e877faf",
     "startupLookup": "No remote lookup in session-only mode; optional folder/remote lookup up to 3s each; invocation duration not bounded"
-  }
+  },
+  "auditChanges": [
+    {
+      "module": "Components",
+      "reason": "Expose partial component owner before allocation"
+    },
+    {
+      "module": "Components",
+      "reason": "Register partial component owner"
+    },
+    {
+      "module": "Components",
+      "reason": "Allow cleanup before overlay creation"
+    },
+    {
+      "module": "UIFoundation",
+      "reason": "Expose foundation before constructor finishes"
+    },
+    {
+      "module": "UIFoundation",
+      "reason": "Acquire foundation before services and GUI"
+    },
+    {
+      "module": "UIFoundation",
+      "reason": "Acquire components before their constructor returns"
+    },
+    {
+      "module": "UIFoundation",
+      "reason": "Partial construction safe cleanup; continue after errors"
+    },
+    {
+      "module": "LayoutController",
+      "reason": "Acquire layout immediately"
+    },
+    {
+      "module": "LayoutController",
+      "reason": "Guard partial resize handle"
+    },
+    {
+      "module": "VisualPages",
+      "reason": "Partial pages ownership"
+    },
+    {
+      "module": "VisualPages",
+      "reason": "Acquire before subscribing"
+    },
+    {
+      "module": "PresetPanel",
+      "reason": "Partial preset panel ownership"
+    },
+    {
+      "module": "PresetPanel",
+      "reason": "Acquire before creating controls"
+    },
+    {
+      "module": "VisualEngineStudio",
+      "reason": "Transactional startup wrapper"
+    },
+    {
+      "module": "VisualEngineStudio",
+      "reason": "Record owned startup connections"
+    },
+    {
+      "module": "VisualEngineStudio",
+      "reason": "Record owned folder immediately"
+    },
+    {
+      "module": "VisualEngineStudio",
+      "reason": "Record owned bindable event"
+    },
+    {
+      "module": "VisualEngineStudio",
+      "reason": "Record player-specific connections"
+    },
+    {
+      "module": "VisualEngineStudio",
+      "reason": "Rollback startup allocations on constructor error; no visual formula changes"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Propagate cleanup failures"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Attempt all UI teardown and report errors"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Retain partial foundation"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Retain partial pages"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Retain partial preset panel"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Preserve constructor rollback failure"
+    },
+    {
+      "module": "PreviewLifecycle",
+      "reason": "Do not rebuild after unsuccessful teardown"
+    }
+  ]
 }
