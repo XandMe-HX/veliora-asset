@@ -1,0 +1,179 @@
+{
+  "stage": "A.2",
+  "status": "Integration candidate; not final build; Studio runtime not tested",
+  "registryBlob": "9480618d02efc4e50e3589e4a2e7733f694c8060",
+  "modules": [
+    {
+      "name": "StorageSchema",
+      "path": "StorageSchema.lua",
+      "inputBlob": "8dcef91d0e13c552afc4d022d2b735575e877faf",
+      "firstLine": 97,
+      "lastLine": 241,
+      "dependencies": [],
+      "edits": []
+    },
+    {
+      "name": "ThemeManager",
+      "path": "ThemeManager.lua",
+      "inputBlob": "42431ee564507f9962990170b5e47a2a32ff7b8b",
+      "firstLine": 245,
+      "lastLine": 415,
+      "dependencies": [],
+      "edits": []
+    },
+    {
+      "name": "MotionController",
+      "path": "MotionController.lua",
+      "inputBlob": "86d4ee627b984ec041adb55311d2dcced06fff6f",
+      "firstLine": 419,
+      "lastLine": 482,
+      "dependencies": [],
+      "edits": []
+    },
+    {
+      "name": "Components",
+      "path": "Components.lua",
+      "inputBlob": "c47e7ba939f7d83b33572440e1838e2a238e1a55",
+      "firstLine": 486,
+      "lastLine": 1044,
+      "dependencies": [],
+      "edits": []
+    },
+    {
+      "name": "LayoutController",
+      "path": "LayoutController.lua",
+      "inputBlob": "631f920d2b443d1a2a50d6e9cb37621421182a3d",
+      "firstLine": 1048,
+      "lastLine": 1201,
+      "dependencies": [],
+      "edits": []
+    },
+    {
+      "name": "UIFoundation",
+      "path": "UIFoundation.lua",
+      "inputBlob": "63598d4028bced71975a3f4f7a9ee7f42dc43a34",
+      "firstLine": 1205,
+      "lastLine": 1776,
+      "dependencies": [
+        "ThemeManager",
+        "Components",
+        "MotionController",
+        "LayoutController"
+      ],
+      "edits": [
+        {
+          "before": "require(script.Parent:WaitForChild(\"ThemeManager\"))",
+          "after": "import(\"ThemeManager\")"
+        },
+        {
+          "before": "require(script.Parent:WaitForChild(\"Components\"))",
+          "after": "import(\"Components\")"
+        },
+        {
+          "before": "require(script.Parent:WaitForChild(\"MotionController\"))",
+          "after": "import(\"MotionController\")"
+        },
+        {
+          "before": "require(script.Parent:WaitForChild(\"LayoutController\"))",
+          "after": "import(\"LayoutController\")"
+        }
+      ]
+    },
+    {
+      "name": "VisualEngineStudio",
+      "path": "VisualEngineStudio.lua",
+      "inputBlob": "a2f7bb331b658e6e6fd254c9d592bc77ab69e0cd",
+      "firstLine": 1780,
+      "lastLine": 2753,
+      "dependencies": [
+        "StorageSchema"
+      ],
+      "edits": [
+        {
+          "before": "--!nocheck\n",
+          "after": "-- Original module used --!nocheck; this is a nested factory.\n"
+        },
+        {
+          "before": "    local folder=game:GetService(\"ReplicatedStorage\"):FindFirstChild(\"WVSStorage\")\n    local schema=folder and folder:FindFirstChild(\"StorageSchema\")\n    if not schema then return false end\n    local validated=require(schema).Visual(data,false)",
+          "after": "    -- The same validated schema is bundled as an internal module.\n    -- A.2: no shared schema instance is needed for this validation path.\n    local validated=import(\"StorageSchema\").Visual(data,false)"
+        }
+      ]
+    },
+    {
+      "name": "VisualPages",
+      "path": "VisualPages.lua",
+      "inputBlob": "cd1e697a4e1dbe3736891f67a72fd09e58d7f4d6",
+      "firstLine": 2757,
+      "lastLine": 2987,
+      "dependencies": [],
+      "edits": []
+    },
+    {
+      "name": "PresetStore",
+      "path": "PresetStore.lua",
+      "inputBlob": "e1d1073736a9213a25ec551a974ee24550db3a04",
+      "firstLine": 2991,
+      "lastLine": 3097,
+      "dependencies": [
+        "StorageSchema"
+      ],
+      "edits": [
+        {
+          "before": "require(folder:WaitForChild(\"StorageSchema\"))",
+          "after": "import(\"StorageSchema\")"
+        }
+      ]
+    },
+    {
+      "name": "PresetPanel",
+      "path": "PresetPanel.lua",
+      "inputBlob": "8cc65276f9d84221cad587d2d7d0ae5c1ecbc6d0",
+      "firstLine": 3101,
+      "lastLine": 3242,
+      "dependencies": [],
+      "edits": []
+    },
+    {
+      "name": "PreviewLifecycle",
+      "path": "PreviewLifecycle.lua",
+      "inputBlob": "5765dd9183dc2c89466af025af0339d8170059a7",
+      "firstLine": 3246,
+      "lastLine": 3332,
+      "dependencies": [
+        "UIFoundation",
+        "VisualPages",
+        "PresetPanel"
+      ],
+      "edits": [
+        {
+          "before": "require(script.Parent.UIFoundation)",
+          "after": "import(\"UIFoundation\")"
+        },
+        {
+          "before": "require(script.Parent.VisualPages)",
+          "after": "import(\"VisualPages\")"
+        },
+        {
+          "before": "require(script.Parent.PresetPanel)",
+          "after": "import(\"PresetPanel\")"
+        }
+      ]
+    }
+  ],
+  "knownDeferred": [
+    "PresetStore still requires WVSStorage folder at module initialization; A.3",
+    "Optional UIClick uses the bundle script as its parent",
+    "Bootstrap and cleanup integration deferred to A.4"
+  ],
+  "entry": {
+    "path": "StudioPreview.client.lua",
+    "blob": "63a604cb2ece6474a4ea957591fe5fcc5029dacd",
+    "requires": [
+      "VisualEngineStudio",
+      "PresetStore",
+      "PreviewLifecycle"
+    ],
+    "status": "A.4 integration pending"
+  },
+  "output": "BundleModules.lua"
+}
