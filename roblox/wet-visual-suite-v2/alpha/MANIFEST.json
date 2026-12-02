@@ -70,10 +70,62 @@
       "path": "AuditRunner.client.lua",
       "sha": "dbfbadd269dae572fff7235eabe01df92f61c299",
       "characters": 1347
+    },
+    {
+      "path": "UIFoundation.spec.lua",
+      "sha": "824ecebaf64eb86ebd6df57486a0b70b4fc8d1a6",
+      "characters": 1791
+    },
+    {
+      "path": "ThemeManager.spec.lua",
+      "sha": "caafb112d4ccdf22cedcf0f70ed0bf5bd3a7a64f",
+      "characters": 2232
+    },
+    {
+      "path": "Components.spec.lua",
+      "sha": "b1d24a121ad0aa9ff620858309c253c7031d612e",
+      "characters": 2822
+    },
+    {
+      "path": "VisualPages.spec.lua",
+      "sha": "dedf0ff7c705f0224f3d5add4d74e2c59d058fdd",
+      "characters": 2300
+    },
+    {
+      "path": "PresetStore.spec.lua",
+      "sha": "36d0038ce9800d11fc3344918833cf164cb450ee",
+      "characters": 2270
+    },
+    {
+      "path": "MotionController.spec.lua",
+      "sha": "4045756dbb479173ccff9956757f2a817335c2fd",
+      "characters": 2055
+    },
+    {
+      "path": "LayoutController.spec.lua",
+      "sha": "9d7b0171ff1a611bfc46c886bf3c9ac0142485fa",
+      "characters": 1899
+    },
+    {
+      "path": "PreviewLifecycle.spec.lua",
+      "sha": "9a933d1b09185b87202faefd5927539d07fc0ee2",
+      "characters": 1756
     }
   ],
   "generated": [
     "AlphaDiagnostics"
   ],
-  "scriptsDisabled": true
+  "scriptsDisabled": true,
+  "auditSuites": [
+    "UIFoundation.spec",
+    "ThemeManager.spec",
+    "Components.spec",
+    "VisualPages.spec",
+    "PresetStore.spec",
+    "MotionController.spec",
+    "LayoutController.spec",
+    "PreviewLifecycle.spec"
+  ],
+  "package": "roblox/wet-visual-suite-v2/alpha/WetVisualSuite-v2.0-alpha.1.rbxmx",
+  "status": "Alpha; Studio import and runtime not tested"
 }
