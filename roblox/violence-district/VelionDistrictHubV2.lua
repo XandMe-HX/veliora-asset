@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.3 - CROSSHAIR AND MOVEMENT DIAGNOSTICS
+    VELION DISTRICT HUB V5.4.4 - ADVANCED CROSSHAIR
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -34,6 +34,8 @@ local state = {
     fullbright=false, lightIntensity=100, noFog=false, noClip=false, noCollisionPlayer=false, playerCollisionStatus="OFF",
     speed=false, speedValue=24, fov=114,
     crosshair=false,crosshairLength=6,crosshairGap=4,crosshairThickness=2,crosshairDot=true,
+    crosshairStyle="Classic",crosshairDynamic=false,crosshairSpread=5,crosshairRainbow=false,crosshairRainbowSpeed=1,
+    crosshairOpacity=100,crosshairOutline=true,crosshairOutlineThickness=1,crosshairRotation=0,crosshairPositionX=0,crosshairPositionY=0,
     fastVaultAssist=false,fastVaultStatus="OFF",fastVaultThreshold=90,
     customFov=false, fovSmoothness=10,fovTurnBoost=5,fovStep=3,fovHotkeys=false,
     smoothCamera=false, cameraTurnTime=0.08,
@@ -201,33 +203,135 @@ local gui=create("ScreenGui",playerGui,{
     ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 })
 -- Non-interactive screen-center overlay; inherits existing lobby recovery.
+local crosshairStyles={"Classic","Plus","Dot","Circle","Circle + Dot","T-Shape","X-Shape","Diamond","Square","Chevron","Four Corners","Minimal"}
 local crosshairUI=(function()
     local holder=create("Frame",gui,{
         Name="VelionCrosshair",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
-        Size=UDim2.fromOffset(0,0),BackgroundTransparency=1,BorderSizePixel=0,
-        Active=false,Visible=false,ZIndex=20
+        Size=UDim2.fromOffset(160,160),BackgroundTransparency=1,BorderSizePixel=0,
+        Active=false,ClipsDescendants=false,Visible=false,ZIndex=20
     })
-    local arms={}
-    for i=1,5 do
-        arms[i]=create("Frame",holder,{
+    local lines={}
+    for i=1,8 do
+        local line=create("Frame",holder,{
             Name="Segment"..i,AnchorPoint=Vector2.new(.5,.5),BorderSizePixel=0,
-            BackgroundColor3=espColors.Crosshair,Active=false,ZIndex=20
+            BackgroundColor3=espColors.Crosshair,Active=false,Visible=false,ZIndex=21
         })
-        create("UIStroke",arms[i],{Color=Color3.new(0,0,0),Thickness=1,Transparency=.2})
+        local stroke=create("UIStroke",line,{Color=Color3.new(0,0,0),Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+        lines[i]={part=line,stroke=stroke}
     end
-    local function update()
-        local l,g,t=state.crosshairLength,state.crosshairGap,state.crosshairThickness
-        local d=g+l/2
-        local positions={Vector2.new(-d,0),Vector2.new(d,0),Vector2.new(0,-d),Vector2.new(0,d),Vector2.zero}
-        for i,arm in ipairs(arms) do
-            arm.Position=UDim2.fromOffset(positions[i].X,positions[i].Y)
-            arm.Size=i<=2 and UDim2.fromOffset(l,t) or i<=4 and UDim2.fromOffset(t,l) or UDim2.fromOffset(t,t)
-            arm.BackgroundColor3=espColors.Crosshair
-            arm.Visible=i~=5 or state.crosshairDot
-        end
+    local function roundShape(name,z)
+        local part=create("Frame",holder,{
+            Name=name,AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+            BackgroundTransparency=1,BorderSizePixel=0,Active=false,Visible=false,ZIndex=z
+        })
+        create("UICorner",part,{CornerRadius=UDim.new(1,0)})
+        return part
+    end
+    local dot=roundShape("Dot",22)
+    local dotStroke=create("UIStroke",dot,{Color=Color3.new(0,0,0),ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+    local ringOutline=roundShape("RingOutline",20)
+    local ringBackStroke=create("UIStroke",ringOutline,{Color=Color3.new(0,0,0),ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+    local ring=roundShape("Ring",21)
+    local ringStroke=create("UIStroke",ring,{ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+    local spread=0
+    local count=0
+    local color=espColors.Crosshair
+    local alpha=1
+    local thickness=2
+    local outline=1
+    local function line(x1,y1,x2,y2)
+        count+=1
+        local entry=lines[count]
+        if not entry then return end
+        local dx,dy=x2-x1,y2-y1
+        local part=entry.part
+        part.Position=UDim2.new(.5,(x1+x2)/2,.5,(y1+y2)/2)
+        part.Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy),thickness)
+        part.Rotation=math.deg(math.atan2(dy,dx))
+        part.BackgroundColor3=color
+        part.BackgroundTransparency=1-alpha
+        entry.stroke.Enabled=state.crosshairOutline
+        entry.stroke.Thickness=outline
+        entry.stroke.Transparency=1-alpha
+        part.Visible=true
+    end
+    local function update(dt)
         holder.Visible=state.alive and state.crosshair
+        if not holder.Visible then spread=0;return end
+        local target=0
+        if state.crosshairDynamic then
+            local char=player.Character
+            local hum=char and char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health>0 then
+                target=math.clamp(hum.MoveDirection.Magnitude,0,1)*state.crosshairSpread
+            end
+        end
+        spread=dt and (spread+(target-spread)*(1-math.exp(-16*dt))) or target
+        local l=state.crosshairLength
+        local g=state.crosshairGap+spread
+        thickness=state.crosshairThickness
+        outline=state.crosshairOutlineThickness
+        alpha=state.crosshairOpacity/100
+        color=state.crosshairRainbow and Color3.fromHSV((os.clock()*state.crosshairRainbowSpeed*.18)%1,1,1) or espColors.Crosshair
+        holder.Position=UDim2.new(.5,state.crosshairPositionX,.5,state.crosshairPositionY)
+        holder.Rotation=state.crosshairRotation
+        count=0
+        dot.Visible=false;ring.Visible=false;ringOutline.Visible=false
+        local style=state.crosshairStyle
+        if style=="Classic" or style=="T-Shape" or style=="Minimal" then
+            local len=style=="Minimal" and math.max(2,l*.5) or l
+            line(-g-len,0,-g,0);line(g,0,g+len,0)
+            if style~="T-Shape" then line(0,-g-len,0,-g) end
+            line(0,g,0,g+len)
+        elseif style=="Plus" then
+            local e=l+g
+            line(-e,0,e,0);line(0,-e,0,e)
+        elseif style=="Dot" then
+            -- Dot is handled independently below.
+        elseif style=="Circle" or style=="Circle + Dot" then
+            local diameter=math.max(4,2*(l+g))
+            ring.Size=UDim2.fromOffset(diameter,diameter);ringOutline.Size=ring.Size
+            ringStroke.Color=color;ringStroke.Thickness=thickness;ringStroke.Transparency=1-alpha
+            ringBackStroke.Thickness=thickness+2*outline;ringBackStroke.Transparency=1-alpha
+            ring.Visible=true;ringOutline.Visible=state.crosshairOutline
+        elseif style=="X-Shape" then
+            local a,b=g/math.sqrt(2),(g+l)/math.sqrt(2)
+            for _,sx in ipairs({-1,1}) do
+                for _,sy in ipairs({-1,1}) do line(sx*a,sy*a,sx*b,sy*b) end
+            end
+        elseif style=="Diamond" then
+            local e=l+g
+            line(0,-e,e,0);line(e,0,0,e);line(0,e,-e,0);line(-e,0,0,-e)
+        elseif style=="Square" then
+            local e=l+g
+            line(-e,-e,e,-e);line(e,-e,e,e);line(e,e,-e,e);line(-e,e,-e,-e)
+        elseif style=="Chevron" then
+            local e=l+g
+            line(-e,e*.5,0,-e*.5);line(0,-e*.5,e,e*.5)
+        elseif style=="Four Corners" then
+            local e=l+g
+            for _,sx in ipairs({-1,1}) do
+                for _,sy in ipairs({-1,1}) do
+                    line(sx*e,sy*e,sx*g,sy*e);line(sx*e,sy*e,sx*e,sy*g)
+                end
+            end
+        end
+        for i=count+1,#lines do lines[i].part.Visible=false end
+        dot.Visible=style=="Dot" or style=="Circle + Dot" or (state.crosshairDot and style~="Circle")
+        dot.Size=UDim2.fromOffset(style=="Dot" and math.max(2,thickness*2) or thickness,style=="Dot" and math.max(2,thickness*2) or thickness)
+        dot.BackgroundColor3=color;dot.BackgroundTransparency=1-alpha
+        dotStroke.Enabled=state.crosshairOutline;dotStroke.Thickness=outline;dotStroke.Transparency=1-alpha
     end
-    return {update=update}
+    local elapsed=0
+    connect(RunService.Heartbeat,function(dt)
+        if not state.alive or not state.crosshair then elapsed=0;return end
+        if not state.crosshairDynamic and not state.crosshairRainbow then return end
+        elapsed+=dt
+        if elapsed<1/30 then return end
+        local step=elapsed;elapsed=0
+        update(step)
+    end)
+    return {update=function() update(nil) end}
 end)()
 local alert=create("TextLabel",gui,{
     Name="KillerWarning",Text="",Visible=false,
@@ -327,7 +431,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.3",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.4",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -2765,20 +2869,115 @@ local moonwalkStatusBox=Tabs.Movement:AddParagraph({
 })
 
 
-local crosshairSection=Tabs.Visual:AddSection("Crosshair")
-registerToggle(crosshairSection,"Crosshair","Crosshair",
-    "Non-interactive screen center overlay.","crosshair",crosshairUI.update)
-registerToggle(crosshairSection,"CrosshairDot","Center Dot",
-    "Show center dot with the four arms.","crosshairDot",crosshairUI.update)
-registerSlider(crosshairSection,"CrosshairLength","Crosshair Length","Length in pixels.",state.crosshairLength,2,20,0,function(v) state.crosshairLength=v;crosshairUI.update() end)
-registerSlider(crosshairSection,"CrosshairGap","Crosshair Gap","Gap in pixels.",state.crosshairGap,0,15,0,function(v) state.crosshairGap=v;crosshairUI.update() end)
-registerSlider(crosshairSection,"CrosshairThickness","Crosshair Thickness","Thickness in pixels.",state.crosshairThickness,1,5,0,function(v) state.crosshairThickness=v;crosshairUI.update() end)
-local crosshairColor=crosshairSection:AddColorpicker("CrosshairColor",{
-    Title="Crosshair Color",Description="Overlay color",Default=espColors.Crosshair,
-    Callback=function(v) if typeof(v)=="Color3" then espColors.Crosshair=v;crosshairUI.update() end end
-})
-controls.CrosshairColor=crosshairColor
-crosshairUI.update()
+do
+    local crosshairSection=Tabs.Visual:AddSection("Crosshair")
+    registerToggle(crosshairSection,"Crosshair","Crosshair",
+        "Non-interactive screen-center overlay.","crosshair",crosshairUI.update)
+    local styleControl=crosshairSection:AddDropdown("CrosshairStyle",{
+        Title="Crosshair Style",Description="Choose one of 12 shapes.",
+        Values=crosshairStyles,Default=state.crosshairStyle,
+        Callback=function(v) state.crosshairStyle=v;crosshairUI.update() end
+    })
+    controls.CrosshairStyle=styleControl
+    local defaults={
+        CrosshairStyle="Classic",CrosshairLength=6,CrosshairGap=4,CrosshairThickness=2,
+        CrosshairColor="#FFFFFF",CrosshairDot=true,CrosshairDynamic=false,CrosshairSpread=5,
+        CrosshairRainbow=false,CrosshairRainbowSpeed=1,CrosshairOpacity=100,CrosshairOutline=true,
+        CrosshairOutlineThickness=1,CrosshairRotation=0,CrosshairPositionX=0,CrosshairPositionY=0
+    }
+    local function slider(id,title,desc,key,min,max,precision)
+        registerSlider(crosshairSection,id,title,desc,state[key],min,max,precision,
+            function(v) state[key]=v;crosshairUI.update() end)
+    end
+    slider("CrosshairLength","Length","Size in pixels.","crosshairLength",2,20,0)
+    slider("CrosshairGap","Gap","Spacing / shape radius.","crosshairGap",0,15,0)
+    slider("CrosshairThickness","Thickness","Line width in pixels.","crosshairThickness",1,5,0)
+    registerToggle(crosshairSection,"CrosshairDot","Center Dot",
+        "Optional dot; Dot and Circle + Dot always include it.","crosshairDot",crosshairUI.update)
+    local crosshairColor=crosshairSection:AddColorpicker("CrosshairColor",{
+        Title="Crosshair Color",Description="Static HEX color",Default=espColors.Crosshair,
+        Callback=function(v) if typeof(v)=="Color3" then espColors.Crosshair=v;crosshairUI.update() end end
+    })
+    controls.CrosshairColor=crosshairColor
+    registerToggle(crosshairSection,"CrosshairDynamic","Dynamic Crosshair",
+        "Visual spread reacts to movement; no gameplay changes.","crosshairDynamic",crosshairUI.update)
+    slider("CrosshairSpread","Dynamic Spread","Maximum extra spread in pixels.","crosshairSpread",0,20,0)
+    registerToggle(crosshairSection,"CrosshairRainbow","Rainbow RGB",
+        "Cycle overlay colors.","crosshairRainbow",crosshairUI.update)
+    slider("CrosshairRainbowSpeed","Rainbow Speed","Color cycle multiplier.","crosshairRainbowSpeed",.1,5,1)
+    slider("CrosshairOpacity","Opacity","100 = fully visible.","crosshairOpacity",0,100,0)
+    registerToggle(crosshairSection,"CrosshairOutline","Outline",
+        "Black outline around the shape.","crosshairOutline",crosshairUI.update)
+    slider("CrosshairOutlineThickness","Outline Thickness","Outline width in pixels.","crosshairOutlineThickness",1,4,0)
+    slider("CrosshairRotation","Rotation","Degrees clockwise.","crosshairRotation",-180,180,0)
+    slider("CrosshairPositionX","Position X","Horizontal pixel offset.","crosshairPositionX",-200,200,0)
+    slider("CrosshairPositionY","Position Y","Vertical pixel offset.","crosshairPositionY",-200,200,0)
+
+    local presetSection=Tabs.Visual:AddSection("Crosshair Presets")
+    local slot="Slot 1"
+    presetSection:AddDropdown("CrosshairPresetSlot",{
+        Title="Preset Slot",Description="Three independent profiles.",
+        Values={"Slot 1","Slot 2","Slot 3"},Default=slot,
+        Callback=function(v) slot=v end
+    })
+    local memory={}
+    local presetPath="VelionDistrict/xandme-crosshair-presets.json"
+    local service=game:GetService("HttpService")
+    local persistent=type(isfolder)=="function" and type(makefolder)=="function"
+        and type(writefile)=="function" and type(readfile)=="function" and type(isfile)=="function"
+    local function readPresets()
+        if not persistent or not isfile(presetPath) then return end
+        local data=service:JSONDecode(readfile(presetPath))
+        if type(data)~="table" then error("Invalid crosshair preset file") end
+        memory=data
+    end
+    local function apply(values)
+        for id,default in pairs(defaults) do
+            local value=values[id]
+            if type(value)==type(default) then
+                local obj=controls[id] or toggles[id]
+                if obj then obj:SetValue(value) end
+            end
+        end
+        crosshairUI.update()
+    end
+    local function notice(message)
+        Native:Notify({Title="Crosshair Presets",Content=message,Duration=3})
+    end
+    presetSection:AddButton({Title="Save Preset",ButtonText="SAVE",Description="Store the current style and appearance in the selected slot.",Callback=function()
+        local ok,err=pcall(function()
+            readPresets()
+            local values={}
+            for id in pairs(defaults) do
+                local obj=controls[id] or toggles[id]
+                if obj then
+                    local v=obj.Value
+                    if typeof(v)=="Color3" then v=string.format("#%02X%02X%02X",math.floor(v.R*255+.5),math.floor(v.G*255+.5),math.floor(v.B*255+.5)) end
+                    values[id]=v
+                end
+            end
+            memory[slot]=values
+            if persistent then
+                if not isfolder("VelionDistrict") then makefolder("VelionDistrict") end
+                writefile(presetPath,service:JSONEncode(memory))
+            end
+        end)
+        notice(ok and ("Saved "..slot..(persistent and " to file." or " for this session only.")) or ("Save failed: "..tostring(err):sub(1,100)))
+    end})
+    presetSection:AddButton({Title="Load Preset",ButtonText="LOAD",Description="Restore saved appearance without changing Crosshair ON/OFF.",Callback=function()
+        local ok,err=pcall(function()
+            readPresets()
+            if type(memory[slot])~="table" then error("Selected slot is empty") end
+            apply(memory[slot])
+        end)
+        notice(ok and ("Loaded "..slot) or ("Load failed: "..tostring(err):sub(1,100)))
+    end})
+    presetSection:AddButton({Title="Reset Crosshair Defaults",ButtonText="RESET",Description="Restore Classic, white, center position and original dimensions.",Callback=function()
+        apply(defaults)
+        notice("Default appearance restored.")
+    end})
+    crosshairUI.update()
+end
 
 registerToggle(Tabs.Visual,"AntiBlind","Anti Blind",
     "User-supplied flashlight effect controller","antiBlind",function(v) setFeature("AntiBlind","antiBlind",v) end)
@@ -3517,4 +3716,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.3] Crosshair, Fall diagnostics, native vault readiness; Roblox runtime not tested.")
+print("[XandMe V5.4.4] Advanced crosshair: 12 styles and presets; Roblox runtime not tested.")
