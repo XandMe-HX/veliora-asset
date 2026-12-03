@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.5 - CLOSE RANGE VAULT ASSIST
+    VELION DISTRICT HUB V5.4.6 - LOCAL LANDING RECOVERY
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -431,7 +431,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.5",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.6",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -1989,11 +1989,17 @@ local Features = (function()
     local lastParry = -math.huge
     local blindConnections = {}
 
-    local fallHookInstalled = false
-    local fallRemote
-    local fallBlocked = 0
-    local fallLastBlocked = nil
-    local fallStatus = "OFF"
+    local fallHumanoid=nil
+    local fallBaseSpeed=nil
+    local fallPeakY=nil
+    local fallMinYSpeed=0
+    local fallHealth=0
+    local fallSprint=false
+    local fallUntil=0
+    local fallLandings=0
+    local fallRecoveries=0
+    local fallCounted=false
+    local fallStatus="OFF"
 
     local function findRemote(...)
         local object = ReplicatedStorage:FindFirstChild("Remotes")
@@ -2120,52 +2126,98 @@ local Features = (function()
     end)
 
     -- NO FALL
-
-    local function refreshFallRemote()
-        local remote=findRemote("Mechanics","Fall")
-        if remote and remote:IsA("RemoteEvent") then
-            if fallRemote~=remote then
-                fallRemote=remote
-                fallStatus="READY | Fall remote resolved"
-            end
-        else
-            fallRemote=nil
-            fallStatus="WAITING | Mechanics/Fall RemoteEvent unavailable"
-        end
+    -- Native local landing recovery; never suppress network events.
+    local function resetFall()
+        fallHumanoid=nil
+        fallBaseSpeed=nil
+        fallPeakY=nil
+        fallMinYSpeed=0
+        fallHealth=0
+        fallSprint=false
+        fallUntil=0
+        fallCounted=false
+        fallStatus=options.NoFall and "READY | local landing recovery" or "OFF"
     end
-    local function installNoFall()
-        refreshFallRemote()
-        if fallHookInstalled then return true end
-
-        if type(hookmetamethod) ~= "function"
-            or type(getnamecallmethod) ~= "function" then
-            return false, "Executor tidak mendukung metamethod hook"
+    local function updateFallRecovery()
+        if not active or not options.NoFall then return end
+        local char=player.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not hum or hum.Health<=0 or not root or not root:IsA("BasePart") then
+            resetFall();fallStatus="WAITING | character";return
         end
-
-        local original
-
-        local callback = function(self, ...)
-            if active
-                and options.NoFall
-                and self == fallRemote
-                and getnamecallmethod() == "FireServer" then
-                fallBlocked += 1
-                fallLastBlocked=os.clock()
-                fallStatus="INTERCEPTED | awaiting gameplay confirmation"
-                return nil
+        if fallHumanoid~=hum then resetFall();fallHumanoid=hum end
+        local role=roleOf(player)
+        if role~="Survivor" and role~="Killer" then
+            resetFall();fallStatus="WAITING | active match";return
+        end
+        if options.Speed or options.NoSlow then
+            resetFall();fallStatus="WAITING | Speed / No Slow active";return
+        end
+        local mode=hum:GetState()
+        if root.Anchored or hum.Sit or hum.PlatformStand
+            or mode==Enum.HumanoidStateType.Swimming or mode==Enum.HumanoidStateType.Climbing
+            or mode==Enum.HumanoidStateType.Seated or mode==Enum.HumanoidStateType.Ragdoll
+            or mode==Enum.HumanoidStateType.FallingDown
+            or gameValue(char,"Knocked")==true or gameValue(char,"IsHooked")==true
+            or gameValue(char,"IsCarried")==true or gameValue(char,"Vaulting")==true
+            or gameValue(char,"IsVaulting")==true or gameValue(char,"Stunned")==true
+            or gameValue(char,"IsStunned")==true then
+            resetFall();fallStatus="WAITING | native movement restriction";return
+        end
+        local now=os.clock()
+        local sprint=gameValue(char,"Sprinting")==true or gameValue(player,"Sprinting")==true
+        local inAir=hum.FloorMaterial==Enum.Material.Air or mode==Enum.HumanoidStateType.Freefall
+        if inAir then
+            if not fallPeakY then
+                fallPeakY=root.Position.Y
+                fallMinYSpeed=0
+                fallHealth=hum.Health
+                fallUntil=0
+                fallCounted=false
             end
-
-            return original(self, ...)
+            fallPeakY=math.max(fallPeakY,root.Position.Y)
+            fallMinYSpeed=math.min(fallMinYSpeed,root.AssemblyLinearVelocity.Y)
+            fallStatus="AIRBORNE | observing descent"
+            return
         end
-
-        if type(newcclosure) == "function" then
-            callback = newcclosure(callback)
+        if fallPeakY then
+            local drop=fallPeakY-root.Position.Y
+            fallPeakY=nil
+            if (drop>=8 or fallMinYSpeed<=-28) and fallBaseSpeed and fallBaseSpeed>0
+                and hum.Health>=fallHealth and sprint==fallSprint then
+                fallLandings+=1
+                fallUntil=now+.8
+                fallStatus="LANDED | checking local speed"
+            else
+                fallUntil=0
+                fallStatus="READY | normal landing"
+            end
+            fallMinYSpeed=0
         end
-
-        original = hookmetamethod(game, "__namecall", callback)
-
-        fallHookInstalled = true
-        return true
+        if fallUntil>0 and now<=fallUntil then
+            if fallHumanoid.Health<fallHealth or sprint~=fallSprint then
+                fallUntil=0;fallStatus="WAITING | native state changed";return
+            end
+            local current=fallHumanoid.WalkSpeed
+            if current>0 and fallBaseSpeed and current<fallBaseSpeed-.25
+                and fallBaseSpeed<=30 and hum.MoveDirection.Magnitude>.1 then
+                fallHumanoid.WalkSpeed=fallBaseSpeed
+                if not fallCounted then fallRecoveries+=1;fallCounted=true end
+                fallStatus="RECOVERED | local WalkSpeed"
+            elseif current<=0 then
+                fallStatus="LANDED | native movement lock"
+            end
+            return
+        end
+        fallUntil=0
+        if hum.WalkSpeed>0 and hum.WalkSpeed<=30 then
+            fallBaseSpeed=hum.WalkSpeed
+            fallSprint=sprint
+        else
+            fallBaseSpeed=nil
+        end
+        fallStatus="READY | local landing recovery"
     end
 
     -- MOVEMENT
@@ -2256,6 +2308,10 @@ local Features = (function()
 
     connect(RunService.Heartbeat, function(dt)
         if not active then return end
+        if options.NoFall then
+            local ok,err=pcall(updateFallRecovery)
+            if not ok then fallStatus="ERROR | diagnostics";runtimeLog.record("No Fall",err) end
+        end
 
         parryTimer += dt
         blindTimer += dt
@@ -2268,7 +2324,6 @@ local Features = (function()
         if blindTimer >= 1 then
             blindTimer = 0
             pcall(scanBlind)
-            if options.NoFall then refreshFallRemote() end
         end
     end)
 
@@ -2285,18 +2340,6 @@ local Features = (function()
 
         enabled = enabled == true
 
-        if name == "NoFall" and enabled then
-            local success, result, reason = pcall(installNoFall)
-
-            if not success then
-                return false, tostring(result)
-            end
-
-            if not result then
-                return false, reason
-            end
-        end
-
         if name == "AntiBlind" and enabled then
             if type(getconnections) ~= "function" then
                 return false, "Executor tidak mendukung getconnections"
@@ -2305,12 +2348,8 @@ local Features = (function()
 
         options[name] = enabled
         if name=="NoFall" then
-            if enabled then
-                fallBlocked=0;fallLastBlocked=nil
-                fallStatus=fallRemote and "READY | Fall remote resolved" or "WAITING | Mechanics/Fall RemoteEvent unavailable"
-            else
-                fallStatus="OFF";fallRemote=nil
-            end
+            resetFall()
+            fallLandings=0;fallRecoveries=0
         end
 
         if name == "AntiBlind" then
@@ -2330,8 +2369,7 @@ local Features = (function()
 
     function M:FallStatus()
         if not options.NoFall then return "OFF" end
-        local detail=fallLastBlocked and string.format(" | last: %.1fs ago",os.clock()-fallLastBlocked) or ""
-        return fallStatus.." | blocked: "..tostring(fallBlocked)..detail
+        return fallStatus.." | landings: "..tostring(fallLandings).." | recoveries: "..tostring(fallRecoveries)
     end
 
     function M:SetSpeed(value)
@@ -2350,6 +2388,7 @@ local Features = (function()
 
         restoreMovement()
         restoreBlind()
+        resetFall()
 
         for _, connection in ipairs(connections) do
             connection:Disconnect()
@@ -2801,7 +2840,7 @@ registerToggle(Tabs.Movement,"NoCollisionPlayer","No Collision Player",
     "noCollisionPlayer",playerCollision.setEnabled)
 local collisionStatusBox=Tabs.Movement:AddParagraph({Title="PLAYER COLLISION",Content="OFF"})
 registerToggle(Tabs.Movement,"NoFall","No Fall",
-    "Refresh original Fall remote reference; monitor actual interceptions.","noFall",function(v) setFeature("NoFall","noFall",v) end)
+    "LOCAL LANDING RECOVERY | no executor hook required; server penalties not bypassed.","noFall",function(v) setFeature("NoFall","noFall",v) end)
 local fallStatusBox=Tabs.Movement:AddParagraph({Title="NO FALL STATUS",Content="OFF"})
 registerToggle(Tabs.Movement,"FastVaultAssist","Fast Vault",
     "Close-range native momentum assist; manual vault and animation retained.","fastVaultAssist",
@@ -3815,4 +3854,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.5] Close-range local vault momentum assist; Roblox runtime not tested.")
+print("[XandMe V5.4.6] Hook-free local landing recovery; Roblox runtime not tested.")
