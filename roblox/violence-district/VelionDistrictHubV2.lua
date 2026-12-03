@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.2 - USER FEATURES
+    VELION DISTRICT HUB V5.4.3 - CROSSHAIR AND MOVEMENT DIAGNOSTICS
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -33,6 +33,8 @@ local state = {
     alive=true, playerESP=false, objectiveESP=false, npcESP=false,
     fullbright=false, lightIntensity=100, noFog=false, noClip=false, noCollisionPlayer=false, playerCollisionStatus="OFF",
     speed=false, speedValue=24, fov=114,
+    crosshair=false,crosshairLength=6,crosshairGap=4,crosshairThickness=2,crosshairDot=true,
+    fastVaultAssist=false,fastVaultStatus="OFF",fastVaultThreshold=90,
     customFov=false, fovSmoothness=10,fovTurnBoost=5,fovStep=3,fovHotkeys=false,
     smoothCamera=false, cameraTurnTime=0.08,
     smoothZoom=false, cameraZoomTime=0.18,
@@ -168,6 +170,7 @@ local espColors={
     Hooked=Color3.fromRGB(255,134,195),
     Unknown=Color3.fromRGB(184,180,205),
     Item=Color3.fromRGB(246,213,104),
+    Crosshair=Color3.fromRGB(255,255,255),
 }
 local function highlightStyle(h: Highlight,color: Color3)
     h.FillColor=color
@@ -197,6 +200,35 @@ local gui=create("ScreenGui",playerGui,{
     IgnoreGuiInset=true,DisplayOrder=9999,
     ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 })
+-- Non-interactive screen-center overlay; inherits existing lobby recovery.
+local crosshairUI=(function()
+    local holder=create("Frame",gui,{
+        Name="VelionCrosshair",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+        Size=UDim2.fromOffset(0,0),BackgroundTransparency=1,BorderSizePixel=0,
+        Active=false,Visible=false,ZIndex=20
+    })
+    local arms={}
+    for i=1,5 do
+        arms[i]=create("Frame",holder,{
+            Name="Segment"..i,AnchorPoint=Vector2.new(.5,.5),BorderSizePixel=0,
+            BackgroundColor3=espColors.Crosshair,Active=false,ZIndex=20
+        })
+        create("UIStroke",arms[i],{Color=Color3.new(0,0,0),Thickness=1,Transparency=.2})
+    end
+    local function update()
+        local l,g,t=state.crosshairLength,state.crosshairGap,state.crosshairThickness
+        local d=g+l/2
+        local positions={Vector2.new(-d,0),Vector2.new(d,0),Vector2.new(0,-d),Vector2.new(0,d),Vector2.zero}
+        for i,arm in ipairs(arms) do
+            arm.Position=UDim2.fromOffset(positions[i].X,positions[i].Y)
+            arm.Size=i<=2 and UDim2.fromOffset(l,t) or i<=4 and UDim2.fromOffset(t,l) or UDim2.fromOffset(t,t)
+            arm.BackgroundColor3=espColors.Crosshair
+            arm.Visible=i~=5 or state.crosshairDot
+        end
+        holder.Visible=state.alive and state.crosshair
+    end
+    return {update=update}
+end)()
 local alert=create("TextLabel",gui,{
     Name="KillerWarning",Text="",Visible=false,
     AnchorPoint=Vector2.new(.5,0),
@@ -295,7 +327,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.2",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.3",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -1855,6 +1887,9 @@ local Features = (function()
 
     local fallHookInstalled = false
     local fallRemote
+    local fallBlocked = 0
+    local fallLastBlocked = nil
+    local fallStatus = "OFF"
 
     local function findRemote(...)
         local object = ReplicatedStorage:FindFirstChild("Remotes")
@@ -1982,18 +2017,25 @@ local Features = (function()
 
     -- NO FALL
 
+    local function refreshFallRemote()
+        local remote=findRemote("Mechanics","Fall")
+        if remote and remote:IsA("RemoteEvent") then
+            if fallRemote~=remote then
+                fallRemote=remote
+                fallStatus="READY | Fall remote resolved"
+            end
+        else
+            fallRemote=nil
+            fallStatus="WAITING | Mechanics/Fall RemoteEvent unavailable"
+        end
+    end
     local function installNoFall()
+        refreshFallRemote()
         if fallHookInstalled then return true end
 
         if type(hookmetamethod) ~= "function"
             or type(getnamecallmethod) ~= "function" then
             return false, "Executor tidak mendukung metamethod hook"
-        end
-
-        fallRemote = findRemote("Mechanics", "Fall")
-
-        if not fallRemote then
-            return false, "Fall remote tidak ditemukan"
         end
 
         local original
@@ -2003,6 +2045,9 @@ local Features = (function()
                 and options.NoFall
                 and self == fallRemote
                 and getnamecallmethod() == "FireServer" then
+                fallBlocked += 1
+                fallLastBlocked=os.clock()
+                fallStatus="INTERCEPTED | awaiting gameplay confirmation"
                 return nil
             end
 
@@ -2119,6 +2164,7 @@ local Features = (function()
         if blindTimer >= 1 then
             blindTimer = 0
             pcall(scanBlind)
+            if options.NoFall then refreshFallRemote() end
         end
     end)
 
@@ -2154,6 +2200,14 @@ local Features = (function()
         end
 
         options[name] = enabled
+        if name=="NoFall" then
+            if enabled then
+                fallBlocked=0;fallLastBlocked=nil
+                fallStatus=fallRemote and "READY | Fall remote resolved" or "WAITING | Mechanics/Fall RemoteEvent unavailable"
+            else
+                fallStatus="OFF";fallRemote=nil
+            end
+        end
 
         if name == "AntiBlind" then
             if enabled then
@@ -2168,6 +2222,12 @@ local Features = (function()
 
     function M:Get(name)
         return options[name]
+    end
+
+    function M:FallStatus()
+        if not options.NoFall then return "OFF" end
+        local detail=fallLastBlocked and string.format(" | last: %.1fs ago",os.clock()-fallLastBlocked) or ""
+        return fallStatus.." | blocked: "..tostring(fallBlocked)..detail
     end
 
     function M:SetSpeed(value)
@@ -2637,7 +2697,43 @@ registerToggle(Tabs.Movement,"NoCollisionPlayer","No Collision Player",
     "noCollisionPlayer",playerCollision.setEnabled)
 local collisionStatusBox=Tabs.Movement:AddParagraph({Title="PLAYER COLLISION",Content="OFF"})
 registerToggle(Tabs.Movement,"NoFall","No Fall",
-    "User-supplied fall-effect controller","noFall",function(v) setFeature("NoFall","noFall",v) end)
+    "Refresh original Fall remote reference; monitor actual interceptions.","noFall",function(v) setFeature("NoFall","noFall",v) end)
+local fallStatusBox=Tabs.Movement:AddParagraph({Title="NO FALL STATUS",Content="OFF"})
+registerToggle(Tabs.Movement,"FastVaultAssist","Fast Vault Assist",
+    "Native sprint readiness indicator; native vault input unchanged.","fastVaultAssist",
+    function(v) if not v then state.fastVaultStatus="OFF" end end)
+registerSlider(Tabs.Movement,"FastVaultThreshold","Vault Readiness Threshold",
+    "Estimated percent of native WalkSpeed; not a server-confirmed threshold.",
+    state.fastVaultThreshold,70,100,0,function(v) state.fastVaultThreshold=v end)
+local vaultStatusBox=Tabs.Movement:AddParagraph({Title="FAST VAULT STATUS",Content="OFF"})
+local vaultHud=create("TextLabel",gui,{
+    Name="VelionVaultReadiness",AnchorPoint=Vector2.new(.5,.5),
+    Position=UDim2.new(.5,0,.5,35),Size=UDim2.fromOffset(170,22),
+    BackgroundTransparency=1,Text="",TextSize=11,Font=Enum.Font.GothamBold,
+    TextStrokeTransparency=.2,TextColor3=palette.muted,Visible=false,Active=false,ZIndex=21
+})
+local function updateVaultReadiness()
+    vaultHud.Visible=false
+    if not state.alive or not state.fastVaultAssist then state.fastVaultStatus="OFF";return end
+    local teamName=player.Team and player.Team.Name:lower() or ""
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    local root=char and char:FindFirstChild("HumanoidRootPart")
+    if not teamName:find("survivor",1,true) or not hum or hum.Health<=0 or not root or not root:IsA("BasePart") then
+        state.fastVaultStatus="WAITING | survivor character";return
+    end
+    if char:GetAttribute("Knocked") or char:GetAttribute("IsHooked") or char:GetAttribute("IsCarried") then
+        state.fastVaultStatus="WAITING | character unavailable";return
+    end
+    local v=root.AssemblyLinearVelocity
+    local speed=Vector3.new(v.X,0,v.Z).Magnitude
+    local threshold=hum.WalkSpeed*state.fastVaultThreshold/100
+    local ready=threshold>0 and speed>=threshold and hum.MoveDirection.Magnitude>.1 and hum.FloorMaterial~=Enum.Material.Air
+    state.fastVaultStatus=string.format("%s | %.1f / %.1f studs/s (estimate)",ready and "MOMENTUM READY" or "BUILD MOMENTUM",speed,threshold)
+    vaultHud.Text=ready and "VAULT MOMENTUM READY" or "BUILD MOMENTUM"
+    vaultHud.TextColor3=ready and palette.green or palette.muted
+    vaultHud.Visible=true
+end
 registerToggle(Tabs.Movement,"NoSlow","No Slow",
     "User-supplied role speed controller","noSlow",function(v) setFeature("NoSlow","noSlow",v) end)
 registerToggle(Tabs.Movement,"Speed","Speed",
@@ -2649,7 +2745,7 @@ Tabs.Movement:AddButton({
     Description="Disable local movement assists and restore their original settings.",
     Callback=function()
         setNoClip(false)
-        for _,id in ipairs({"Speed","NoSlow","NoFall"}) do
+        for _,id in ipairs({"Speed","NoSlow","NoFall","FastVaultAssist"}) do
             if toggles[id] then toggles[id]:SetValue(false) end
         end
         if toggles.NoCollisionPlayer then toggles.NoCollisionPlayer:SetValue(false) end
@@ -2668,6 +2764,21 @@ local moonwalkStatusBox=Tabs.Movement:AddParagraph({
     Title="MOONWALK STATUS",Content="OFF | native rotation"
 })
 
+
+local crosshairSection=Tabs.Visual:AddSection("Crosshair")
+registerToggle(crosshairSection,"Crosshair","Crosshair",
+    "Non-interactive screen center overlay.","crosshair",crosshairUI.update)
+registerToggle(crosshairSection,"CrosshairDot","Center Dot",
+    "Show center dot with the four arms.","crosshairDot",crosshairUI.update)
+registerSlider(crosshairSection,"CrosshairLength","Crosshair Length","Length in pixels.",state.crosshairLength,2,20,0,function(v) state.crosshairLength=v;crosshairUI.update() end)
+registerSlider(crosshairSection,"CrosshairGap","Crosshair Gap","Gap in pixels.",state.crosshairGap,0,15,0,function(v) state.crosshairGap=v;crosshairUI.update() end)
+registerSlider(crosshairSection,"CrosshairThickness","Crosshair Thickness","Thickness in pixels.",state.crosshairThickness,1,5,0,function(v) state.crosshairThickness=v;crosshairUI.update() end)
+local crosshairColor=crosshairSection:AddColorpicker("CrosshairColor",{
+    Title="Crosshair Color",Description="Overlay color",Default=espColors.Crosshair,
+    Callback=function(v) if typeof(v)=="Color3" then espColors.Crosshair=v;crosshairUI.update() end end
+})
+controls.CrosshairColor=crosshairColor
+crosshairUI.update()
 
 registerToggle(Tabs.Visual,"AntiBlind","Anti Blind",
     "User-supplied flashlight effect controller","antiBlind",function(v) setFeature("AntiBlind","antiBlind",v) end)
@@ -2972,7 +3083,7 @@ local function restoreNativeControls(closeMenu)
         local ok,err=pcall(fn)
         if not ok then failures[#failures+1]=name..": "..tostring(err):sub(1,100) end
     end
-    for _,id in ipairs({"CustomFov","SmoothCamera","SmoothZoom","MoonwalkAD","NoCollisionPlayer","Speed","NoSlow","NoFall","ReleaseCursor"}) do
+    for _,id in ipairs({"CustomFov","SmoothCamera","SmoothZoom","MoonwalkAD","NoCollisionPlayer","Speed","NoSlow","NoFall","FastVaultAssist","ReleaseCursor"}) do
         local toggle=toggles[id]
         if toggle then
             state[toggleStateKeys[id]]=false
@@ -3332,6 +3443,9 @@ connect(RunService.Heartbeat,function()
     npcStatus:SetDesc(state.npcESP and string.format("%s | detected: %d | marked: %d",RunService:IsStudio() and "Studio rig discovery" or "Tagged NPCs",state.npcFound,state.npcVisible) or "OFF")
     moonwalkStatusBox:SetDesc(state.moonwalkStatus)
     collisionStatusBox:SetDesc(state.playerCollisionStatus)
+    fallStatusBox:SetDesc(Features:FallStatus())
+    updateVaultReadiness()
+    vaultStatusBox:SetDesc(state.fastVaultStatus)
     local hum=char and char:FindFirstChildOfClass("Humanoid")
     local velocity=root and root:IsA("BasePart") and root.AssemblyLinearVelocity or Vector3.zero
     local horizontal=Vector3.new(velocity.X,0,velocity.Z).Magnitude
@@ -3394,6 +3508,7 @@ local function cleanup()
     attempt("camera",cameraController.shutdown)
     attempt("menu cursor binding",function() RunService:UnbindFromRenderStep(menuCursorBinding) end)
     attempt("cursor",stopCursor)
+    attempt("crosshair",function() state.crosshair=false;crosshairUI.update();vaultHud.Visible=false end)
     attempt("overlay",function() gui:Destroy() end)
     attempt("interface",function() Native:Destroy() end)
     if environment.VelionVDCleanup==cleanup then
@@ -3402,4 +3517,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.2] User Features module integrated; Roblox runtime not tested.")
+print("[XandMe V5.4.3] Crosshair, Fall diagnostics, native vault readiness; Roblox runtime not tested.")
