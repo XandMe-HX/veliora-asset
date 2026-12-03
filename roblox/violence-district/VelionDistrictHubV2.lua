@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.4 - ADVANCED CROSSHAIR
+    VELION DISTRICT HUB V5.4.5 - CLOSE RANGE VAULT ASSIST
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -36,7 +36,7 @@ local state = {
     crosshair=false,crosshairLength=6,crosshairGap=4,crosshairThickness=2,crosshairDot=true,
     crosshairStyle="Classic",crosshairDynamic=false,crosshairSpread=5,crosshairRainbow=false,crosshairRainbowSpeed=1,
     crosshairOpacity=100,crosshairOutline=true,crosshairOutlineThickness=1,crosshairRotation=0,crosshairPositionX=0,crosshairPositionY=0,
-    fastVaultAssist=false,fastVaultStatus="OFF",fastVaultThreshold=90,
+    fastVaultAssist=false,fastVaultStatus="OFF",fastVaultThreshold=90,fastVaultDistance=6,
     customFov=false, fovSmoothness=10,fovTurnBoost=5,fovStep=3,fovHotkeys=false,
     smoothCamera=false, cameraTurnTime=0.08,
     smoothZoom=false, cameraZoomTime=0.18,
@@ -431,7 +431,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.4",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.5",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -2803,40 +2803,140 @@ local collisionStatusBox=Tabs.Movement:AddParagraph({Title="PLAYER COLLISION",Co
 registerToggle(Tabs.Movement,"NoFall","No Fall",
     "Refresh original Fall remote reference; monitor actual interceptions.","noFall",function(v) setFeature("NoFall","noFall",v) end)
 local fallStatusBox=Tabs.Movement:AddParagraph({Title="NO FALL STATUS",Content="OFF"})
-registerToggle(Tabs.Movement,"FastVaultAssist","Fast Vault Assist",
-    "Native sprint readiness indicator; native vault input unchanged.","fastVaultAssist",
+registerToggle(Tabs.Movement,"FastVaultAssist","Fast Vault",
+    "Close-range native momentum assist; manual vault and animation retained.","fastVaultAssist",
     function(v) if not v then state.fastVaultStatus="OFF" end end)
 registerSlider(Tabs.Movement,"FastVaultThreshold","Vault Readiness Threshold",
-    "Estimated percent of native WalkSpeed; not a server-confirmed threshold.",
+    "Estimated percentage of current native WalkSpeed.",
     state.fastVaultThreshold,70,100,0,function(v) state.fastVaultThreshold=v end)
+registerSlider(Tabs.Movement,"FastVaultDistance","Vault Assist Distance",
+    "Maximum assist distance in studs; restricted to visible prompt range.",
+    state.fastVaultDistance,2,8,0,function(v) state.fastVaultDistance=v end)
 local vaultStatusBox=Tabs.Movement:AddParagraph({Title="FAST VAULT STATUS",Content="OFF"})
 local vaultHud=create("TextLabel",gui,{
     Name="VelionVaultReadiness",AnchorPoint=Vector2.new(.5,.5),
-    Position=UDim2.new(.5,0,.5,35),Size=UDim2.fromOffset(170,22),
+    Position=UDim2.new(.5,0,.5,35),Size=UDim2.fromOffset(230,22),
     BackgroundTransparency=1,Text="",TextSize=11,Font=Enum.Font.GothamBold,
     TextStrokeTransparency=.2,TextColor3=palette.muted,Visible=false,Active=false,ZIndex=21
 })
-local function updateVaultReadiness()
-    vaultHud.Visible=false
-    if not state.alive or not state.fastVaultAssist then state.fastVaultStatus="OFF";return end
-    local teamName=player.Team and player.Team.Name:lower() or ""
-    local char=player.Character
-    local hum=char and char:FindFirstChildOfClass("Humanoid")
-    local root=char and char:FindFirstChild("HumanoidRootPart")
-    if not teamName:find("survivor",1,true) or not hum or hum.Health<=0 or not root or not root:IsA("BasePart") then
-        state.fastVaultStatus="WAITING | survivor character";return
+do
+    local promptService=game:GetService("ProximityPromptService")
+    local shown={}
+    local consumed={}
+    local trackedCharacter=nil
+    local lastStatus=""
+    local function vaultPoint(prompt)
+        if not prompt.Parent or not prompt.Enabled or not prompt:IsDescendantOf(Workspace) then return nil end
+        if not prompt.ActionText:lower():find("vault",1,true) then return nil end
+        local map=Workspace:FindFirstChild("Map")
+        local interactables=Workspace:FindFirstChild("Interactables")
+        if not ((map and prompt:IsDescendantOf(map)) or (interactables and prompt:IsDescendantOf(interactables))) then return nil end
+        local node=prompt.Parent
+        local window=prompt.ObjectText:lower():find("window",1,true)~=nil
+        if prompt.ObjectText:lower():find("pallet",1,true) then return nil end
+        while node and node~=map and node~=interactables and node~=Workspace do
+            local name=node.Name:lower()
+            if name:find("pallet",1,true) or name:find("lobby",1,true) or name:find("preview",1,true) then return nil end
+            if name:find("window",1,true) then window=true end
+            if gameValue(node,"Blocked")==true or gameValue(node,"IsBlocked")==true then return nil end
+            node=node.Parent
+        end
+        if not window then return nil end
+        local parent=prompt.Parent
+        if parent:IsA("Attachment") then return parent.WorldPosition end
+        if parent:IsA("BasePart") then return parent.Position end
+        if parent:IsA("Model") then return parent:GetPivot().Position end
+        return nil
     end
-    if char:GetAttribute("Knocked") or char:GetAttribute("IsHooked") or char:GetAttribute("IsCarried") then
-        state.fastVaultStatus="WAITING | character unavailable";return
+    connect(promptService.PromptShown,function(prompt)
+        if prompt.ActionText:lower():find("vault",1,true) then shown[prompt]=true end
+    end)
+    connect(promptService.PromptHidden,function(prompt)
+        shown[prompt]=nil
+        consumed[prompt]=nil
+    end)
+    connect(promptService.PromptTriggered,function(prompt,who)
+        if who==player and shown[prompt] then consumed[prompt]=true end
+    end)
+    connect(player.CharacterRemoving,function()
+        table.clear(shown);table.clear(consumed);trackedCharacter=nil
+    end)
+    local function status(message,ready,visible)
+        state.fastVaultStatus=message
+        if lastStatus~=message then
+            lastStatus=message
+            vaultHud.Text=message
+        end
+        vaultHud.TextColor3=ready and palette.green or palette.muted
+        vaultHud.Visible=visible
     end
-    local v=root.AssemblyLinearVelocity
-    local speed=Vector3.new(v.X,0,v.Z).Magnitude
-    local threshold=hum.WalkSpeed*state.fastVaultThreshold/100
-    local ready=threshold>0 and speed>=threshold and hum.MoveDirection.Magnitude>.1 and hum.FloorMaterial~=Enum.Material.Air
-    state.fastVaultStatus=string.format("%s | %.1f / %.1f studs/s (estimate)",ready and "MOMENTUM READY" or "BUILD MOMENTUM",speed,threshold)
-    vaultHud.Text=ready and "VAULT MOMENTUM READY" or "BUILD MOMENTUM"
-    vaultHud.TextColor3=ready and palette.green or palette.muted
-    vaultHud.Visible=true
+    local function updateVaultReadiness()
+        if not state.alive or not state.fastVaultAssist then status("OFF",false,false);return end
+        if game.GameId~=6739698191 then status("WAITING | unsupported game",false,false);return end
+        local char=player.Character
+        if trackedCharacter~=char then
+            trackedCharacter=char
+            table.clear(consumed)
+        end
+        local role=roleOf(player)
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if role~="Survivor" or not hum or hum.Health<=0 or not root or not root:IsA("BasePart") then
+            status("WAITING | survivor",false,false);return
+        end
+        if root.Anchored or hum.Sit or hum.FloorMaterial==Enum.Material.Air
+            or gameValue(char,"Knocked")==true or gameValue(char,"IsHooked")==true
+            or gameValue(char,"IsCarried")==true or gameValue(char,"Vaulting")==true
+            or gameValue(char,"IsVaulting")==true then
+            status("WAITING | grounded movement",false,false);return
+        end
+        if state.speed then status("WAITING | disable Speed override",false,true);return end
+        local sprint=gameValue(char,"Sprinting")==true or gameValue(player,"Sprinting")==true
+        if not sprint then status("HOLD SPRINT",false,true);return end
+        local direction=hum.MoveDirection
+        local move=Vector3.new(direction.X,0,direction.Z)
+        if move.Magnitude<.1 then status("MOVE TOWARD WINDOW",false,true);return end
+        local nearest=nil
+        local nearestDistance=math.huge
+        for prompt in pairs(shown) do
+            if not prompt.Parent then shown[prompt]=nil;consumed[prompt]=nil
+            elseif not consumed[prompt] then
+                local point=vaultPoint(prompt)
+                if point then
+                    local delta=point-root.Position
+                    local offset=Vector3.new(delta.X,0,delta.Z)
+                    local distance=delta.Magnitude
+                    if distance<=math.min(state.fastVaultDistance,prompt.MaxActivationDistance)
+                        and math.abs(delta.Y)<=4 and offset.Magnitude>.1
+                        and move.Unit:Dot(offset.Unit)>=.55 and distance<nearestDistance then
+                        nearest=prompt;nearestDistance=distance
+                    end
+                end
+            end
+        end
+        if not nearest then status("WAITING | visible window",false,true);return end
+        local cap=hum.WalkSpeed
+        if cap<=0 or cap>30 then status("WAITING | native speed",false,true);return end
+        local velocity=root.AssemblyLinearVelocity
+        local horizontal=Vector3.new(velocity.X,0,velocity.Z)
+        local forward=horizontal:Dot(move.Unit)
+        local threshold=cap*state.fastVaultThreshold/100
+        if horizontal.Magnitude>cap then status("NATIVE MOMENTUM READY",true,true);return end
+        if forward>=threshold then status("NATIVE MOMENTUM READY",true,true);return end
+        -- Local acceleration only: preserve vertical motion and native maximum.
+        -- No position change, synthetic vault input, animation edits or cooldown edits.
+        local target=move.Unit*cap
+        root.AssemblyLinearVelocity=Vector3.new(target.X,velocity.Y,target.Z)
+        status("CLOSE RANGE ASSIST | LOCAL",true,true)
+    end
+    connect(RunService.Heartbeat,function()
+        if not state.alive then return end
+        local ok,err=pcall(function() updateVaultReadiness() end)
+        if not ok then
+            status("ERROR | diagnostics",false,false)
+            runtimeLog.record("Fast Vault",err)
+        end
+    end)
 end
 registerToggle(Tabs.Movement,"NoSlow","No Slow",
     "User-supplied role speed controller","noSlow",function(v) setFeature("NoSlow","noSlow",v) end)
@@ -3643,7 +3743,6 @@ connect(RunService.Heartbeat,function()
     moonwalkStatusBox:SetDesc(state.moonwalkStatus)
     collisionStatusBox:SetDesc(state.playerCollisionStatus)
     fallStatusBox:SetDesc(Features:FallStatus())
-    updateVaultReadiness()
     vaultStatusBox:SetDesc(state.fastVaultStatus)
     local hum=char and char:FindFirstChildOfClass("Humanoid")
     local velocity=root and root:IsA("BasePart") and root.AssemblyLinearVelocity or Vector3.zero
@@ -3716,4 +3815,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.4] Advanced crosshair: 12 styles and presets; Roblox runtime not tested.")
+print("[XandMe V5.4.5] Close-range local vault momentum assist; Roblox runtime not tested.")
