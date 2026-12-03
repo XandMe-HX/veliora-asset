@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.7 - FREE WINDOW DRAG AND SKILL CHECK TIMING
+    VELION DISTRICT HUB V5.4.8 - GROUPED NAVIGATION
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -431,7 +431,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.7",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.8",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -447,7 +447,7 @@ local Native,Window=(function()
         AutomaticCanvasSize=Enum.AutomaticSize.Y
     })
     pad(sidebar,8);list(sidebar,5)
-    local navTitle=text(sidebar,"WORKSPACE",10,true,C.muted);navTitle.LayoutOrder=0
+    local navTitle=text(sidebar,"NAVIGATION",10,true,C.muted);navTitle.LayoutOrder=0
     local content=create("Frame",root,{
         Position=UDim2.new(.24,0,0,63),Size=UDim2.new(.76,0,1,-63),
         BackgroundColor3=C.black,BackgroundTransparency=0,BorderSizePixel=0
@@ -744,8 +744,14 @@ local Native,Window=(function()
     end
     function window:AddTab(cfg)
         local index=#self.Tabs+1
-        local nav=btn(sidebar,cfg.Title,100,35)
-        nav.Size=UDim2.new(1,0,0,35);nav.LayoutOrder=index
+        if cfg.Group then
+            local sectionLabel=text(sidebar,cfg.Group,10,true,C.muted)
+            sectionLabel.LayoutOrder=index*10-1
+            sectionLabel.AutomaticSize=Enum.AutomaticSize.None
+            sectionLabel.Size=UDim2.new(1,0,0,19)
+        end
+        local nav=btn(sidebar,cfg.Title,100,32)
+        nav.Size=UDim2.new(1,0,0,32);nav.LayoutOrder=index*10
         nav.TextSize=11;nav.TextWrapped=true
         local page=create("ScrollingFrame",content,{
             Name=cfg.Title,Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
@@ -813,14 +819,22 @@ local Native,Window=(function()
     return ui,window
 end)()
 local Tabs={
-    Main=Window:AddTab({Title="Dashboard",Icon="layout-dashboard"}),
-    Players=Window:AddTab({Title="Player ESP",Icon="users"}),
+    Main=Window:AddTab({Title="Dashboard",Icon="layout-dashboard",Group="OVERVIEW"}),
+    Players=Window:AddTab({Title="Player ESP",Icon="users",Group="ESP"}),
     Objects=Window:AddTab({Title="Object ESP",Icon="scan"}),
+    ESPSettings=Window:AddTab({Title="ESP Settings",Icon="sliders-horizontal"}),
+    Generator=Window:AddTab({Title="Generator",Icon="zap",Group="GAMEPLAY"}),
     Survivor=Window:AddTab({Title="Survivor",Icon="shield"}),
     Killer=Window:AddTab({Title="Killer",Icon="skull"}),
     Movement=Window:AddTab({Title="Movement",Icon="footprints"}),
-    Visual=Window:AddTab({Title="Visual",Icon="eye"}),
-    Settings=Window:AddTab({Title="Settings",Icon="settings"})
+    Vault=Window:AddTab({Title="Fast Vault",Icon="door-open"}),
+    Moonwalk=Window:AddTab({Title="Moonwalk",Icon="move"}),
+    Visual=Window:AddTab({Title="Visual",Icon="eye",Group="APPEARANCE"}),
+    Camera=Window:AddTab({Title="Camera",Icon="camera"}),
+    Crosshair=Window:AddTab({Title="Crosshair",Icon="crosshair"}),
+    Keybinds=Window:AddTab({Title="Keybinds",Icon="keyboard",Group="SYSTEM"}),
+    Settings=Window:AddTab({Title="Settings",Icon="settings"}),
+    Diagnostics=Window:AddTab({Title="Diagnostics",Icon="activity"})
 }
 local Options=Native.Options
 local controls={}
@@ -2662,7 +2676,7 @@ registerToggle(Tabs.Objects,"WorldItems","Item ESP",
     "Show object highlight; name controlled separately","worldItemsESP",syncObjectESP)
 registerToggle(Tabs.Objects,"ItemNameESP","Item Name ESP",
     "Show item text without changing its highlight","itemNameESP",refreshObjectNames)
-local espSettings=Tabs.Settings:AddSection("ESP Settings")
+local espSettings=Tabs.ESPSettings:AddSection("ESP Settings")
 for _,category in ipairs({"Killer","Survivor","Unassigned","Unknown","Generator","Pallet","Window","Hook","Gate","Item"}) do
     local colorName=category=="Unknown" and "Neutral / NPC" or category=="Unassigned" and "Unassigned Player" or category
     registerColor(espSettings,category.."Color",colorName.." Color",category)
@@ -2912,27 +2926,28 @@ local userActions=(function()
 end)()
 
 -- Survivor mechanics only where source references are available.
-registerToggle(Tabs.Survivor,"MonitorSkill","Skill Check Monitor",
+registerToggle(Tabs.Generator,"MonitorSkill","Skill Check Monitor",
     "Read Line / Goal rotation from the game UI","skillMonitor")
-registerToggle(Tabs.Survivor,"AutoGenerator","Auto Generator",
+registerToggle(Tabs.Generator,"AutoGenerator","Auto Generator",
     "Adaptive rotation tracking and sequential-check reset.","autoSkillCheck",userActions.setGenerator)
-registerSlider(Tabs.Survivor,"WhiteZoneOffset","White Zone Offset",
+registerSlider(Tabs.Generator,"WhiteZoneOffset","White Zone Offset",
     "Calibration in degrees; supplied default 109.",
     state.whiteZoneOffset,90,130,0,function(v) state.whiteZoneOffset=v end)
-registerSlider(Tabs.Survivor,"SkillInputLead","Input Lead",
+registerSlider(Tabs.Generator,"SkillInputLead","Input Lead",
     "Estimated input delay compensation (ms); 0 disables prediction.",
     state.skillInputLead,0,30,0,function(v) state.skillInputLead=v end)
 registerToggle(Tabs.Survivor,"AutoParry","Auto Parry",
     "User module: equipped Parrying Dagger, fixed range and cooldown","autoParry",userActions.setParry)
-local qaStatus=Tabs.Survivor:AddParagraph({
-    Title="ACTION STATUS",Content="OFF"
+local qaStatus=Tabs.Generator:AddParagraph({
+    Title="GENERATOR STATUS",Content="OFF"
 })
+local parryStatusBox=Tabs.Survivor:AddParagraph({Title="PARRY STATUS",Content="OFF"})
 registerToggle(Tabs.Survivor,"NextKiller","Next Killer Estimate",
     "Based on AllowKiller and KillerChance","nextKiller")
 local inputStatus=Tabs.Survivor:AddParagraph({
     Title="INPUT STATUS",Content="Manual input only"
 })
-local skillStatus=Tabs.Survivor:AddParagraph({
+local skillStatus=Tabs.Generator:AddParagraph({
     Title="SKILL CHECK STATUS",Content="Reading..."
 })
 
@@ -2947,16 +2962,16 @@ local collisionStatusBox=Tabs.Movement:AddParagraph({Title="PLAYER COLLISION",Co
 registerToggle(Tabs.Movement,"NoFall","No Fall",
     "LOCAL LANDING RECOVERY | no executor hook required; server penalties not bypassed.","noFall",function(v) setFeature("NoFall","noFall",v) end)
 local fallStatusBox=Tabs.Movement:AddParagraph({Title="NO FALL STATUS",Content="OFF"})
-registerToggle(Tabs.Movement,"FastVaultAssist","Fast Vault",
+registerToggle(Tabs.Vault,"FastVaultAssist","Fast Vault",
     "Close-range native momentum assist; manual vault and animation retained.","fastVaultAssist",
     function(v) if not v then state.fastVaultStatus="OFF" end end)
-registerSlider(Tabs.Movement,"FastVaultThreshold","Vault Readiness Threshold",
+registerSlider(Tabs.Vault,"FastVaultThreshold","Vault Readiness Threshold",
     "Estimated percentage of current native WalkSpeed.",
     state.fastVaultThreshold,70,100,0,function(v) state.fastVaultThreshold=v end)
-registerSlider(Tabs.Movement,"FastVaultDistance","Vault Assist Distance",
+registerSlider(Tabs.Vault,"FastVaultDistance","Vault Assist Distance",
     "Maximum assist distance in studs; restricted to visible prompt range.",
     state.fastVaultDistance,2,8,0,function(v) state.fastVaultDistance=v end)
-local vaultStatusBox=Tabs.Movement:AddParagraph({Title="FAST VAULT STATUS",Content="OFF"})
+local vaultStatusBox=Tabs.Vault:AddParagraph({Title="FAST VAULT STATUS",Content="OFF"})
 local vaultHud=create("TextLabel",gui,{
     Name="VelionVaultReadiness",AnchorPoint=Vector2.new(.5,.5),
     Position=UDim2.new(.5,0,.5,35),Size=UDim2.fromOffset(230,22),
@@ -3100,21 +3115,21 @@ Tabs.Movement:AddButton({
         if toggles.MoonwalkAD then toggles.MoonwalkAD:SetValue(false) end
     end
 })
-registerToggle(Tabs.Movement,
+registerToggle(Tabs.Moonwalk,
     "MoonwalkAD","Moonwalk DBD",
     "Original user controller: hold S or A+D.",
     "moonwalk",setMoonwalk)
-registerSlider(Tabs.Movement,"MoonwalkResponsiveness","Turn Responsiveness","Original default: 28.",state.moonwalkResponsiveness,5,100,0,function(v) state.moonwalkResponsiveness=v end)
-registerSlider(Tabs.Movement,"MoonwalkMaxTorque","Max Torque","Original default: 50000.",state.moonwalkMaxTorque,0,100000,0,function(v) state.moonwalkMaxTorque=v end)
-registerSlider(Tabs.Movement,"MoonwalkWiggleSpeed","Wiggle Speed","Original default: 48.",state.moonwalkWiggleSpeed,0,100,0,function(v) state.moonwalkWiggleSpeed=v end)
-registerSlider(Tabs.Movement,"MoonwalkWiggleAngle","Wiggle Angle","Original default: 18 degrees.",state.moonwalkWiggleAngle,0,90,0,function(v) state.moonwalkWiggleAngle=v end)
-local moonwalkStatusBox=Tabs.Movement:AddParagraph({
+registerSlider(Tabs.Moonwalk,"MoonwalkResponsiveness","Turn Responsiveness","Original default: 28.",state.moonwalkResponsiveness,5,100,0,function(v) state.moonwalkResponsiveness=v end)
+registerSlider(Tabs.Moonwalk,"MoonwalkMaxTorque","Max Torque","Original default: 50000.",state.moonwalkMaxTorque,0,100000,0,function(v) state.moonwalkMaxTorque=v end)
+registerSlider(Tabs.Moonwalk,"MoonwalkWiggleSpeed","Wiggle Speed","Original default: 48.",state.moonwalkWiggleSpeed,0,100,0,function(v) state.moonwalkWiggleSpeed=v end)
+registerSlider(Tabs.Moonwalk,"MoonwalkWiggleAngle","Wiggle Angle","Original default: 18 degrees.",state.moonwalkWiggleAngle,0,90,0,function(v) state.moonwalkWiggleAngle=v end)
+local moonwalkStatusBox=Tabs.Moonwalk:AddParagraph({
     Title="MOONWALK STATUS",Content="OFF | native rotation"
 })
 
 
 do
-    local crosshairSection=Tabs.Visual:AddSection("Crosshair")
+    local crosshairSection=Tabs.Crosshair:AddSection("Crosshair")
     registerToggle(crosshairSection,"Crosshair","Crosshair",
         "Non-interactive screen-center overlay.","crosshair",crosshairUI.update)
     local styleControl=crosshairSection:AddDropdown("CrosshairStyle",{
@@ -3157,7 +3172,7 @@ do
     slider("CrosshairPositionX","Position X","Horizontal pixel offset.","crosshairPositionX",-200,200,0)
     slider("CrosshairPositionY","Position Y","Vertical pixel offset.","crosshairPositionY",-200,200,0)
 
-    local presetSection=Tabs.Visual:AddSection("Crosshair Presets")
+    local presetSection=Tabs.Crosshair:AddSection("Crosshair Presets")
     local slot="Slot 1"
     presetSection:AddDropdown("CrosshairPresetSlot",{
         Title="Preset Slot",Description="Three independent profiles.",
@@ -3234,15 +3249,15 @@ registerSlider(Tabs.Visual,"LightIntensity","Lighting Intensity",
 registerToggle(Tabs.Visual,"NoFog","Remove Fog",
     "Reduce atmosphere density and fog","noFog",
     function() updateLighting() end)
-Tabs.Visual:AddParagraph({
+Tabs.Camera:AddParagraph({
     Title="CAMERA / LENS",
     Content="70-degree reference lens. Optional angular smoothing and conservative zoom recovery; native collision remains the limit."
 })
-registerToggle(Tabs.Visual,"CustomFov","Custom FOV",
+registerToggle(Tabs.Camera,"CustomFov","Custom FOV",
     "0.5x wide lens with smooth turn boost; OFF restores native FOV.",
     "customFov",cameraController.setEnabled)
-local cameraStatusBox=Tabs.Visual:AddParagraph({Title="Camera status",Content="Waiting for camera..."})
-local fovSlider=registerSlider(Tabs.Visual,"CameraFov","Field of View",
+local cameraStatusBox=Tabs.Camera:AddParagraph({Title="Camera status",Content="Waiting for camera..."})
+local fovSlider=registerSlider(Tabs.Camera,"CameraFov","Field of View",
     "Vertical FOV in degrees (native maximum 120).",
     state.fov,70,118,0,function(v) state.fov=v end)
 local lensPresets={["1.0x"]=1,["0.8x"]=0.8,["0.7x"]=0.7,["0.6x"]=0.6,["0.5x"]=0.5}
@@ -3250,7 +3265,7 @@ local lensPresets={["1.0x"]=1,["0.8x"]=0.8,["0.7x"]=0.7,["0.6x"]=0.6,["0.5x"]=0.
 for _,preset in ipairs({"1.0x","0.8x","0.7x","0.6x","0.5x"}) do
     local factor=lensPresets[preset]
     local degrees=preset=="0.5x" and 114 or math.floor(math.deg(2*math.atan(math.tan(math.rad(35))/factor))+0.5)
-    Tabs.Visual:AddButton({
+    Tabs.Camera:AddButton({
         Title="Lens "..preset.." / "..tostring(degrees).." deg",
         Description="Set target FOV; enable Custom FOV to apply.",
         Callback=function()
@@ -3259,37 +3274,37 @@ for _,preset in ipairs({"1.0x","0.8x","0.7x","0.6x","0.5x"}) do
         end
     })
 end
-registerSlider(Tabs.Visual,"FovSmoothness","FOV Smoothness",
+registerSlider(Tabs.Camera,"FovSmoothness","FOV Smoothness",
     "Lower is slower and more cinematic; 10 is the supplied default.",
     state.fovSmoothness,1,25,0,function(v) state.fovSmoothness=v end)
-registerSlider(Tabs.Visual,"FovTurnBoost","Turn Dynamic Boost",
+registerSlider(Tabs.Camera,"FovTurnBoost","Turn Dynamic Boost",
     "Extra degrees during rapid camera rotation.",
     state.fovTurnBoost,0,6,0,function(v) state.fovTurnBoost=v end)
-registerSlider(Tabs.Visual,"FovStep","FOV Key Step",
+registerSlider(Tabs.Camera,"FovStep","FOV Key Step",
     "Degrees per Z / X press.",
     state.fovStep,1,10,0,function(v) state.fovStep=v end)
-registerToggle(Tabs.Visual,"FovHotkeys","FOV Shortcuts (Z / X / V)",
+registerToggle(Tabs.Camera,"FovHotkeys","FOV Shortcuts (Z / X / V)",
     "Optional keys; existing hub bindings take priority","fovHotkeys")
-registerToggle(Tabs.Visual,"SmoothCamera","Smooth Camera Rotation",
+registerToggle(Tabs.Camera,"SmoothCamera","Smooth Camera Rotation",
     "Optional visual angular smoothing; native camera still handles movement.",
     "smoothCamera",function() cameraController.refreshPose() end)
-registerSlider(Tabs.Visual,"CameraTurnTime","Rotation Smoothing",
+registerSlider(Tabs.Camera,"CameraTurnTime","Rotation Smoothing",
     "Transition time in seconds; 0 = native response.",
     state.cameraTurnTime,0,0.3,2,function(v) state.cameraTurnTime=v end)
-registerToggle(Tabs.Visual,"SmoothZoom","Smooth Zoom Recovery",
+registerToggle(Tabs.Camera,"SmoothZoom","Smooth Zoom Recovery",
     "Smooth zoom-out only; zoom-in remains immediate for native occlusion.",
     "smoothZoom",function() cameraController.refreshPose() end)
-registerSlider(Tabs.Visual,"CameraZoomTime","Zoom Recovery Time",
+registerSlider(Tabs.Camera,"CameraZoomTime","Zoom Recovery Time",
     "Transition time in seconds; 0 = instant.",
     state.cameraZoomTime,0,0.6,2,function(v) state.cameraZoomTime=v end)
-Tabs.Visual:AddButton({
+Tabs.Camera:AddButton({
     Title="Native Free-Look Setup",
     Description="Check whether Roblox CameraToggle is available. No forced camera mode.",
     Callback=function()
         Native:Notify({Title="Native Free-Look",Content=cameraController.nativeFreeLookInfo(),Duration=8})
     end
 })
-Tabs.Visual:AddButton({
+Tabs.Camera:AddButton({
     Title="Reset Camera Lens",
     Description="Disable all camera comfort overrides and restore the native camera.",
     Callback=function()
@@ -3392,7 +3407,7 @@ if canSave then
         end
     end)
 end
-local keySection=Tabs.Settings:AddSection("Feature shortcuts")
+local keySection=Tabs.Keybinds:AddSection("Feature shortcuts")
 keySection:AddParagraph({Title="Press to bind",Content="Click any row and press a keyboard key (including Numpad). Esc cancels; Backspace/Delete clears. Right Ctrl is reserved."})
 for _,id in ipairs(toggleOrder) do
     local featureId=id
@@ -3590,7 +3605,7 @@ safetySection:AddButton({Title="Restore Native Controls",Description="Disable ca
     safetyStatus:SetDesc(#failures==0 and "Native control restoration requested." or table.concat(failures," | "))
 end})
 -- Diagnostics use only this interface's counters and errors.
-local diagnosticSection=Tabs.Settings:AddSection("Runtime Diagnostics")
+local diagnosticSection=Tabs.Diagnostics:AddSection("Runtime Diagnostics")
 local diagnosticStatus=diagnosticSection:AddParagraph({Title="Runtime Diagnostics",Content="Waiting for local sample..."})
 local diagnosticErrors=diagnosticSection:AddParagraph({Title="Local UI Error Log",Content="No local UI errors recorded."})
 local function refreshDiagnostics()
@@ -3718,8 +3733,8 @@ do
     Tabs.Settings:AddButton({Title="Save Preferences",Description="Save color, slider and dropdown values, not feature ON/OFF state.",ButtonText="SAVE",Callback=savePreferences})
     Tabs.Settings:AddButton({Title="Load Preferences",Description="Reload saved visual preferences only.",ButtonText="LOAD",Callback=loadPreferences})
     loadPreferences()
-    local status=Tabs.Settings:AddParagraph({Title="Native UI health",Content="Static interface setup complete; Roblox runtime is not verified."})
-    Tabs.Settings:AddButton({
+    local status=Tabs.Diagnostics:AddParagraph({Title="Native UI health",Content="Static interface setup complete; Roblox runtime is not verified."})
+    Tabs.Diagnostics:AddButton({
         Title="Check UI Registration",Description="Count native tabs and controls without enabling any feature.",ButtonText="CHECK",
         Callback=function()
             local count,optionCount=0,0
@@ -3882,7 +3897,8 @@ connect(RunService.Heartbeat,function()
         state.visibleHighlights,state.maxWorldHighlights,state.fps))
     skillStatus:SetDesc(skill)
     inputStatus:SetDesc(state.inputStatus)
-    qaStatus:SetDesc("Generator: "..state.skillQAStatus.."\nParry: "..state.parryQAStatus)
+    qaStatus:SetDesc("Generator: "..state.skillQAStatus)
+    parryStatusBox:SetDesc("Parry: "..state.parryQAStatus)
     npcStatus:SetDesc(state.npcESP and string.format("%s | detected: %d | marked: %d",RunService:IsStudio() and "Studio rig discovery" or "Tagged NPCs",state.npcFound,state.npcVisible) or "OFF")
     moonwalkStatusBox:SetDesc(state.moonwalkStatus)
     collisionStatusBox:SetDesc(state.playerCollisionStatus)
@@ -3959,4 +3975,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.7] Free UI drag and sequential skill-check timing; Roblox runtime not tested.")
+print("[XandMe V5.4.8] Grouped navigation: 16 tabs; Roblox runtime not tested.")
