@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.6 - LOCAL LANDING RECOVERY
+    VELION DISTRICT HUB V5.4.7 - FREE WINDOW DRAG AND SKILL CHECK TIMING
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -50,7 +50,7 @@ local state = {
     playerNames=false, playerDistance=false,
     playerMask=false, chaseStatus=false, knockedStatus=false, hookedStatus=false,
     playerHighlight=false, objectHighlight=false, highlightMode="Outline", nextKiller=false, skillMonitor=false,
-    autoSkillCheck=false, whiteZoneOffset=109, skillQAStatus="OFF",
+    autoSkillCheck=false, whiteZoneOffset=109, skillInputLead=6, skillQAStatus="OFF",
     autoParry=false, antiBlind=false, antiAFK=false, noFall=false, noSlow=false, parryQAStatus="OFF",
     inputStatus="User-supplied input controller",
     generatorESP=false, palletESP=false, windowESP=false, hookESP=false,
@@ -431,7 +431,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.6",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.7",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -453,9 +453,19 @@ local Native,Window=(function()
         BackgroundColor3=C.black,BackgroundTransparency=0,BorderSizePixel=0
     })
     local window={Root=root,Screen=screen,Minimized=false,Tabs={}}
+    function window:Open()
+        self:ResetPosition()
+        self.Minimized=false
+        root.Visible=true
+    end
     function window:Minimize()
-        self.Minimized=not self.Minimized
-        root.Visible=not self.Minimized
+        if root.Visible then
+            self.Minimized=true
+            root.Visible=false
+            self:ResetPosition()
+        else
+            self:Open()
+        end
     end
     function window:Close()
         local cleanup=environment.VelionVDCleanup
@@ -465,13 +475,20 @@ local Native,Window=(function()
     reopen.Name="XandMeReopen"
     reopen.Position=UDim2.new(0,12,.5,-17)
     reopen.Visible=false
+    local function updateLauncher()
+        local pos=header.AbsolutePosition-screen.AbsolutePosition
+        local size=header.AbsoluteSize
+        local viewport=screen.AbsoluteSize
+        local headerClipped=pos.X<0 or pos.Y<0 or pos.X+size.X>viewport.X or pos.Y+size.Y>viewport.Y
+        reopen.Text=root.Visible and "Center" or "XandMe"
+        reopen.Visible=not root.Visible or headerClipped
+    end
     bindClick(reopen,"reopen",function()
-        window.Minimized=false
-        root.Visible=true
+        window:Open()
     end)
-    connect(root:GetPropertyChangedSignal("Visible"),function()
-        reopen.Visible=not root.Visible
-    end)
+    connect(root:GetPropertyChangedSignal("Visible"),updateLauncher)
+    connect(header:GetPropertyChangedSignal("AbsolutePosition"),updateLauncher)
+    connect(screen:GetPropertyChangedSignal("AbsoluteSize"),updateLauncher)
     bindClick(minimize,"minimize",function() window:Minimize() end)
     bindClick(close,"unload",function() window:Close() end)
     connect(UserInputService.InputBegan,function(input)
@@ -484,13 +501,8 @@ local Native,Window=(function()
     local windowDrag=nil
     local searchRows={}
     local searchBox=nil
-    local function clampWindowPosition(point)
-        local vp=screen.AbsoluteSize
-        local half=root.AbsoluteSize/2
-        if vp.X<=0 or vp.Y<=0 then return end
-        local x=math.clamp(point.X,math.min(half.X,vp.X/2),math.max(vp.X-half.X,vp.X/2))
-        local y=math.clamp(point.Y,math.min(half.Y,vp.Y/2),math.max(vp.Y-half.Y,vp.Y/2))
-        root.Position=UDim2.fromOffset(x,y)
+    local function moveWindowPosition(point)
+        root.Position=UDim2.fromOffset(point.X,point.Y)
     end
     function window:ResetPosition()
         windowDrag=nil;root.Position=UDim2.fromScale(.5,.5)
@@ -513,7 +525,7 @@ local Native,Window=(function()
             local held=windowDrag.input
             if input==held or (held.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement) then
                 local point=Vector2.new(input.Position.X,input.Position.Y)
-                clampWindowPosition(windowDrag.center+point-windowDrag.start)
+                moveWindowPosition(windowDrag.center+point-windowDrag.start)
             end
         end
         if not drag then return end
@@ -2735,57 +2747,146 @@ Tabs.Killer:AddParagraph({
     Content="No server ability packets are captured. Unknown states produce no speculative alerts."
 })
 
--- Original Auto Generator controller; Auto Parry is managed by Features.
+-- Adaptive Auto Generator controller; Auto Parry is managed by Features.
 local userActions=(function()
-    local PlayerGui=playerGui
     local generatorConn: RBXScriptConnection?=nil
+    local watchers={}
+    local watchedCheck,watchedLine,watchedGoal
+    local activeGoal=nil
+    local prevLine,prevAt=nil,nil
+    local speed=0
     local alreadyHit=false
+    local samples=0
+    local sentCount=0
+    local checkCount=0
+    local lastError=nil
+    local releaseAction=nil
+    local releaseToken=0
+    local deferred=false
+    local function angleDelta(a,b)
+        return (a-b+180)%360-180
+    end
+    local function releaseInput()
+        releaseToken+=1
+        local action=releaseAction
+        releaseAction=nil
+        if action then
+            local ok,err=pcall(action)
+            if not ok then runtimeLog.record("Auto Generator release",err) end
+        end
+    end
+    local function resetCheck(clearGoal)
+        alreadyHit=false
+        prevLine=nil;prevAt=nil;speed=0;samples=0
+        if clearGoal then activeGoal=nil end
+    end
+    local function disconnectWatchers()
+        for _,connection in ipairs(watchers) do connection:Disconnect() end
+        table.clear(watchers)
+        watchedCheck=nil;watchedLine=nil;watchedGoal=nil
+    end
     local function pressSkillCheck()
+        releaseInput()
         local ok,err=pcall(function()
-            local VirtualInputManager=game:GetService("VirtualInputManager")
+            local vim=game:GetService("VirtualInputManager")
             if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
                 local cam=Workspace.CurrentCamera
-                local x=cam and (cam.ViewportSize.X / 2) or 500
-                local y=cam and (cam.ViewportSize.Y / 2) or 300
-                VirtualInputManager:SendTouchEvent(1, 0, x, y)
-                task.wait(0.02)
-                VirtualInputManager:SendTouchEvent(1, 2, x, y)
+                local x=cam and cam.ViewportSize.X/2 or 500
+                local y=cam and cam.ViewportSize.Y/2 or 300
+                vim:SendTouchEvent(1,0,x,y)
+                releaseAction=function() vim:SendTouchEvent(1,2,x,y) end
             else
-                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
-                task.wait(0.02)
-                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+                vim:SendKeyEvent(true,Enum.KeyCode.Space,false,game)
+                releaseAction=function() vim:SendKeyEvent(false,Enum.KeyCode.Space,false,game) end
             end
+            local token=releaseToken
+            task.delay(.015,function()
+                if releaseToken==token then releaseInput() end
+            end)
         end)
-        if not ok then runtimeLog.record("Auto Generator",err);state.skillQAStatus="ERROR | input unavailable"
-        else state.skillQAStatus="INPUT SENT" end
+        if ok then
+            sentCount+=1;lastError=nil
+            state.skillQAStatus=string.format("INPUT SENT | %d/%d checks | %.0f deg/s",sentCount,checkCount,math.abs(speed))
+        else
+            lastError=tostring(err)
+            runtimeLog.record("Auto Generator",err)
+            state.skillQAStatus="ERROR | input unavailable"
+            releaseInput()
+        end
     end
     local function generatorStep()
         if not state.alive or not state.autoSkillCheck then return end
         if game.GameId~=6739698191 then state.skillQAStatus="Unsupported GameId";return end
-        local promptGui=PlayerGui:FindFirstChild("SkillCheckPromptGui")
-        if not promptGui or not promptGui.Enabled then
-            alreadyHit=false
-            state.skillQAStatus="READY | waiting for prompt"
+        local currentGui=player:FindFirstChildOfClass("PlayerGui")
+        local promptGui=currentGui and currentGui:FindFirstChild("SkillCheckPromptGui")
+        local check=promptGui and promptGui:IsA("ScreenGui") and promptGui.Enabled and promptGui:FindFirstChild("Check")
+        if not check or not check:IsA("GuiObject") or not check.Visible then
+            if watchedCheck then disconnectWatchers();resetCheck(true);releaseInput() end
+            state.skillQAStatus=string.format("READY | sent %d/%d | waiting",sentCount,checkCount)
             return
         end
-        local check=promptGui:FindFirstChild("Check")
-        if not check or not check.Visible then
-            alreadyHit=false
-            state.skillQAStatus="READY | waiting for check"
-            return
-        end
-        if alreadyHit then return end
         local line=check:FindFirstChild("Line")
         local goal=check:FindFirstChild("Goal")
-        if line and goal then
-            local lineRot=line.Rotation % 360
-            local goalRot=goal.Rotation % 360
-            local whiteZoneCenter=(goalRot + state.whiteZoneOffset) % 360
-            local diff=(lineRot - whiteZoneCenter) % 360
-            if diff >= 0 and diff <= 8 then
-                alreadyHit=true
-                pressSkillCheck()
+        if not line or not goal or not line:IsA("GuiObject") or not goal:IsA("GuiObject") then
+            if watchedCheck then disconnectWatchers();resetCheck(true) end
+            state.skillQAStatus="WAITING | Line/Goal unavailable";return
+        end
+        if watchedCheck~=check or watchedLine~=line or watchedGoal~=goal then
+            disconnectWatchers();resetCheck(true)
+            watchedCheck=check;watchedLine=line;watchedGoal=goal
+            local function changed()
+                if deferred or not state.autoSkillCheck then return end
+                deferred=true
+                task.defer(function()
+                    deferred=false
+                    if not state.alive or not state.autoSkillCheck then return end
+                    local ok,err=pcall(generatorStep)
+                    if not ok then runtimeLog.record("Auto Generator",err) end
+                end)
             end
+            watchers[#watchers+1]=line:GetPropertyChangedSignal("Rotation"):Connect(changed)
+            watchers[#watchers+1]=goal:GetPropertyChangedSignal("Rotation"):Connect(changed)
+            watchers[#watchers+1]=check:GetPropertyChangedSignal("Visible"):Connect(changed)
+        end
+        local now=os.clock()
+        local lineRot=line.Rotation%360
+        local goalRot=goal.Rotation%360
+        if activeGoal==nil or math.abs(angleDelta(goalRot,activeGoal))>1 then
+            activeGoal=goalRot
+            resetCheck(false)
+            checkCount+=1
+        end
+        if prevLine~=nil then
+            local delta=angleDelta(lineRot,prevLine)
+            local elapsed=now-prevAt
+            if math.abs(delta)<.001 then return end
+            if elapsed<.001 then return end
+            local expected=speed*elapsed
+            local discontinuity=samples>=2 and elapsed<.2 and
+                (delta*speed<0 and math.abs(delta)>3 or math.abs(delta-expected)>math.max(24,math.abs(expected)*2+5))
+            if discontinuity then
+                -- Same GUI/goal can be reused by a special sequence.
+                if alreadyHit then checkCount+=1;resetCheck(false) else speed=0;samples=0 end
+            elseif elapsed<=.2 then
+                local measured=delta/elapsed
+                if math.abs(measured)<=5000 then
+                    speed=samples<2 and measured or speed*.65+measured*.35
+                end
+            else
+                speed=0;samples=0
+            end
+        end
+        prevLine=lineRot;prevAt=now;samples+=1
+        if alreadyHit then return end
+        local phase=(lineRot-goalRot-state.whiteZoneOffset)%360
+        local predicted=(phase+speed*state.skillInputLead/1000)%360
+        local valid=predicted>=0 and predicted<=8
+        -- Do not fire on the first stale sample of a newly reused check.
+        if samples>=2 and valid then
+            alreadyHit=true
+            pressSkillCheck()
+        elseif not lastError then
+            state.skillQAStatus=string.format("TRACKING | sent %d/%d | %.0f deg/s | phase %.1f",sentCount,checkCount,math.abs(speed),phase)
         end
     end
     local function guarded(name,fn)
@@ -2794,7 +2895,8 @@ local userActions=(function()
     end
     local function setGenerator(value: boolean)
         state.autoSkillCheck=value and state.alive
-        alreadyHit=false
+        disconnectWatchers();releaseInput();resetCheck(true)
+        sentCount=0;checkCount=0;lastError=nil
         if state.autoSkillCheck then
             state.skillQAStatus="READY"
             if not generatorConn then generatorConn=RunService.RenderStepped:Connect(function() guarded("Auto Generator",generatorStep) end) end
@@ -2813,10 +2915,13 @@ end)()
 registerToggle(Tabs.Survivor,"MonitorSkill","Skill Check Monitor",
     "Read Line / Goal rotation from the game UI","skillMonitor")
 registerToggle(Tabs.Survivor,"AutoGenerator","Auto Generator",
-    "Original white-zone timing controller","autoSkillCheck",userActions.setGenerator)
+    "Adaptive rotation tracking and sequential-check reset.","autoSkillCheck",userActions.setGenerator)
 registerSlider(Tabs.Survivor,"WhiteZoneOffset","White Zone Offset",
     "Calibration in degrees; supplied default 109.",
     state.whiteZoneOffset,90,130,0,function(v) state.whiteZoneOffset=v end)
+registerSlider(Tabs.Survivor,"SkillInputLead","Input Lead",
+    "Estimated input delay compensation (ms); 0 disables prediction.",
+    state.skillInputLead,0,30,0,function(v) state.skillInputLead=v end)
 registerToggle(Tabs.Survivor,"AutoParry","Auto Parry",
     "User module: equipped Parrying Dagger, fixed range and cooldown","autoParry",userActions.setParry)
 local qaStatus=Tabs.Survivor:AddParagraph({
@@ -3854,4 +3959,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.6] Hook-free local landing recovery; Roblox runtime not tested.")
+print("[XandMe V5.4.7] Free UI drag and sequential skill-check timing; Roblox runtime not tested.")
