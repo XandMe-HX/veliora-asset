@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.8 - GROUPED NAVIGATION
+    VELION DISTRICT HUB V5.4.9 - VAULT ACTIVATION DIAGNOSTICS
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -431,7 +431,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.8",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.9",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -2963,13 +2963,13 @@ registerToggle(Tabs.Movement,"NoFall","No Fall",
     "LOCAL LANDING RECOVERY | no executor hook required; server penalties not bypassed.","noFall",function(v) setFeature("NoFall","noFall",v) end)
 local fallStatusBox=Tabs.Movement:AddParagraph({Title="NO FALL STATUS",Content="OFF"})
 registerToggle(Tabs.Vault,"FastVaultAssist","Fast Vault",
-    "Close-range native momentum assist; manual vault and animation retained.","fastVaultAssist",
+    "Close-range native momentum assist with scoped prompt discovery.","fastVaultAssist",
     function(v) if not v then state.fastVaultStatus="OFF" end end)
 registerSlider(Tabs.Vault,"FastVaultThreshold","Vault Readiness Threshold",
     "Estimated percentage of current native WalkSpeed.",
     state.fastVaultThreshold,70,100,0,function(v) state.fastVaultThreshold=v end)
 registerSlider(Tabs.Vault,"FastVaultDistance","Vault Assist Distance",
-    "Maximum assist distance in studs; restricted to visible prompt range.",
+    "Maximum assist distance in studs; restricted to native prompt range.",
     state.fastVaultDistance,2,8,0,function(v) state.fastVaultDistance=v end)
 local vaultStatusBox=Tabs.Vault:AddParagraph({Title="FAST VAULT STATUS",Content="OFF"})
 local vaultHud=create("TextLabel",gui,{
@@ -2981,7 +2981,11 @@ local vaultHud=create("TextLabel",gui,{
 do
     local promptService=game:GetService("ProximityPromptService")
     local shown={}
+    local knownPrompts={}
     local consumed={}
+    local lastScan=-math.huge
+    local lastTriggered=-math.huge
+    local wasEnabled=false
     local trackedCharacter=nil
     local lastStatus=""
     local function vaultPoint(prompt)
@@ -3007,6 +3011,37 @@ do
         if parent:IsA("Model") then return parent:GetPivot().Position end
         return nil
     end
+    local function refreshPrompts(now)
+        if now-lastScan<2 then return end
+        lastScan=now
+        table.clear(knownPrompts)
+        for _,name in ipairs({"Map","Interactables"}) do
+            local source=Workspace:FindFirstChild(name)
+            if source then
+                for _,obj in ipairs(source:GetDescendants()) do
+                    if obj:IsA("ProximityPrompt") and vaultPoint(obj) then knownPrompts[obj]=true end
+                end
+            end
+        end
+        for prompt in pairs(consumed) do
+            if not prompt.Parent or not prompt.Enabled then consumed[prompt]=nil end
+        end
+    end
+    local function canUsePrompt(prompt,point,char,root)
+        if shown[prompt] or not prompt.RequiresLineOfSight then return true end
+        local cam=Workspace.CurrentCamera
+        local origin=cam and cam.CFrame.Position or root.Position
+        local ray=point-origin
+        if ray.Magnitude<.05 then return true end
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={char}
+        local hit=Workspace:Raycast(origin,ray,params)
+        if not hit then return true end
+        local owner=prompt.Parent
+        if owner:IsA("Attachment") then owner=owner.Parent end
+        return hit.Instance==owner or (owner:IsA("Model") and hit.Instance:IsDescendantOf(owner))
+    end
     connect(promptService.PromptShown,function(prompt)
         if prompt.ActionText:lower():find("vault",1,true) then shown[prompt]=true end
     end)
@@ -3015,10 +3050,14 @@ do
         consumed[prompt]=nil
     end)
     connect(promptService.PromptTriggered,function(prompt,who)
-        if who==player and shown[prompt] then consumed[prompt]=true end
+        if who==player and (shown[prompt] or knownPrompts[prompt]) then
+            consumed[prompt]=true
+            lastTriggered=os.clock()
+        end
     end)
     connect(player.CharacterRemoving,function()
-        table.clear(shown);table.clear(consumed);trackedCharacter=nil
+        table.clear(shown);table.clear(knownPrompts);table.clear(consumed);trackedCharacter=nil
+        lastScan=-math.huge;lastTriggered=-math.huge
     end)
     local function status(message,ready,visible)
         state.fastVaultStatus=message
@@ -3030,7 +3069,10 @@ do
         vaultHud.Visible=visible
     end
     local function updateVaultReadiness()
-        if not state.alive or not state.fastVaultAssist then status("OFF",false,false);return end
+        if not state.alive or not state.fastVaultAssist then
+            wasEnabled=false;status("OFF",false,false);return
+        end
+        if not wasEnabled then lastScan=-math.huge;table.clear(consumed);wasEnabled=true end
         if game.GameId~=6739698191 then status("WAITING | unsupported game",false,false);return end
         local char=player.Character
         if trackedCharacter~=char then
@@ -3050,16 +3092,37 @@ do
             status("WAITING | grounded movement",false,false);return
         end
         if state.speed then status("WAITING | disable Speed override",false,true);return end
-        local sprint=gameValue(char,"Sprinting")==true or gameValue(player,"Sprinting")==true
-        if not sprint then status("HOLD SPRINT",false,true);return end
+        local sprintValue=gameValue(char,"Sprinting")
+        if sprintValue==nil then sprintValue=gameValue(player,"Sprinting") end
+        local sprint=sprintValue==true
+        if sprintValue==nil and UserInputService.KeyboardEnabled and not UserInputService:GetFocusedTextBox() then
+            sprint=UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+        end
+        if not sprint then
+            status(sprintValue==nil and "SPRINT NOT DETECTED | hold Shift" or "HOLD SPRINT",false,true);return
+        end
+        local now=os.clock()
+        if now-lastTriggered<.45 then status("NATIVE VAULT | wait",false,false);return end
+        refreshPrompts(now)
         local direction=hum.MoveDirection
         local move=Vector3.new(direction.X,0,direction.Z)
         if move.Magnitude<.1 then status("MOVE TOWARD WINDOW",false,true);return end
         local nearest=nil
         local nearestDistance=math.huge
-        for prompt in pairs(shown) do
-            if not prompt.Parent then shown[prompt]=nil;consumed[prompt]=nil
-            elseif not consumed[prompt] then
+        local promptCount=0
+        local candidates={}
+        for prompt in pairs(knownPrompts) do candidates[prompt]=true end
+        for prompt in pairs(shown) do candidates[prompt]=true end
+        for prompt in pairs(candidates) do
+            if not prompt.Parent then shown[prompt]=nil;knownPrompts[prompt]=nil;consumed[prompt]=nil
+            else
+                promptCount+=1
+                if consumed[prompt] then
+                    local p=vaultPoint(prompt)
+                    if not p or (p-root.Position).Magnitude>prompt.MaxActivationDistance+1 then consumed[prompt]=nil end
+                end
+            end
+            if prompt.Parent and not consumed[prompt] then
                 local point=vaultPoint(prompt)
                 if point then
                     local delta=point-root.Position
@@ -3067,13 +3130,14 @@ do
                     local distance=delta.Magnitude
                     if distance<=math.min(state.fastVaultDistance,prompt.MaxActivationDistance)
                         and math.abs(delta.Y)<=4 and offset.Magnitude>.1
-                        and move.Unit:Dot(offset.Unit)>=.55 and distance<nearestDistance then
+                        and move.Unit:Dot(offset.Unit)>=.55 and distance<nearestDistance
+                        and canUsePrompt(prompt,point,char,root) then
                         nearest=prompt;nearestDistance=distance
                     end
                 end
             end
         end
-        if not nearest then status("WAITING | visible window",false,true);return end
+        if not nearest then status(promptCount==0 and "NO VAULT PROMPTS" or "APPROACH WINDOW",false,true);return end
         local cap=hum.WalkSpeed
         if cap<=0 or cap>30 then status("WAITING | native speed",false,true);return end
         local velocity=root.AssemblyLinearVelocity
@@ -3975,4 +4039,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.8] Grouped navigation: 16 tabs; Roblox runtime not tested.")
+print("[XandMe V5.4.9] Vault prompt discovery and activation diagnostics; Roblox runtime not tested.")
