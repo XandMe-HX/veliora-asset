@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.1 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.2 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -40,6 +40,7 @@ local S={
     enabled=true,autoApply=true,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
+    wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
@@ -72,6 +73,7 @@ local QUALITY_ORDER={"Adaptive Realism","Balanced","Ultra","High Ultra","Max","O
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
         fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
+        wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
         autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
         naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
         dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
@@ -148,6 +150,7 @@ local MODE_PROFILES={
 local SAVE_FIELDS={
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
+    "wetFilmEnabled","wetStrength","reflectionBalance",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
@@ -167,13 +170,14 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    wetStrength={0,1},reflectionBalance={0,1},
     fabricSheen={0,.08},leatherSheen={0,.18},metalSheen={0,.45},plasticSheen={0,.20},
     adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
     whiteBalanceStrength={0,1},colorTemperature={3500,9500},colorTint={-1,1},
     naturalSaturation={0,1},gradeHighlight={0,1},gradeShadow={0,1},colorSmoothness={0,1},
     charReflectance={0,1},charAccessoryBoost={0,.6},charGlossBias={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
-    overlayDarkness={0,.35},overlayExpand={.01,.12},
+    overlayDarkness={0,.35},overlayExpand={.012,.05},
     maxLayers={100,1200},brightness={.5,4},envSpecular={0,1},
     envDiffuse={0,1},exposure={-.5,.5},shadowSoftness={0,1},
     shadowLift={0,1},highlightProtection={0,1},
@@ -967,42 +971,93 @@ local function hasName(name,terms)
     end
     return false
 end
-local function wetCandidate(part)
-    if not part:IsA("Part") or part.Shape~=Enum.PartType.Block then return false end
-    if not part.Anchored or part.Transparency>=.95 then return false end
-    if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
-    if MaterialEngine.protectedSurface(part) then return false end
-    local class=MaterialEngine.classify(part,nil,nil)
-    -- Protect native matte/organic surfaces even in stronger gloss mode.
-    if class=="protected" or class=="fabric" or class=="leather"
-        or class=="wood" or class=="matte" or class=="body" or class=="corroded" then return false end
-    if S.smartMaterials and class~="stone" and class~="polished" and class~="metal" then
-        return false
-    end
-    local sz=part.Size
-    local up=part.CFrame.UpVector:Dot(Vector3.yAxis)
-    local floor=up>.85 and sz.X>4 and sz.Z>4
-    local wall=math.abs(up)<.5 and sz.Y>4
+-- Phase 05: native environment reflections remain the primary lighting
+-- mechanism. The optional film is a cosmetic, sky-reflecting planar coat.
+-- Never use a glass shell or claim screen-space reflections.
+local ReflectionEngine={
+    caps={stone=.075,polished=.13,metal=.15,plastic=.045},
+    weights={stone=.85,polished=1,metal=.85,plastic=.45},
+}
+function ReflectionEngine.face(part)
+    local size=part.Size
+    local cf=part.CFrame
+    local up=cf.UpVector:Dot(Vector3.yAxis)
     local namedFloor=hasName(part.Name,floorNames)
     local namedWall=hasName(part.Name,wallNames)
-    return (S.applyToFloors and floor)
-        or (S.applyToWalls and wall)
-        or (S.applyToNamedObjects and (namedFloor or namedWall))
+    -- Names may select a geometrically valid surface, never bypass geometry.
+    local thickness=clamp(S.overlayExpand,.012,.05)
+    local inset=.025
+    local function extent(v) return math.max(.05,v-2*inset) end
+    if math.abs(up)>.85 and size.X>4 and size.Z>4
+        and (S.applyToFloors or (S.applyToNamedObjects and namedFloor)) then
+        local sign=if up>=0 then 1 else -1
+        return Vector3.new(extent(size.X),thickness,extent(size.Z)),
+            cf*CFrame.new(0,sign*(size.Y/2+thickness/2+.004),0)
+    end
+    -- Wall coating is opt-in and uses the positive local face of a thin slab.
+    if not (S.applyToWalls or (S.applyToNamedObjects and namedWall)) then return nil end
+    if size.Y>4 and size.Z>4 and size.X<=math.min(size.Y,size.Z)*.25
+        and math.abs(cf.RightVector:Dot(Vector3.yAxis))<.25 then
+        return Vector3.new(thickness,extent(size.Y),extent(size.Z)),
+            cf*CFrame.new(size.X/2+thickness/2+.004,0,0)
+    end
+    if size.Y>4 and size.X>4 and size.Z<=math.min(size.Y,size.X)*.25
+        and math.abs(cf.LookVector:Dot(Vector3.yAxis))<.25 then
+        return Vector3.new(extent(size.X),extent(size.Y),thickness),
+            cf*CFrame.new(0,0,size.Z/2+thickness/2+.004)
+    end
+    return nil
+end
+function ReflectionEngine.filmValues(source,class)
+    local cap=ReflectionEngine.caps[class] or 0
+    local weight=ReflectionEngine.weights[class] or 0
+    local strength=clamp(S.wetStrength,0,1)
+    local balance=clamp(S.reflectionBalance,0,1)
+    local value=select(3,source.Color:ToHSV())
+    local daylight=clamp(math.sin((Lighting.ClockTime-6)*math.pi/12),0,1)
+    local risk=clamp(.60*value+.40*daylight,0,1)
+    local restraint=1-.45*balance*risk
+    local reflectance=math.min(math.max(0,cap-source.Reflectance),S.overlayReflectance)*strength*weight*restraint
+    -- Reflectance is independent of partial transparency in Roblox.
+    -- Cap it separately; make the film nearly clear and source-colored.
+    local opacity=clamp((1-S.overlayTransparency)*strength*weight*restraint,0,.12)
+    if opacity<.001 and reflectance<.001 then return 1,0,source.Color end
+    local transparency=clamp(1-math.max(opacity,.001),.88,.999)
+    local darkness=clamp(S.overlayDarkness*strength*weight,0,.07)
+    local color=source.Color:Lerp(Color3.new(0,0,0),darkness)
+    return transparency,reflectance,color
+end
+local function wetCandidate(part)
+    if not S.wetFilmEnabled or S.wetStrength<=0 then return false end
+    if not part:IsA("Part") or part.Shape~=Enum.PartType.Block then return false end
+    if not part.Anchored or part.Transparency>.02 then return false end
+    if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
+    if MaterialEngine.protectedSurface(part) then return false end
+    -- A custom SmoothPlastic override would texture the film unpredictably.
+    local ok,variant=pcall(function()
+        return MaterialEngine.service:GetBaseMaterialOverride(Enum.Material.SmoothPlastic)
+    end)
+    if ok and type(variant)=="string" and variant~="" then return false end
+    local class=MaterialEngine.classes[part.Material.Name]
+    if not class or not ReflectionEngine.caps[class] then return false end
+    if S.smartMaterials and class=="plastic" then return false end
+    if part.Reflectance>=ReflectionEngine.caps[class] then return false end
+    return ReflectionEngine.face(part)~=nil
 end
 local function updateLayer(source,layer)
     if not layer or not layer.Parent then return end
-    local extra=S.overlayExpand
-    layer.Size=source.Size+Vector3.new(extra,extra,extra)
-    layer.CFrame=source.CFrame
-    layer.Transparency=S.overlayTransparency
-    layer.Reflectance=S.overlayReflectance
-    local v=select(3,source.Color:ToHSV())
-    if v>.73 then layer.Transparency=math.max(layer.Transparency,.90)end
-    local channel=math.floor(255*(1-S.overlayDarkness))
-    layer.Color=Color3.fromRGB(channel,channel,channel)
+    local size,cf=ReflectionEngine.face(source)
+    if not size then dropLayer(source);return end
+    local class=MaterialEngine.classes[source.Material.Name]
+    local transparency,reflectance,color=ReflectionEngine.filmValues(source,class)
+    layer.Size=size
+    layer.CFrame=cf
+    layer.Transparency=transparency
+    layer.Reflectance=reflectance
+    layer.Color=color
 end
 local function applyWetPart(part)
-    if not Suite.Alive or not S.enabled or not S.varnishEnabled then return end
+    if not Suite.Alive or not S.enabled or not S.varnishEnabled or not S.wetFilmEnabled then return end
     if not part:IsDescendantOf(Workspace) or not wetCandidate(part) then dropLayer(part);return end
     ensureWetRoot()
     local layer=layers[part]
@@ -1019,7 +1074,7 @@ local function applyWetPart(part)
         layer.CanTouch=false
         layer.CanQuery=false
         layer.CastShadow=false
-        layer.Material=Enum.Material.Glass
+        layer.Material=Enum.Material.SmoothPlastic
         layer.Transparency=1
         layer.Locked=true
         layer.Parent=wetRoot
@@ -1039,10 +1094,36 @@ local function refreshLayers()
         end
     end
 end
+-- Revalidate only currently allocated films in small batches.
+-- No additional full-map scans and no per-frame geometry creation.
+function ReflectionEngine.maintain()
+    local generation=wetGeneration
+    local snapshot={}
+    for source,layer in pairs(layers) do
+        snapshot[#snapshot+1]={source,layer}
+    end
+    for i,entry in ipairs(snapshot) do
+        if not Suite.Alive or not S.enabled or generation~=wetGeneration then return end
+        local source,layer=entry[1],entry[2]
+        if layers[source]==layer then
+            local ok,err=pcall(function()
+                if not S.varnishEnabled or not S.wetFilmEnabled
+                    or not source:IsDescendantOf(Workspace)
+                    or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>S.maxLayers then
+                    dropLayer(source)
+                else
+                    updateLayer(source,layer)
+                end
+            end)
+            if not ok then Suite.LastVisualError=tostring(err);dropLayer(source) end
+        end
+        if i%32==0 then task.wait() end
+    end
+end
 local scanRunning=false
 local scanRequested=false
 local function scanWet()
-    if not Suite.Alive or not S.enabled or not S.varnishEnabled then return end
+    if not Suite.Alive or not S.enabled or not S.varnishEnabled or not S.wetFilmEnabled then return end
     if scanRunning then scanRequested=true;return end
     scanRunning=true
     repeat
@@ -1052,7 +1133,7 @@ local function scanWet()
             local generation=wetGeneration
             local count=0
             for _,obj in ipairs(Workspace:GetDescendants()) do
-                if not (Suite.Alive and S.enabled and S.varnishEnabled
+                if not (Suite.Alive and S.enabled and S.varnishEnabled and S.wetFilmEnabled
                     and generation==wetGeneration) then break end
                 if obj:IsA("Part") and obj:IsDescendantOf(Workspace)
                     and not obj:IsDescendantOf(wetRoot) then
@@ -1064,7 +1145,7 @@ local function scanWet()
             end
         end)
         if not ok then Suite.LastVisualError=tostring(err) end
-    until not (scanRequested and Suite.Alive and S.enabled and S.varnishEnabled)
+    until not (scanRequested and Suite.Alive and S.enabled and S.varnishEnabled and S.wetFilmEnabled)
     scanRunning=false
 end
 local function fullApply()
@@ -1167,7 +1248,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.1",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.2",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1313,7 +1394,7 @@ local function changed(kind)
         if S.enabled and S.charEnabled then refreshKnownCharacters()
         else restoreCharacterOnly() end
     elseif kind=="wet" then
-        if not S.varnishEnabled then clearLayers()
+        if not S.varnishEnabled or not S.wetFilmEnabled then clearLayers()
         else refreshLayers();task.spawn(scanWet)end
     elseif kind=="wetValues" then
         refreshLayers()
@@ -1531,15 +1612,34 @@ rowButton(a,"Terapkan ke seluruh karakter",function()
     scanCharacters();status="Karakter diperbarui";syncControls()
 end,Color3.fromRGB(60,88,124))
 
-local b=section(pages.varnish,"WET OVERLAY / NATIVE GLOSS")
+local b=section(pages.varnish,"ADVANCED REFLECTION ENGINE")
 toggle(b,"Aktifkan lapisan basah","varnishEnabled","wet")
+toggle(b,"Thin Wet Film (off = native only)","wetFilmEnabled","wet")
+slider(b,"Wet Strength","wetStrength",0,1,"wet")
+slider(b,"Reflection Balance","reflectionBalance",0,1,"wetValues")
+slider(b,"Native Environment Specular","envSpecular",0,1,"lighting")
 toggle(b,"Lantai dan jalan","applyToFloors","wet")
 toggle(b,"Dinding dan bangunan","applyToWalls","wet")
 toggle(b,"Deteksi berdasarkan nama","applyToNamedObjects","wet")
 slider(b,"Reflectance overlay","overlayReflectance",0,.4,"wetValues")
 slider(b,"Transparansi overlay","overlayTransparency",.55,.98,"wetValues")
 slider(b,"Darkness overlay","overlayDarkness",0,.35,"wetValues")
-slider(b,"Ketebalan overlay","overlayExpand",.01,.12,"wetValues")
+slider(b,"Ketebalan film","overlayExpand",.012,.05,"wetValues")
+rowButton(b,"Native Reflections Only",function()
+    S.wetFilmEnabled=false
+    clearLayers()
+    changed("wet")
+    status="Native environment reflections";syncControls()
+end)
+rowButton(b,"Natural Wet Film",function()
+    S.varnishEnabled=true;S.wetFilmEnabled=true
+    S.smartMaterials=true;S.wetStrength=.70;S.reflectionBalance=.80
+    S.overlayReflectance=.045;S.overlayTransparency=.94
+    S.overlayDarkness=.025;S.overlayExpand=.015
+    S.applyToFloors=true;S.applyToWalls=false;S.applyToNamedObjects=false
+    changed("materials")
+    status="Natural wet film aktif";syncControls()
+end)
 rowButton(b,"Terapkan Wet Map",function()
     refreshLayers();task.spawn(scanWet)
     status="Memproses lapisan basah";syncControls()
@@ -2102,6 +2202,17 @@ end)
 -- Track this single connection so Destroy disconnects it with the other resources.
 track(RunService.Heartbeat:Connect(stepColorGrade))
 
+-- Independent low-frequency maintenance; stops after Suite:Destroy().
+task.spawn(function()
+    while Suite.Alive do
+        task.wait(2)
+        if Suite.Alive and next(layers) then
+            local ok,err=pcall(ReflectionEngine.maintain)
+            if not ok then Suite.LastVisualError=tostring(err) end
+        end
+    end
+end)
+
 function Suite:Restore()
     restoreAll()
     syncControls()
@@ -2126,4 +2237,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.1] Advanced Material & Texture Engine ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.2] Advanced Reflection Engine ready. Press F3 or V.")
