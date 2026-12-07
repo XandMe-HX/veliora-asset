@@ -1,0 +1,53 @@
+name: XWM visual verification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'roblox/XandMe-Wet-Visual-Suite-Fluent-ALL-IN-ONE.lua'
+      - 'roblox/visual-enhancement/**'
+      - '.github/workflows/xwm-visual-verify.yml'
+  pull_request:
+    paths:
+      - 'roblox/XandMe-Wet-Visual-Suite-Fluent-ALL-IN-ONE.lua'
+      - 'roblox/visual-enhancement/**'
+      - '.github/workflows/xwm-visual-verify.yml'
+permissions:
+  contents: read
+jobs:
+  compile-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install official Luau compiler
+        run: |
+          curl --fail --silent --show-error --location https://github.com/luau-lang/luau/releases/download/0.744/luau-ubuntu.zip -o "$RUNNER_TEMP/luau.zip"
+          unzip -q "$RUNNER_TEMP/luau.zip" -d "$RUNNER_TEMP/luau"
+      - name: Compile the complete LocalScript
+        run: |
+          "$RUNNER_TEMP/luau/luau-compile" roblox/XandMe-Wet-Visual-Suite-Fluent-ALL-IN-ONE.lua > /dev/null
+      - name: Check companion syntax and tests
+        working-directory: roblox/visual-enhancement
+        run: |
+          node --check enhance.mjs
+          node --test enhance.test.mjs
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - name: Offline synthetic-media smoke tests
+        working-directory: roblox/visual-enhancement
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          ffmpeg -v error -f lavfi -i testsrc2=size=160x90:rate=30:duration=2 -c:v libx264 -pix_fmt yuv420p "$tmp/input.mp4"
+          ffmpeg -v error -i "$tmp/input.mp4" -frames:v 1 -threads 1 "$tmp/input.png"
+          node enhance.mjs image "$tmp/input.png" "$tmp/output.png" --scale 2
+          node enhance.mjs video "$tmp/input.mp4" "$tmp/output.mp4" --scale 1
+          node enhance.mjs video "$tmp/input.mp4" "$tmp/smooth.mp4" --scale 1 --fps 60
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$tmp/output.png")" = "320,180"
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "$tmp/smooth.mp4")" = "60/1"
+          if node enhance.mjs image "$tmp/input.png" "$tmp/output.png"; then exit 1; fi
