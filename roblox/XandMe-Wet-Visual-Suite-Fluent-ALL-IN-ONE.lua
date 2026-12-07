@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.8.1 | Adaptive Realism
+-- XandMe Wet Visual Suite v1.9 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -38,6 +38,7 @@ wetRoot.Parent=Workspace
 local S={
     enabled=true,autoApply=true,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+    dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
     charEnabled=true,charReflectance=.45,charAccessoryBoost=.12,charGlossBias=.45,
     charMaterial=Enum.Material.SmoothPlastic,shinyAccessories=true,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
@@ -66,6 +67,7 @@ local status="Siap"
 local QUALITY_ORDER={"Adaptive Realism","Balanced","Ultra","High Ultra","Max","Off"}
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+        dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
         charReflectance=.28,charAccessoryBoost=.08,charGlossBias=.18,
         varnishEnabled=true,applyToFloors=true,applyToWalls=false,applyToNamedObjects=false,
         overlayReflectance=.045,overlayTransparency=.94,overlayDarkness=.025,overlayExpand=.015,
@@ -138,6 +140,7 @@ local MODE_PROFILES={
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
     "adaptiveGrade","adaptiveStrength","smartMaterials",
+    "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
     "enabled","autoApply","charEnabled","charReflectance","charAccessoryBoost","charGlossBias",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
@@ -154,7 +157,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
-    adaptiveStrength={0,1},
+    adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
     charReflectance={0,1},charAccessoryBoost={0,.6},charGlossBias={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
     overlayDarkness={0,.35},overlayExpand={.01,.12},
@@ -417,6 +420,122 @@ local function applyAdaptiveGrade(color,profile,alpha)
     color.Saturation=color.Saturation+(saturation-color.Saturation)*alpha
     color.TintColor=color.TintColor:Lerp(tint,alpha)
 end
+-- Phase 02: geometry/clock-based lighting approximation. No pixel readback,
+-- no added lights, no renderer overrides, and no character or gameplay writes.
+local lightState={coverage=nil,base={},last={},blocked={},lastTick=nil}
+local function resetDynamicLighting()
+    lightState.coverage=nil
+    lightState.lastTick=nil
+    table.clear(lightState.base)
+    table.clear(lightState.last)
+    table.clear(lightState.blocked)
+    Suite.LightingDiagnostics=nil
+end
+local function sampleRoofCoverage()
+    local camera=Workspace.CurrentCamera
+    if not camera then return nil end
+    local origin=camera.CFrame.Position
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.IgnoreWater=true
+    local excluded={wetRoot,camera}
+    if LocalPlayer.Character then excluded[#excluded+1]=LocalPlayer.Character end
+    params.FilterDescendantsInstances=excluded
+    -- Five local upward samples, at most one cast each, every half second.
+    -- Transparent and moving hits are treated as uncertain, not as a roof.
+    local coverage,valid=0,0
+    for _,offset in ipairs({Vector3.zero,Vector3.new(4,0,0),Vector3.new(-4,0,0),
+        Vector3.new(0,0,4),Vector3.new(0,0,-4)}) do
+        local hit=Workspace:Raycast(origin+offset,Vector3.new(0,64,0),params)
+        if not hit then
+            valid+=1
+        elseif hit.Instance==Terrain then
+            valid+=1;coverage+=1
+        elseif hit.Instance:IsA("BasePart") and hit.Instance.Anchored
+            and hit.Instance.Transparency<.25 and hit.Instance.CastShadow
+            and hit.Instance.Material~=Enum.Material.Glass then
+            valid+=1;coverage+=1
+        end
+    end
+    if valid<3 then return nil end
+    return coverage/valid
+end
+local function lightingTargets(base,coverage,daylight,strength,indoorLift,protection)
+    -- Relative to the user's current manual profile, with bounded adjustments.
+    -- Preserve night darkness and authored colored light; compensate softly.
+    local indoor=coverage
+    local outdoor=1-indoor
+    local amount=strength
+    local lift=amount*indoorLift*indoor*(.45+.55*daylight)
+    local ambientTarget=base.Ambient:Lerp(Color3.fromRGB(145,145,145),.22*lift)
+    local outdoorTarget=base.OutdoorAmbient:Lerp(Color3.fromRGB(145,149,155),
+        .10*amount*outdoor*daylight)
+    local exposureDelta=amount*(.16*indoor*indoorLift*(.45+.55*daylight)
+        -.16*outdoor*daylight*protection-.035*(1-daylight))
+    return {
+        Ambient=ambientTarget,
+        OutdoorAmbient=outdoorTarget,
+        ExposureCompensation=clamp(base.ExposureCompensation+exposureDelta,-.55,.45),
+        EnvironmentDiffuseScale=clamp(base.EnvironmentDiffuseScale*(1-.18*amount*indoor),0,1),
+        ShadowSoftness=clamp(base.ShadowSoftness+.22*amount*indoor,0,1),
+        Brightness=clamp(base.Brightness*(1-.10*amount*outdoor*daylight*protection),.5,4),
+    }
+end
+local function captureDynamicBaseline()
+    resetDynamicLighting()
+    for _,key in ipairs({"Ambient","OutdoorAmbient","ExposureCompensation",
+        "EnvironmentDiffuseScale","ShadowSoftness","Brightness"}) do
+        local value=safeGet(Lighting,key)
+        if value==nil then return end
+        lightState.base[key]=value
+        lightState.last[key]=value
+    end
+end
+local function updateDynamicLighting()
+    if not (Suite.Alive and S.enabled and S.lightingEnabled and S.dynamicLighting) then return end
+    local state=lightState
+    if state.base.Brightness==nil or not Workspace.CurrentCamera then return end
+    local now=os.clock()
+    local dt=if state.lastTick then clamp(now-state.lastTick,.05,1) else .5
+    state.lastTick=now
+    local tau=2.5-2*clamp(S.lightingAdaptSpeed,0,1)
+    local alpha=1-math.exp(-dt/tau)
+    local coverage=sampleRoofCoverage()
+    if coverage~=nil then
+        state.coverage=if state.coverage==nil then coverage
+            else state.coverage+(coverage-state.coverage)*alpha
+    end
+    if state.coverage==nil then return end
+    local daylight=clamp(math.sin((Lighting.ClockTime-6)*math.pi/12),0,1)
+    local targets=lightingTargets(state.base,state.coverage,daylight,
+        clamp(S.lightingAdaptStrength,0,1),clamp(S.indoorLift,0,1),
+        clamp(S.highlightProtection,0,1))
+    for key,target in pairs(targets) do
+        local current=safeGet(Lighting,key)
+        -- Yield to game-authored changes until the user explicitly reapplies
+        -- lighting or a profile is applied. Never fight another lighting loop.
+        if current~=state.last[key] then state.blocked[key]=true end
+        if not state.blocked[key] and current~=nil then
+            local nextValue=if typeof(current)=="Color3" then current:Lerp(target,alpha)
+                else current+(target-current)*alpha
+            local different=if typeof(current)=="Color3"
+                then math.max(math.abs(current.R-nextValue.R),math.abs(current.G-nextValue.G),
+                    math.abs(current.B-nextValue.B))>.0005
+                else math.abs(current-nextValue)>.0005
+            if different and managedSet(Lighting,key,nextValue) then
+                state.last[key]=safeGet(Lighting,key)
+            end
+        end
+    end
+    local blockedCount=0
+    for _ in pairs(state.blocked) do blockedCount+=1 end
+    Suite.LightingDiagnostics={
+        Environment=if state.coverage>.65 then "Indoor"
+            elseif state.coverage<.25 then "Outdoor" else "Mixed",
+        RoofCoverage=state.coverage,Daylight=daylight,
+        Exposure=safeGet(Lighting,"ExposureCompensation"),YieldedProperties=blockedCount,
+    }
+end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
@@ -445,6 +564,7 @@ local function applyLighting()
     managedSet(Lighting,"OutdoorAmbient",baseOutdoor:Lerp(profile.outdoor,lift*.66))
     managedSet(Lighting,"ColorShift_Top",profile.tint)
     managedSet(Lighting,"ColorShift_Bottom",Color3.fromRGB(96,104,118))
+    captureDynamicBaseline()
 
     local bloom=getEffect("BloomEffect","XWM_Bloom")
     bloom.Enabled=true
@@ -559,6 +679,7 @@ local function applyLighting()
     managedSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
 end
 local function restoreLighting()
+    resetDynamicLighting()
     restoreManaged(Lighting)
     restoreManaged(Terrain)
     if oldAtmosphere then restoreManaged(oldAtmosphere);oldAtmosphere=nil end
@@ -897,7 +1018,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.8.1",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.9",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1269,6 +1390,10 @@ end,Color3.fromRGB(120,65,79))
 
 local c=section(pages.lighting,"LIGHTING / POST-PROCESSING")
 toggle(c,"Aktifkan pencahayaan","lightingEnabled","lighting")
+toggle(c,"Dynamic Lighting","dynamicLighting","lighting")
+slider(c,"Lighting Adapt Strength","lightingAdaptStrength",0,1,"lighting")
+slider(c,"Indoor Shadow Lift","indoorLift",0,1,"lighting")
+slider(c,"Lighting Adapt Speed","lightingAdaptSpeed",0,1,"lighting")
 toggle(c,"Adaptive Color Grading","adaptiveGrade","lighting")
 slider(c,"Adaptive Strength","adaptiveStrength",0,1,"lighting")
 slider(c,"Brightness","brightness",.5,4,"lighting")
@@ -1771,10 +1896,15 @@ track(Players.PlayerRemoving:Connect(function(player)
 end))
 for _,player in ipairs(Players:GetPlayers()) do watchPlayer(player) end
 
--- No map scans or game lighting writes in this loop. Stop on unload.
+-- Bounded visual update: at most five upward rays per half second.
+-- No full-map scans; dynamic properties yield to authored changes.
 task.spawn(function()
     while Suite.Alive do
         task.wait(.5)
+        if Suite.Alive and S.enabled and S.lightingEnabled and S.dynamicLighting then
+            local ok,err=pcall(updateDynamicLighting)
+            if not ok then Suite.LastVisualError=tostring(err) end
+        end
         if Suite.Alive and S.enabled and S.lightingEnabled and S.adaptiveGrade then
             local color=findOwnedEffect("XWM_Color")
             if color and color:IsA("ColorCorrectionEffect") and color.Enabled then
@@ -1808,4 +1938,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.8.1] Core Stability & Compatibility ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.9] Advanced Lighting Engine ready. Press F3 or V.")
