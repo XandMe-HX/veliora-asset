@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.7.1-rc.2 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.8 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -41,6 +41,7 @@ local S={
     enabled=true,autoApply=true,
     adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=false,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,glossMode="Enhanced",
+    visualFidelity=true,textureDetail=.55,specularBalance=.45,
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
     wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,manualWet=false,
     adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
@@ -80,6 +81,7 @@ local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
 local QUALITY_ORDER={"Performance","Balanced","Adaptive Realism","Realistic","Cinematic","Photorealism","Ultra Realism","Wet Cinematic","Night Realism","Photography","Ultra","High Ultra","Max","Off"}
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+        visualFidelity=true,textureDetail=.55,specularBalance=.45,
         fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
         wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
         adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
@@ -128,10 +130,12 @@ local QUALITY_PRESETS={
     Cinematic={contrast=.15,saturation=.075,shadowTone=.55,highlightProtection=.80,
         bloomIntensity=.12,bloomSize=26,atmosphereHaze=.90,sunRaysIntensity=.35},
     Photorealism={wetFilmEnabled=false,smartMaterials=true,envSpecular=1,
+        visualFidelity=true,textureDetail=.85,specularBalance=.70,glossMode="Natural",
         envDiffuse=.96,shadowSoftness=.47,highlightProtection=.82,
         naturalSaturation=.78,contrast=.07,saturation=.045,atmosphereDensity=.14,
         atmosphereHaze=.48,distanceDetail=.90,bloomIntensity=.045},
     ["Ultra Realism"]={maxLayers=550,envSpecular=1,envDiffuse=.96,
+        visualFidelity=true,textureDetail=.55,specularBalance=.40,glossMode="Enhanced",
         shadowSoftness=.50,highlightProtection=.82,contrast=.09,saturation=.055,
         atmosphereDensity=.19,atmosphereHaze=.60,bloomIntensity=.085,wetStrength=.75},
     ["Wet Cinematic"]={wetFilmEnabled=true,smartMaterials=true,maxLayers=450,wetStrength=.90,
@@ -182,6 +186,7 @@ local MODE_PROFILES={
 local SAVE_FIELDS={
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","performanceScaleOptics",
     "adaptiveGrade","adaptiveStrength","smartMaterials","glossMode",
+    "visualFidelity","textureDetail","specularBalance",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
     "wetFilmEnabled","wetStrength","reflectionBalance","manualWet",
     "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
@@ -205,6 +210,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    textureDetail={0,1},specularBalance={0,1},
     targetFPS={30,120},
     atmosphereAdaptStrength={0,1},distanceDetail={0,1},nightAtmosphere={0,1},atmosphereSmoothness={0,1},
     wetStrength={0,1},reflectionBalance={0,1},
@@ -567,6 +573,10 @@ local function computeColorTarget(profile)
     -- recover clipped pixels or independently address tonal ranges.
     brightness=clamp(brightness+.055*shadow-.045*highlight,-.1,.1)
     contrast=clamp(contrast-.075*shadow-.045*highlight,-.10,.4)
+    if S.visualFidelity and S.glossMode~="Legacy" and S.adaptiveGrade then
+        -- Gentle global contrast restraint; no claim of recovering clipped pixels.
+        contrast=clamp(contrast-.025*S.textureDetail*strength*math.max(highlight,shadow),-.10,.4)
+    end
     local natural=clamp(S.naturalSaturation,0,1)*strength
     saturation=clamp(saturation*(1-.55*natural)-.025*natural*(1-daylight),-.4,.4)
     tint=tint:Lerp(Color3.new(1,1,1),strength*.45)
@@ -1012,13 +1022,22 @@ local function applyLighting()
     local soft=S.highlightSoftness
     -- Global environment specular only; no new illumination or local light sources.
     local retention=clamp(S.specularRetention,0,1)
-    managedSet(Lighting,"EnvironmentSpecularScale",clamp(S.envSpecular*(1-.35*soft*(1-retention)),0,1))
+    local specular=clamp(S.envSpecular*(1-.35*soft*(1-retention)),0,1)
+    -- Legacy keeps its existing global specular formula unchanged.
+    if S.visualFidelity and S.glossMode~="Legacy" then
+        specular=clamp(specular*(1-.08*S.specularBalance*(1-retention)),0,1)
+    end
+    managedSet(Lighting,"EnvironmentSpecularScale",specular)
     managedSet(Lighting,"ExposureCompensation",exposure)
     managedSet(Lighting,"GlobalShadows",true)
     managedSet(Lighting,"ShadowSoftness",S.shadowSoftness)
     local baseAmbient=managedBase(Lighting,"Ambient") or Color3.fromRGB(75,75,75)
     local baseOutdoor=managedBase(Lighting,"OutdoorAmbient") or Color3.fromRGB(110,110,110)
     local lift=clamp(.12+.72*S.shadowLift,0,.84)
+    -- Balance only suite-added ambient with native environment diffuse light.
+    if S.visualFidelity and S.glossMode~="Legacy" then
+        lift=lift*(1-.16*S.textureDetail*S.envDiffuse)
+    end
     managedSet(Lighting,"Ambient",baseAmbient:Lerp(profile.ambient,lift))
     managedSet(Lighting,"OutdoorAmbient",baseOutdoor:Lerp(profile.outdoor,lift*.66))
     -- Preserve authored global light shifts instead of stacking another tint.
@@ -1216,6 +1235,20 @@ function MaterialEngine.glossValue(raw,bias,boost,cap,original,mode)
     if mode=="Legacy" then return math.max(original,result) end
     return if cap>original then original+(cap-original)*result else original
 end
+-- Phase 13: optional material-aware highlight restraint. No normal-map or
+-- roughness-map reconstruction; never write material, color or texture assets.
+function MaterialEngine.fidelityCap(cap,class,mode,luminance,detail,balance)
+    if mode=="Legacy" or cap<=0 then return cap end
+    local sensitive=if class=="fabric" then .85 elseif class=="body" then 1
+        elseif class=="plastic" then .75 elseif class=="leather" then .45
+        elseif class=="metal" or class=="polished" then .10 else .30
+    local bright=clamp(luminance,0,1)
+    -- Small restraint only: at most 24% of the prior cap, not a new hard ceiling.
+    return cap*(1-.24*sensitive*clamp(detail,0,1)*clamp(balance,0,1)*(.45+.55*bright))
+end
+function MaterialEngine.luminance(color)
+    return .2126*color.R+.7152*color.G+.0722*color.B
+end
 local function applyCharacterPart(part,model)
     if not Suite.Alive or not S.enabled or not S.charEnabled then restorePart(part);return end
     local target=glossTarget(part,model)
@@ -1235,6 +1268,9 @@ local function applyCharacterPart(part,model)
         cap=math.max(cap,caps[class] or 0)
     elseif mode=="Legacy" then
         cap=1
+    end
+    if S.visualFidelity and mode~="Legacy" then
+        cap=MaterialEngine.fidelityCap(cap,class,mode,MaterialEngine.luminance(part.Color),S.textureDetail,S.specularBalance)
     end
     if cap<=0 then restorePart(part);return end
     local originalReflectance=managedBase(part,"Reflectance")
@@ -1351,6 +1387,9 @@ function ReflectionEngine.filmValues(source,class)
     local daylight=clamp(math.sin((Lighting.ClockTime-6)*math.pi/12),0,1)
     local risk=clamp(.60*value+.40*daylight,0,1)
     local restraint=if S.manualWet then 1 else 1-.45*balance*risk
+    if S.visualFidelity and not S.manualWet then
+        restraint=restraint*(1-.12*S.specularBalance*risk)
+    end
     local reflectance=math.min(math.max(0,cap-source.Reflectance),S.overlayReflectance)*strength*weight*restraint
     -- Reflectance is independent of partial transparency in Roblox.
     -- Cap it separately; make the film nearly clear and source-colored.
@@ -1678,7 +1717,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.7.1-rc.2",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1841,6 +1880,7 @@ local function changed(kind)
     if kind=="materials" then
         if S.enabled and S.charEnabled then refreshKnownCharacters() else restoreCharacterOnly() end
         refreshLayers();task.spawn(scanWet)
+        if S.enabled and S.lightingEnabled then applyLighting() end
     elseif kind=="char" then
         if S.enabled and S.charEnabled then refreshKnownCharacters()
         else restoreCharacterOnly() end
@@ -2057,7 +2097,7 @@ local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
 toggle(a,"Smart Map Materials","smartMaterials","materials")
 optionGrid(a,{"Natural","Enhanced","Legacy"},"glossMode",function(mode)
-    S.glossMode=mode;changed("char");status="Gloss mode: "..mode
+    S.glossMode=mode;changed("char");changed("lighting");status="Gloss mode: "..mode;syncControls()
 end,3)
 toggle(a,"Aksesori tubuh ikut mengilap","shinyAccessories","char")
 slider(a,"Character Gloss","charReflectance",0,1,"char")
@@ -2083,6 +2123,9 @@ rowButton(a,"Legacy Character Gloss",function()
     status="Legacy gloss range aktif";syncControls()
 end,Color3.fromRGB(60,88,124))
 local materialSection=section(pages.characters,"ADVANCED MATERIAL & TEXTURE")
+toggle(materialSection,"Visual Fidelity Refinement","visualFidelity","materials")
+slider(materialSection,"Texture Detail Preservation","textureDetail",0,1,"materials")
+slider(materialSection,"Natural Specular Balance","specularBalance",0,1,"materials")
 slider(materialSection,"Fabric Sheen Cap","fabricSheen",0,.08,"char")
 slider(materialSection,"Leather Sheen Cap","leatherSheen",0,.18,"char")
 slider(materialSection,"Metal Reflection Cap","metalSheen",0,.45,"char")
@@ -2458,7 +2501,7 @@ rowButton(PresetUI.transfer,"Import & apply configuration",function()
     status="Konfigurasi berhasil diimpor";syncControls()
 end)
 PresetUI.categories={
-    {"Character & Materials",{"charEnabled","smartMaterials","glossMode","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
+    {"Character & Materials",{"charEnabled","smartMaterials","glossMode","visualFidelity","textureDetail","specularBalance","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
     {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
@@ -2519,8 +2562,9 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.7.1-rc.2",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="2.8",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode=S.glossMode,GlossRequested=S.charReflectance,
+        VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         OverlayCount=layerCount,OverlayBudget=Performance.budget(),
         PerformanceTier=Performance.names[Performance.level()+1],
@@ -2604,6 +2648,16 @@ function Suite:RunStudioChecks()
             assert(value>=last and value<=.3201);last=value
         end
         assert(near(last,.32))
+    end)
+    check("Legacy fidelity cap is unchanged",function()
+        assert(near(MaterialEngine.fidelityCap(1,"body","Legacy",1,1,1),1))
+    end)
+    check("Fidelity cap is bounded and material-specific",function()
+        local body=MaterialEngine.fidelityCap(.55,"body","Enhanced",1,1,1)
+        local metal=MaterialEngine.fidelityCap(.75,"metal","Enhanced",1,1,1)
+        assert(body>=.55*.76-.0001 and body<=.55)
+        assert(metal/.75>body/.55)
+        assert(near(MaterialEngine.fidelityCap(.55,"body","Enhanced",1,0,1),.55))
     end)
     check("Authored reflectance floor",function()
         assert(near(MaterialEngine.glossValue(0,0,0,.1,.4,"Natural"),.4))
@@ -3068,4 +3122,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.7.1-rc.2] Release Candidate ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.8] Advanced Visual Fidelity ready. Press F3 or V.")
