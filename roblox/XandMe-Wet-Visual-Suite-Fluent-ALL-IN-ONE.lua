@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.0 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.1 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -39,6 +39,7 @@ wetRoot.Parent=Workspace
 local S={
     enabled=true,autoApply=true,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+    fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
@@ -70,6 +71,7 @@ local status="Siap"
 local QUALITY_ORDER={"Adaptive Realism","Balanced","Ultra","High Ultra","Max","Off"}
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+        fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
         autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
         naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
         dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
@@ -145,6 +147,7 @@ local MODE_PROFILES={
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
     "adaptiveGrade","adaptiveStrength","smartMaterials",
+    "fabricSheen","leatherSheen","metalSheen","plasticSheen",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
@@ -164,6 +167,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    fabricSheen={0,.08},leatherSheen={0,.18},metalSheen={0,.45},plasticSheen={0,.20},
     adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
     whiteBalanceStrength={0,1},colorTemperature={3500,9500},colorTint={-1,1},
     naturalSaturation={0,1},gradeHighlight={0,1},gradeShadow={0,1},colorSmoothness={0,1},
@@ -817,6 +821,77 @@ local function glossTarget(part,model)
     end
     return "accessory"
 end
+-- Phase 04: classify authored materials without mutating native Material,
+-- MaterialVariant, texture maps, color, geometry or physical properties.
+local MaterialEngine={
+    service=game:GetService("MaterialService"),
+    classes={
+        Fabric="fabric",Carpet="fabric",Leather="leather",
+        Metal="metal",DiamondPlate="metal",Foil="metal",CorrodedMetal="corroded",
+        Plastic="plastic",SmoothPlastic="plastic",
+        Wood="wood",WoodPlanks="wood",
+        Asphalt="stone",Concrete="stone",Pavement="stone",Cobblestone="stone",
+        Slate="stone",Rock="stone",Brick="stone",Basalt="stone",Limestone="stone",
+        Sandstone="stone",Granite="stone",Marble="polished",CeramicTiles="polished",
+        Glass="protected",ForceField="protected",Neon="protected",Ice="protected",
+        Glacier="protected",Water="protected",CrackedLava="protected",
+        Grass="matte",LeafyGrass="matte",Ground="matte",Mud="matte",
+        Sand="matte",Snow="matte",Rubber="matte",Cardboard="matte",
+        Plaster="matte",Salt="matte",Pebble="matte",
+    },
+}
+function MaterialEngine.protectedSurface(part)
+    if part:GetAttribute("XWM_PreserveMaterial")==true then return true end
+    if part.MaterialVariant~="" or part:FindFirstChildOfClass("SurfaceAppearance")
+        or part:FindFirstChildOfClass("WrapLayer") then return true end
+    -- MaterialService can override the base material without an explicit
+    -- MaterialVariant on the instance. Preserve that authored variant too.
+    local ok,variant=pcall(function()
+        return MaterialEngine.service:GetBaseMaterialOverride(part.Material)
+    end)
+    if ok and type(variant)=="string" and variant~="" then return true end
+    -- A texture can carry baked cloth, skin, face, lighting or other detail.
+    -- Avoid artificial reflectance and glass overlays on those surfaces.
+    if part:IsA("MeshPart") and part.TextureID~="" then return true end
+    local mesh=part:FindFirstChildOfClass("SpecialMesh")
+    if mesh and mesh.TextureId~="" then return true end
+    if part:FindFirstChildOfClass("Decal") or part:FindFirstChildOfClass("Texture") then
+        return true
+    end
+    return false
+end
+function MaterialEngine.classicClothing(part,model)
+    local name=part.Name
+    local torso=name=="Torso" or name=="UpperTorso" or name=="LowerTorso"
+    local arm=string.find(name,"Arm",1,true)~=nil or string.find(name,"Hand",1,true)~=nil
+    local leg=string.find(name,"Leg",1,true)~=nil or string.find(name,"Foot",1,true)~=nil
+    local shirt=model:FindFirstChildOfClass("Shirt")
+    local pants=model:FindFirstChildOfClass("Pants")
+    local graphic=model:FindFirstChildOfClass("ShirtGraphic")
+    return (shirt~=nil and (torso or arm)) or (pants~=nil and (torso or leg))
+        or (graphic~=nil and torso)
+end
+function MaterialEngine.classify(part,model,target)
+    if MaterialEngine.protectedSurface(part) then return "protected" end
+    if target=="body" and model and MaterialEngine.classicClothing(part,model) then
+        return "fabric"
+    end
+    local class=MaterialEngine.classes[part.Material.Name]
+    if target=="body" and class=="plastic" then return "body" end
+    return class or "protected"
+end
+function MaterialEngine.cap(class)
+    if class=="fabric" then return S.fabricSheen end
+    if class=="leather" then return S.leatherSheen end
+    if class=="metal" then return S.metalSheen end
+    if class=="plastic" then return S.plasticSheen end
+    if class=="body" then return math.min(S.plasticSheen,.045) end
+    if class=="corroded" then return math.min(S.metalSheen,.055) end
+    if class=="wood" then return .045 end
+    if class=="stone" then return .04 end
+    if class=="polished" then return .15 end
+    return 0
+end
 local function applyCharacterPart(part,model)
     if not Suite.Alive or not S.enabled or not S.charEnabled then restorePart(part);return end
     local target=glossTarget(part,model)
@@ -824,39 +899,30 @@ local function applyCharacterPart(part,model)
         restorePart(part)
         return
     end
-    partOriginals[part]=true
-    local originalMaterial=managedBase(part,"Material")
+    -- Protection is unconditional, including when Smart Materials is off.
+    -- Never force Plastic/SmoothPlastic onto authored surfaces.
+    restoreManaged(part,"Material")
+    local class=MaterialEngine.classify(part,model,target)
+    local cap=MaterialEngine.cap(class)
+    if cap<=0 then restorePart(part);return end
+    if not S.smartMaterials and (class=="plastic" or class=="metal" or class=="polished") then
+        -- Optional stronger gloss for eligible hard surfaces only.
+        cap=math.max(cap,.24)
+    end
     local originalReflectance=managedBase(part,"Reflectance")
-    if originalMaterial==nil or originalReflectance==nil then restorePart(part);return end
-    -- Nonlinear slider: left stays subtle, right produces strong glossy.
+    if originalReflectance==nil then restorePart(part);return end
+    partOriginals[part]=true
     local raw=clamp(S.charReflectance,0,1)
     local result=1-(1-raw)^1.6
-    -- Extra coating bias, monotonic with exact 0 and 1 endpoints.
-    -- This does not measure ambient light or create reflections in total darkness.
     result=clamp(result+result*(1-result)*clamp(S.charGlossBias,0,1),0,1)
     if target=="accessory" then
         result=clamp(result*(1+S.charAccessoryBoost),0,1)
     end
-    if S.smartMaterials then
-        -- Never replace authored material, textures or PBR maps in realism mode.
-        local material=originalMaterial.Name
-        local cap=.12
-        if material=="Fabric" or material=="Leather" then cap=.025
-        elseif material=="Metal" or material=="DiamondPlate" then cap=.32
-        elseif material=="Glass" or material=="ForceField" or material=="Neon" then cap=0 end
-        if part:FindFirstChildOfClass("SurfaceAppearance") or part:FindFirstChildOfClass("WrapLayer")
-            or part.MaterialVariant~="" then cap=0 end
-        if target=="body" and (model:FindFirstChildOfClass("Shirt") or model:FindFirstChildOfClass("Pants")) then
-            cap=math.min(cap,.055)
-        end
-        if target=="accessory" then cap=math.min(cap,.12) end
-        restoreManaged(part,"Material")
-        if cap==0 then restorePart(part);return end
-        managedSet(part,"Reflectance",math.max(originalReflectance,math.min(result,cap)))
-    else
-        managedSet(part,"Material",S.charMaterial)
-        managedSet(part,"Reflectance",result)
-    end
+    -- Blend across the full slider range instead of instantly hitting a cap.
+    -- Original reflectance is a floor; do not remove an author's own sheen.
+    local reflectance=if cap>originalReflectance
+        then originalReflectance+(cap-originalReflectance)*result else originalReflectance
+    managedSet(part,"Reflectance",reflectance)
 end
 local function applyCharacter(model)
     if not Suite.Alive or not model or not model:IsDescendantOf(Workspace) then return end
@@ -905,16 +971,13 @@ local function wetCandidate(part)
     if not part:IsA("Part") or part.Shape~=Enum.PartType.Block then return false end
     if not part.Anchored or part.Transparency>=.95 then return false end
     if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
-    if S.smartMaterials then
-        local material=part.Material.Name
-        if part.MaterialVariant~="" or material=="Fabric" or material=="Grass"
-            or material=="LeafyGrass" or material=="Wood" or material=="WoodPlanks"
-            or material=="Glass" or material=="Neon" or material=="ForceField"
-            or material=="Sand" or material=="Ground" or material=="Snow" then return false end
-        if not (material=="Asphalt" or material=="Concrete" or material=="Pavement"
-            or material=="Cobblestone" or material=="Slate" or material=="Rock"
-            or material=="Brick" or material=="Marble" or material=="Granite"
-            or material=="Metal" or material=="DiamondPlate") then return false end
+    if MaterialEngine.protectedSurface(part) then return false end
+    local class=MaterialEngine.classify(part,nil,nil)
+    -- Protect native matte/organic surfaces even in stronger gloss mode.
+    if class=="protected" or class=="fabric" or class=="leather"
+        or class=="wood" or class=="matte" or class=="body" or class=="corroded" then return false end
+    if S.smartMaterials and class~="stone" and class~="polished" and class~="metal" then
+        return false
     end
     local sz=part.Size
     local up=part.CFrame.UpVector:Dot(Vector3.yAxis)
@@ -1104,7 +1167,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.0",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.1",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1435,7 +1498,7 @@ optionGrid(timeOptions,MODE_ORDER,"mode",applyMode,3)
 
 local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
-toggle(a,"Smart Materials (material asli)","smartMaterials","materials")
+toggle(a,"Smart Materials (kilau natural)","smartMaterials","materials")
 toggle(a,"Aksesori tubuh ikut mengilap","shinyAccessories","char")
 slider(a,"Character Gloss","charReflectance",0,1,"char")
 slider(a,"Gloss Boost","charGlossBias",0,1,"char")
@@ -1448,16 +1511,22 @@ rowButton(a,"Gloss Boost • Strong",function()
     changed("lighting")
     status="Gloss boost aktif";syncControls()
 end,Color3.fromRGB(60,88,124))
-rowButton(a,"Material SmoothPlastic",function()
-    S.charMaterial=Enum.Material.SmoothPlastic
-    S.smartMaterials=false
+rowButton(a,"Natural Material Profile",function()
+    S.smartMaterials=true
+    S.fabricSheen=.035;S.leatherSheen=.09;S.metalSheen=.30;S.plasticSheen=.11
     changed("materials")
+    status="Material asli dipertahankan";syncControls()
 end)
-rowButton(a,"Material Plastic",function()
-    S.charMaterial=Enum.Material.Plastic
+rowButton(a,"Enhanced Hard-Surface Gloss",function()
     S.smartMaterials=false
     changed("materials")
+    status="Gloss tambahan hanya permukaan keras";syncControls()
 end,Color3.fromRGB(60,88,124))
+local materialSection=section(pages.characters,"ADVANCED MATERIAL & TEXTURE")
+slider(materialSection,"Fabric Sheen Cap","fabricSheen",0,.08,"char")
+slider(materialSection,"Leather Sheen Cap","leatherSheen",0,.18,"char")
+slider(materialSection,"Metal Reflection Cap","metalSheen",0,.45,"char")
+slider(materialSection,"Plastic Reflection Cap","plasticSheen",0,.20,"char")
 rowButton(a,"Terapkan ke seluruh karakter",function()
     scanCharacters();status="Karakter diperbarui";syncControls()
 end,Color3.fromRGB(60,88,124))
@@ -1976,9 +2045,14 @@ track(Workspace.DescendantAdded:Connect(function(obj)
     if not autoActive() or obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
     if obj:IsA("BasePart") or obj:IsA("Humanoid") then
         queueMapPart(obj)
-    elseif (obj.Name=="AccessoryWeld" or obj:IsA("SurfaceAppearance") or obj:IsA("WrapLayer")) and obj.Parent and obj.Parent:IsA("BasePart") then
-        -- An accessory may arrive before its weld; reconsider only its handle.
+    elseif (obj.Name=="AccessoryWeld" or obj:IsA("SurfaceAppearance") or obj:IsA("WrapLayer")
+        or obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("SpecialMesh"))
+        and obj.Parent and obj.Parent:IsA("BasePart") then
         queueMapPart(obj.Parent)
+    elseif obj:IsA("Shirt") or obj:IsA("Pants") or obj:IsA("ShirtGraphic") then
+        local model=obj.Parent
+        local humanoid=model and model:FindFirstChildOfClass("Humanoid")
+        if humanoid then queueMapPart(humanoid) end
     end
     if obj:IsA("BasePart") and obj.Anchored and os.clock()-lastMapRemoval<=15 then
         addedMapParts+=1
@@ -2052,4 +2126,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.0] Intelligent Color Correction ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.1] Advanced Material & Texture Engine ready. Press F3 or V.")
