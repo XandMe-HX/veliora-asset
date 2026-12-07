@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.4 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.5 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -10,6 +10,7 @@ local Lighting=game:GetService("Lighting")
 local UIS=game:GetService("UserInputService")
 local TweenService=game:GetService("TweenService")
 local RunService=game:GetService("RunService")
+local Stats=game:GetService("Stats")
 local HttpService=game:GetService("HttpService")
 local LocalPlayer=Players.LocalPlayer
 if not LocalPlayer then return end
@@ -38,6 +39,7 @@ wetRoot.Parent=Workspace
 
 local S={
     enabled=true,autoApply=true,
+    adaptivePerformance=true,targetFPS=60,performanceMonitor=true,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
     wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
@@ -69,6 +71,10 @@ local S={
 }
 Suite.Settings=S
 local status="Siap"
+-- Runtime scaling is separate from user presets; never persist transient tiers.
+local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
+    lastChange=-math.huge,lastFPS=nil,lastMs=nil,memory=nil,slowRatio=0,
+    factors={1,.65,.30,0},names={"Full","Balanced","Reduced","Minimal"}}
 
 -- Preset quality data. They adjust only existing, client-side visual settings.
 local QUALITY_ORDER={"Adaptive Realism","Balanced","Ultra","High Ultra","Max","Off"}
@@ -152,6 +158,7 @@ local MODE_PROFILES={
 
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
+    "adaptivePerformance","targetFPS","performanceMonitor",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
     "wetFilmEnabled","wetStrength","reflectionBalance",
@@ -176,6 +183,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    targetFPS={30,120},
     atmosphereAdaptStrength={0,1},distanceDetail={0,1},nightAtmosphere={0,1},atmosphereSmoothness={0,1},
     wetStrength={0,1},reflectionBalance={0,1},
     fabricSheen={0,.08},leatherSheen={0,.18},metalSheen={0,.45},plasticSheen={0,.20},
@@ -298,6 +306,24 @@ end
 
 local function track(conn) connections[#connections+1]=conn;return conn end
 local function clamp(x,a,b)return math.clamp(x,a,b)end
+function Performance.level()
+    return if S.adaptivePerformance then Performance.tier else 0
+end
+function Performance.budget()
+    return math.max(0,math.floor(S.maxLayers*Performance.factors[Performance.level()+1]))
+end
+function Performance.sample(dt)
+    -- Render callback only records numeric counters, never changes instances.
+    if not Suite.Alive or not S.enabled or dt<=0 or dt~=dt then return end
+    dt=math.min(dt,1)
+    Performance.frames+=1
+    Performance.total+=dt
+    Performance.peak=math.max(Performance.peak,dt)
+    if dt>1.5/math.max(30,S.targetFPS) then Performance.slow+=1 end
+end
+function Performance.resetWindow()
+    Performance.frames=0;Performance.total=0;Performance.slow=0;Performance.peak=0
+end
 local function safeGet(obj,key)
     local ok,value=pcall(function()return obj[key]end)
     return if ok then value else nil
@@ -675,7 +701,8 @@ function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
             then 1.14 elseif S.mode=="Realistic" then .82 else 1
         local solar=clamp(day+.30*twilight*(1-night),0,1)
         local visibility=(1-a)+a*solar*(1-.55*coverage)
-        return {Intensity=clamp(.78*(S.sunRaysIntensity^1.18)*modeStrength
+        local scale=if state.owned then ({1,.75,.40,0})[Performance.level()+1] else 1
+        return {Intensity=clamp(.78*(S.sunRaysIntensity^1.18)*modeStrength*scale
             *(1-.18*S.highlightProtection)*visibility,0,.82),
             Spread=clamp(S.sunRaysSpread*(1-.18*a*coverage),0,1)}
     end
@@ -805,12 +832,14 @@ function CameraEngine.computeTarget(camera)
         far=far*clamp(1-distance/300,.35,1)
         near=near*clamp(distance/15,0,1)
     end
-    return {FocusDistance=distance,InFocusRadius=radius,NearIntensity=near,FarIntensity=far}
+    local scale=if Performance.level()==2 then .45 elseif Performance.level()==1 then .75 else 1
+    return {FocusDistance=distance,InFocusRadius=radius,NearIntensity=near*scale,FarIntensity=far*scale}
 end
 function CameraEngine.sync()
     local camera=Workspace.CurrentCamera
     local fx=findOwnedEffect("XWM_DOF")
-    local active=Suite.Alive and S.enabled and S.lightingEnabled and (S.dofEnabled or CameraEngine.profile~=nil)
+    local active=Suite.Alive and S.enabled and S.lightingEnabled and Performance.level()<3
+        and (S.dofEnabled or CameraEngine.profile~=nil)
     if CameraEngine.camera~=camera then
         CameraEngine.camera=camera
         CameraEngine.target=nil
@@ -857,7 +886,8 @@ function CameraEngine.step(dt)
     CameraEngine.elapsed+=math.max(0,dt)
     CameraEngine.writeElapsed+=math.max(0,dt)
     -- At most four optical samples per second in steady state.
-    if CameraEngine.elapsed>=.25 or CameraEngine.camera~=Workspace.CurrentCamera then
+    local interval=if Performance.level()>=2 then .75 elseif Performance.level()==1 then .4 else .25
+    if CameraEngine.elapsed>=interval or CameraEngine.camera~=Workspace.CurrentCamera then
         CameraEngine.elapsed=0
         local ok,err=pcall(CameraEngine.sync)
         if not ok then Suite.LastVisualError=tostring(err);return end
@@ -874,6 +904,21 @@ function CameraEngine.step(dt)
         local difference=target[key]-current
         if math.abs(difference)>.0001 then safeSet(fx,key,current+difference*alpha) end
     end
+end
+function Performance.applyBloom()
+    local bloom=findOwnedEffect("XWM_Bloom")
+    if not bloom or not S.enabled or not S.lightingEnabled then return end
+    local tier=Performance.level()
+    local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
+    local glow=if S.sunRaysEnabled then S.sunlightGlow else 0
+    local soft=S.highlightSoftness
+    local protection=S.highlightProtection
+    local scale=({1,.72,.38,0})[tier+1]
+    bloom.Intensity=clamp(S.bloomIntensity*profile.bloom*(1-protection*.24)
+        *(1+.22*glow)*(1-.22*soft)*scale,0,.38)
+    bloom.Size=clamp((S.bloomSize+18*soft)*math.max(.50,scale),0,56)
+    bloom.Threshold=clamp(S.bloomThreshold+.14*protection-.07*glow+.04*soft,.65,2)
+    bloom.Enabled=tier<3
 end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
@@ -905,15 +950,8 @@ local function applyLighting()
     managedSet(Lighting,"ColorShift_Bottom",Color3.fromRGB(96,104,118))
     captureDynamicBaseline()
 
-    local bloom=getEffect("BloomEffect","XWM_Bloom")
-    bloom.Enabled=true
-    -- Sunlight glow adds restrained lens bloom, not global white haze.
-    local glow=if S.sunRaysEnabled then S.sunlightGlow else 0
-    bloom.Intensity=clamp(
-        S.bloomIntensity*profile.bloom*(1-protection*.24)*(1+.22*glow)
-        *(1-.22*soft),0,.38)
-    bloom.Size=clamp(S.bloomSize+18*soft,0,56)
-    bloom.Threshold=clamp(S.bloomThreshold+.14*protection-.07*glow+.04*soft,.65,2)
+    getEffect("BloomEffect","XWM_Bloom")
+    Performance.applyBloom()
     local color=getEffect("ColorCorrectionEffect","XWM_Color")
     color.Enabled=true
     -- Limit contrast-driven loss of dark texture detail. Keep the original
@@ -1224,7 +1262,7 @@ function ReflectionEngine.filmValues(source,class)
     return transparency,reflectance,color
 end
 local function wetCandidate(part)
-    if not S.wetFilmEnabled or S.wetStrength<=0 then return false end
+    if not S.wetFilmEnabled or S.wetStrength<=0 or Performance.budget()==0 then return false end
     if not part:IsA("Part") or part.Shape~=Enum.PartType.Block then return false end
     if not part.Anchored or part.Transparency>.02 then return false end
     if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
@@ -1246,11 +1284,12 @@ local function updateLayer(source,layer)
     if not size then dropLayer(source);return end
     local class=MaterialEngine.classes[source.Material.Name]
     local transparency,reflectance,color=ReflectionEngine.filmValues(source,class)
-    layer.Size=size
-    layer.CFrame=cf
-    layer.Transparency=transparency
-    layer.Reflectance=reflectance
-    layer.Color=color
+    -- Avoid redundant property writes during maintenance.
+    if layer.Size~=size then layer.Size=size end
+    if layer.CFrame~=cf then layer.CFrame=cf end
+    if math.abs(layer.Transparency-transparency)>.001 then layer.Transparency=transparency end
+    if math.abs(layer.Reflectance-reflectance)>.001 then layer.Reflectance=reflectance end
+    if layer.Color~=color then layer.Color=color end
 end
 local function applyWetPart(part)
     if not Suite.Alive or not S.enabled or not S.varnishEnabled or not S.wetFilmEnabled then return end
@@ -1262,7 +1301,7 @@ local function applyWetPart(part)
         layer=nil
     end
     if not layer then
-        if layerCount>=S.maxLayers then return end
+        if layerCount>=Performance.budget() then return end
         layer=Instance.new("Part")
         layer.Name="XWM_WetOverlay"
         layer.Anchored=true
@@ -1283,7 +1322,7 @@ local function refreshLayers()
     for source,layer in pairs(layers)do
         if not S.enabled or not S.varnishEnabled
             or not source:IsDescendantOf(Workspace)
-            or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>S.maxLayers then
+            or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>Performance.budget() then
             dropLayer(source)
         else
             updateLayer(source,layer)
@@ -1305,7 +1344,7 @@ function ReflectionEngine.maintain()
             local ok,err=pcall(function()
                 if not S.varnishEnabled or not S.wetFilmEnabled
                     or not source:IsDescendantOf(Workspace)
-                    or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>S.maxLayers then
+                    or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>Performance.budget() then
                     dropLayer(source)
                 else
                     updateLayer(source,layer)
@@ -1319,7 +1358,8 @@ end
 local scanRunning=false
 local scanRequested=false
 local function scanWet()
-    if not Suite.Alive or not S.enabled or not S.varnishEnabled or not S.wetFilmEnabled then return end
+    if not Suite.Alive or not S.enabled or not S.varnishEnabled or not S.wetFilmEnabled
+        or Performance.budget()==0 or layerCount>=Performance.budget() then return end
     if scanRunning then scanRequested=true;return end
     scanRunning=true
     repeat
@@ -1331,12 +1371,14 @@ local function scanWet()
             for _,obj in ipairs(Workspace:GetDescendants()) do
                 if not (Suite.Alive and S.enabled and S.varnishEnabled and S.wetFilmEnabled
                     and generation==wetGeneration) then break end
+                if layerCount>=Performance.budget() then break end
                 if obj:IsA("Part") and obj:IsDescendantOf(Workspace)
                     and not obj:IsDescendantOf(wetRoot) then
                     local applied,message=pcall(applyWetPart,obj)
                     if not applied then Suite.LastVisualError=tostring(message) end
                     count+=1
-                    if count%120==0 then task.wait() end
+                    local batch=if Performance.level()>=2 then 24 elseif Performance.level()==1 then 60 else 120
+                    if count%batch==0 then task.wait() end
                 end
             end
         end)
@@ -1344,8 +1386,80 @@ local function scanWet()
     until not (scanRequested and Suite.Alive and S.enabled and S.varnishEnabled and S.wetFilmEnabled)
     scanRunning=false
 end
+-- Trim farther films first only on tier transitions. Destroy instances rather
+-- than merely hiding them; release references without touching game assets.
+function Performance.trim()
+    local budget=Performance.budget()
+    if layerCount<=budget then return end
+    if budget==0 then clearLayers();return end
+    local camera=Workspace.CurrentCamera
+    local origin=if camera then camera.CFrame.Position else Vector3.zero
+    local ranked={}
+    for source in pairs(layers) do
+        if not source:IsDescendantOf(Workspace) then dropLayer(source)
+        else
+            local delta=source.Position-origin
+            ranked[#ranked+1]={source=source,distance=delta:Dot(delta)}
+        end
+    end
+    table.sort(ranked,function(a,b) return a.distance>b.distance end)
+    for _,item in ipairs(ranked) do
+        if layerCount<=budget then break end
+        dropLayer(item.source)
+    end
+end
+function Performance.setTier(tier)
+    tier=math.floor(clamp(tier,0,3))
+    if Performance.tier==tier then return end
+    local old=Performance.tier
+    Performance.tier=tier
+    Performance.lastChange=os.clock()
+    Performance.bad=0;Performance.good=0
+    if not Suite.Alive or not S.enabled then return end
+    Performance.trim()
+    if S.lightingEnabled then
+        Performance.applyBloom()
+        CameraEngine.sync()
+        -- Atmosphere update preserves its ownership guards.
+        AtmosphereEngine.update(false)
+    end
+    if tier<old and S.varnishEnabled and S.wetFilmEnabled then task.spawn(scanWet) end
+end
+function Performance.evaluate()
+    local frames,total=Performance.frames,Performance.total
+    if frames<1 or total<=0 then return end
+    local fps=frames/total
+    local slowRatio=Performance.slow/frames
+    local peak=Performance.peak
+    Performance.lastFPS=fps;Performance.lastMs=1000*total/frames
+    Performance.slowRatio=slowRatio
+    Performance.resetWindow()
+    local ok,memory=pcall(function() return Stats:GetTotalMemoryUsageMb() end)
+    Performance.memory=if ok and type(memory)=="number" and memory>=0 then memory else nil
+    if not S.adaptivePerformance then Performance.setTier(0)
+    else
+        local target=clamp(S.targetFPS,30,120)
+        local bad=fps<target*.86 or (slowRatio>.25 and fps<target*.98)
+        local good=fps>=target*.97 and slowRatio<.05
+        Performance.bad=if bad then Performance.bad+1 else 0
+        Performance.good=if good then Performance.good+1 else 0
+        local elapsed=os.clock()-Performance.lastChange
+        if Performance.bad>=2 and elapsed>=4 and Performance.tier<3 then
+            Performance.setTier(Performance.tier+1)
+        elseif Performance.good>=5 and elapsed>=10 and Performance.tier>0 then
+            Performance.setTier(Performance.tier-1)
+        end
+    end
+    Suite.PerformanceDiagnostics={FPS=fps,FrameTimeMs=Performance.lastMs,
+        PeakFrameMs=peak*1000,SlowFrameRatio=slowRatio,MemoryMB=Performance.memory,
+        Tier=Performance.names[Performance.level()+1],OverlayCount=layerCount,
+        OverlayBudget=Performance.budget(),TargetFPS=S.targetFPS}
+    if Performance.draw then Performance.draw() end
+end
 local function fullApply()
     S.enabled=true
+    Performance.bad=0;Performance.good=0;Performance.resetWindow()
+    if not S.adaptivePerformance then Performance.tier=0 end
     if S.lightingEnabled then applyLighting() else restoreLighting() end
     if not S.charEnabled then restoreCharacterOnly() end
     scanCharacters()
@@ -1395,6 +1509,9 @@ local function loadSelectedSlot()
 end
 local function restoreAll()
     S.enabled=false
+    Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
+    Suite.PerformanceDiagnostics=nil
+    if Performance.draw then Performance.draw() end
     clearLayers()
     restoreCharacterOnly()
     restoreLighting()
@@ -1444,7 +1561,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.4",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.5",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1594,6 +1711,10 @@ local function changed(kind)
         else refreshLayers();task.spawn(scanWet)end
     elseif kind=="wetValues" then
         refreshLayers()
+    elseif kind=="performance" then
+        Performance.bad=0;Performance.good=0;Performance.resetWindow()
+        if not S.adaptivePerformance then Performance.setTier(0) end
+        if Performance.draw then Performance.draw() end
     elseif kind=="camera" then
         CameraEngine.sync()
         if CameraEngine.drawGuide then CameraEngine.drawGuide() end
@@ -2138,6 +2259,32 @@ local saveInfo=make("TextLabel",presetSection,{
         else "Penyimpanan: sesi saja. Executor tidak menyediakan readfile/writefile; preset tidak dijamin tersimpan setelah aplikasi ditutup."
 })
 
+local performanceSection=section(pages.system,"ADAPTIVE PERFORMANCE ENGINE")
+toggle(performanceSection,"Adaptive Performance","adaptivePerformance","performance")
+toggle(performanceSection,"Performance Monitor","performanceMonitor","performance")
+slider(performanceSection,"Target FPS (match client limit)","targetFPS",30,120,"performance")
+Performance.label=make("TextLabel",performanceSection,{
+    Size=UDim2.new(1,0,0,64),BackgroundTransparency=1,
+    Text="Collecting frame-time samples...",TextWrapped=true,
+    TextColor3=fg,Font=Enum.Font.Gotham,TextSize=12,
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center})
+function Performance.draw()
+    local label=Performance.label
+    if not label or not label.Parent then return end
+    label.Visible=S.performanceMonitor
+    if not S.performanceMonitor then return end
+    if not S.enabled then label.Text="Suite off";return end
+    if Performance.lastFPS==nil then label.Text="Collecting frame-time samples...";return end
+    local memory=if Performance.memory then string.format("%.0f MB total",Performance.memory) else "N/A"
+    label.Text=string.format("%.1f FPS | %.2f ms | slow %.0f%%\nTier: %s | Films: %d / %d\nClient RAM: %s",
+        Performance.lastFPS,Performance.lastMs,Performance.slowRatio*100,
+        Performance.names[Performance.level()+1],layerCount,Performance.budget(),memory)
+end
+rowButton(performanceSection,"Reset Adaptive Quality",function()
+    Performance.setTier(0);Performance.bad=0;Performance.good=0
+    Performance.lastChange=os.clock();Performance.resetWindow()
+    Performance.draw();status="Adaptive quality reset";syncControls()
+end)
 local d=section(pages.system,"SYSTEM")
 toggle(d,"Aktifkan suite","enabled","system")
 toggle(d,"Objek baru otomatis","autoApply","system")
@@ -2481,6 +2628,20 @@ end)
 -- Track this single connection so Destroy disconnects it with the other resources.
 track(RunService.Heartbeat:Connect(stepColorGrade))
 track(RunService.Heartbeat:Connect(CameraEngine.step))
+track(RunService.RenderStepped:Connect(Performance.sample))
+task.spawn(function()
+    while Suite.Alive do
+        task.wait(2)
+        if not Suite.Alive then break end
+        if S.enabled then
+            local ok,err=pcall(Performance.evaluate)
+            if not ok then Suite.LastVisualError=tostring(err) end
+        else
+            Performance.resetWindow()
+            if Performance.draw then Performance.draw() end
+        end
+    end
+end)
 
 -- Independent low-frequency maintenance; stops after Suite:Destroy().
 task.spawn(function()
@@ -2517,4 +2678,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.4] Cinematic Camera Engine ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.5] Adaptive Performance Engine ready. Press F3 or V.")
