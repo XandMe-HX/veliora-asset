@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.7.1 | Avatar Appearance Protection
+-- XandMe Wet Visual Suite v1.8 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -38,6 +38,7 @@ wetRoot.Parent=Workspace
 
 local S={
     enabled=true,autoApply=true,
+    adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     charEnabled=true,charReflectance=.45,charAccessoryBoost=.12,charGlossBias=.45,
     charMaterial=Enum.Material.SmoothPlastic,shinyAccessories=true,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
@@ -57,14 +58,25 @@ local S={
     sunlightGlow=.40,
     terrainWaterReflectance=.22,terrainWaterTransparency=.25,
     terrainWaterWaveSize=.16,terrainWaterWaveSpeed=14,
-    quality="Ultra",mode="Auto",menuOpen=false,selectedTab="looks",
+    quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",
 }
 Suite.Settings=S
 local status="Siap"
 
 -- Preset quality data. They adjust only existing, client-side visual settings.
-local QUALITY_ORDER={"Balanced","Ultra","High Ultra","Max","Off"}
+local QUALITY_ORDER={"Adaptive Realism","Balanced","Ultra","High Ultra","Max","Off"}
 local QUALITY_PRESETS={
+    ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+        charReflectance=.28,charAccessoryBoost=.08,charGlossBias=.18,
+        varnishEnabled=true,applyToFloors=true,applyToWalls=false,applyToNamedObjects=false,
+        overlayReflectance=.045,overlayTransparency=.94,overlayDarkness=.025,overlayExpand=.015,
+        maxLayers=350,brightness=1.85,envSpecular=.85,envDiffuse=.90,
+        exposure=.02,shadowSoftness=.38,shadowLift=.58,highlightProtection=.75,
+        bloomIntensity=.075,bloomSize=19,bloomThreshold=1.45,
+        contrast=.10,saturation=.055,ccBrightness=0,highlightSoftness=.70,
+        shadowDetail=.62,shadowTone=.36,specularRetention=.70,
+        dofEnabled=false,atmosphereDensity=.19,atmosphereHaze=.65,
+        atmosphereGlare=.035,sunRaysIntensity=.22,sunlightGlow=.12},
     Balanced={charReflectance=.25,charAccessoryBoost=.05,
         overlayReflectance=.04,overlayTransparency=.90,overlayDarkness=.07,
         brightness=1.75,exposure=-.10,shadowSoftness=.32,bloomIntensity=.10,
@@ -91,6 +103,7 @@ local QUALITY_PRESETS={
         atmosphereGlare=.21,sunRaysIntensity=.81,sunlightGlow=.52},
     Off={off=true},
 }
+for key,value in pairs(QUALITY_PRESETS["Adaptive Realism"]) do S[key]=value end
 local MODE_ORDER={"Auto","Day","Golden Hour","Sunset","Dusk",
     "Night","Neon Night","Cinematic","Realistic"}
 local MODE_PROFILES={
@@ -125,6 +138,7 @@ local MODE_PROFILES={
 
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
+    "adaptiveGrade","adaptiveStrength","smartMaterials",
     "enabled","autoApply","charEnabled","charReflectance","charAccessoryBoost","charGlossBias",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
@@ -141,6 +155,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    adaptiveStrength={0,1},
     charReflectance={0,1},charAccessoryBoost={0,.6},charGlossBias={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
     overlayDarkness={0,.35},overlayExpand={.01,.12},
@@ -328,6 +343,31 @@ local FOG_MODE_MULTIPLIER={
     Dusk=1.24,Night=1.24,["Neon Night"]=1.18,
     Cinematic=1.10,Realistic=.90,
 }
+-- Time-adaptive heuristic grading, not image analysis or neural rendering.
+-- Only the suite's own ColorCorrectionEffect is updated periodically.
+local function applyAdaptiveGrade(color,profile,alpha)
+    local protection=clamp(S.highlightProtection,0,1)
+    local tone=clamp(S.shadowTone,0,1)
+    local brightness=clamp(S.ccBrightness-.008*protection+.035*tone,-.1,.1)
+    local contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail-.10*tone,-.07,.4)
+    local saturation=clamp(S.saturation+profile.saturation,0,.4)
+    local tint=profile.tint
+    if S.adaptiveGrade then
+        local strength=clamp(S.adaptiveStrength,0,1)
+        local clock=Lighting.ClockTime
+        local daylight=clamp(math.sin((clock-6)*math.pi/12),0,1)
+        local dusk=1-daylight
+        brightness=clamp(brightness+strength*(.032*dusk-.018*daylight),-.1,.1)
+        contrast=clamp(contrast+strength*(.025*daylight-.025*dusk),-.07,.4)
+        saturation=clamp(saturation-strength*(.035+.025*dusk),-.1,.4)
+        local neutral=Color3.fromRGB(255,252,249):Lerp(Color3.fromRGB(240,246,255),dusk)
+        tint=tint:Lerp(neutral,strength*.55)
+    end
+    color.Brightness=color.Brightness+(brightness-color.Brightness)*alpha
+    color.Contrast=color.Contrast+(contrast-color.Contrast)*alpha
+    color.Saturation=color.Saturation+(saturation-color.Saturation)*alpha
+    color.TintColor=color.TintColor:Lerp(tint,alpha)
+end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
@@ -372,11 +412,7 @@ local function applyLighting()
     -- map lighting, shadow geometry and local lights intact.
     -- Gentle global color grading, not a light sensor or a shadow-only HDR curve.
     -- Preserve authored local lights; do not add light sources or disable shadows.
-    local tone=clamp(S.shadowTone,0,1)
-    color.Brightness=clamp(S.ccBrightness-.008*protection+.035*tone,-.1,.1)
-    color.Contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail-.10*tone,-.07,.4)
-    color.Saturation=clamp(S.saturation+profile.saturation,0,.4)
-    color.TintColor=profile.tint
+    applyAdaptiveGrade(color,profile,1)
 
     -- Optional photographic depth of field. Never disable another
     -- effect authored by the experience or stack on an active external DOF.
@@ -555,7 +591,7 @@ local function applyCharacterPart(part,model)
         return
     end
     rememberPart(part)
-    safeSet(part,"Material",S.charMaterial)
+    local original=partOriginals[part]
     -- Nonlinear slider: left stays subtle, right produces strong glossy.
     local raw=clamp(S.charReflectance,0,1)
     local result=1-(1-raw)^1.6
@@ -565,7 +601,25 @@ local function applyCharacterPart(part,model)
     if target=="accessory" then
         result=clamp(result*(1+S.charAccessoryBoost),0,1)
     end
-    safeSet(part,"Reflectance",result)
+    if S.smartMaterials then
+        -- Never replace authored material, textures or PBR maps in realism mode.
+        local material=original.Material.Name
+        local cap=.12
+        if material=="Fabric" or material=="Leather" then cap=.025
+        elseif material=="Metal" or material=="DiamondPlate" then cap=.32
+        elseif material=="Glass" or material=="ForceField" or material=="Neon" then cap=0 end
+        if part:FindFirstChildOfClass("SurfaceAppearance") or part:FindFirstChildOfClass("WrapLayer")
+            or part.MaterialVariant~="" then cap=0 end
+        if target=="body" and (model:FindFirstChildOfClass("Shirt") or model:FindFirstChildOfClass("Pants")) then
+            cap=math.min(cap,.055)
+        end
+        if target=="accessory" then cap=math.min(cap,.12) end
+        safeSet(part,"Material",original.Material)
+        safeSet(part,"Reflectance",math.max(original.Reflectance,math.min(result,cap)))
+    else
+        safeSet(part,"Material",S.charMaterial)
+        safeSet(part,"Reflectance",result)
+    end
 end
 local function applyCharacter(model)
     if not model or not model.Parent then return end
@@ -614,6 +668,17 @@ local function wetCandidate(part)
     if not part:IsA("Part") or part.Shape~=Enum.PartType.Block then return false end
     if not part.Anchored or part.Transparency>=.95 then return false end
     if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
+    if S.smartMaterials then
+        local material=part.Material.Name
+        if part.MaterialVariant~="" or material=="Fabric" or material=="Grass"
+            or material=="LeafyGrass" or material=="Wood" or material=="WoodPlanks"
+            or material=="Glass" or material=="Neon" or material=="ForceField"
+            or material=="Sand" or material=="Ground" or material=="Snow" then return false end
+        if not (material=="Asphalt" or material=="Concrete" or material=="Pavement"
+            or material=="Cobblestone" or material=="Slate" or material=="Rock"
+            or material=="Brick" or material=="Marble" or material=="Granite"
+            or material=="Metal" or material=="DiamondPlate") then return false end
+    end
     local sz=part.Size
     local up=part.CFrame.UpVector:Dot(Vector3.yAxis)
     local floor=up>.85 and sz.X>4 and sz.Z>4
@@ -792,7 +857,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.7.1",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.8",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -928,10 +993,13 @@ local function syncControls()
     statusLabel.Text=string.format("%s  |  %s · %s",status,S.quality,S.mode)
 end
 local function changed(kind)
-    if kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
+    if kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
         S.quality="Custom"
     end
-    if kind=="char" then
+    if kind=="materials" then
+        if S.enabled and S.charEnabled then refreshKnownCharacters() else restoreCharacterOnly() end
+        refreshLayers();task.spawn(scanWet)
+    elseif kind=="char" then
         if S.enabled and S.charEnabled then refreshKnownCharacters()
         else restoreCharacterOnly() end
     elseif kind=="wet" then
@@ -1115,6 +1183,7 @@ optionGrid(timeOptions,MODE_ORDER,"mode",applyMode,3)
 
 local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
+toggle(a,"Smart Materials (material asli)","smartMaterials","materials")
 toggle(a,"Aksesori tubuh ikut mengilap","shinyAccessories","char")
 slider(a,"Character Gloss","charReflectance",0,1,"char")
 slider(a,"Gloss Boost","charGlossBias",0,1,"char")
@@ -1129,11 +1198,13 @@ rowButton(a,"Gloss Boost • Strong",function()
 end,Color3.fromRGB(60,88,124))
 rowButton(a,"Material SmoothPlastic",function()
     S.charMaterial=Enum.Material.SmoothPlastic
-    changed("char")
+    S.smartMaterials=false
+    changed("materials")
 end)
 rowButton(a,"Material Plastic",function()
     S.charMaterial=Enum.Material.Plastic
-    changed("char")
+    S.smartMaterials=false
+    changed("materials")
 end,Color3.fromRGB(60,88,124))
 rowButton(a,"Terapkan ke seluruh karakter",function()
     scanCharacters();status="Karakter diperbarui";syncControls()
@@ -1158,6 +1229,8 @@ end,Color3.fromRGB(120,65,79))
 
 local c=section(pages.lighting,"LIGHTING / POST-PROCESSING")
 toggle(c,"Aktifkan pencahayaan","lightingEnabled","lighting")
+toggle(c,"Adaptive Color Grading","adaptiveGrade","lighting")
+slider(c,"Adaptive Strength","adaptiveStrength",0,1,"lighting")
 slider(c,"Brightness","brightness",.5,4,"lighting")
 slider(c,"Exposure","exposure",-.5,.5,"lighting")
 slider(c,"Shadow Softness","shadowSoftness",0,1,"lighting")
@@ -1628,7 +1701,7 @@ track(Workspace.DescendantAdded:Connect(function(obj)
     if not autoActive() or obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
     if obj:IsA("BasePart") or obj:IsA("Humanoid") then
         queueMapPart(obj)
-    elseif obj.Name=="AccessoryWeld" and obj.Parent and obj.Parent:IsA("BasePart") then
+    elseif (obj.Name=="AccessoryWeld" or obj:IsA("SurfaceAppearance") or obj:IsA("WrapLayer")) and obj.Parent and obj.Parent:IsA("BasePart") then
         -- An accessory may arrive before its weld; reconsider only its handle.
         queueMapPart(obj.Parent)
     end
@@ -1658,6 +1731,19 @@ track(Players.PlayerRemoving:Connect(function(player)
 end))
 for _,player in ipairs(Players:GetPlayers()) do watchPlayer(player) end
 
+-- No map scans or game lighting writes in this loop. Stop on unload.
+task.spawn(function()
+    while Suite.Alive do
+        task.wait(.5)
+        if Suite.Alive and S.enabled and S.lightingEnabled and S.adaptiveGrade then
+            local color=Lighting:FindFirstChild("XWM_Color")
+            if color and color:IsA("ColorCorrectionEffect") and color.Enabled then
+                applyAdaptiveGrade(color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto,.35)
+            end
+        end
+    end
+end)
+
 function Suite:Restore()
     restoreAll()
     syncControls()
@@ -1682,4 +1768,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.7.1] Gloss & Fluent Refresh ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.8] Adaptive Realism ready. Press F3 or V.")
