@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.5 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.6 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -67,7 +67,7 @@ local S={
     sunlightGlow=.40,
     terrainWaterReflectance=.22,terrainWaterTransparency=.25,
     terrainWaterWaveSize=.16,terrainWaterWaveSpeed=14,
-    quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",
+    quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",advancedUI=false,
 }
 Suite.Settings=S
 local status="Siap"
@@ -77,7 +77,7 @@ local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
     factors={1,.65,.30,0},names={"Full","Balanced","Reduced","Minimal"}}
 
 -- Preset quality data. They adjust only existing, client-side visual settings.
-local QUALITY_ORDER={"Adaptive Realism","Balanced","Ultra","High Ultra","Max","Off"}
+local QUALITY_ORDER={"Performance","Balanced","Adaptive Realism","Realistic","Cinematic","Photorealism","Ultra Realism","Wet Cinematic","Night Realism","Photography","Ultra","High Ultra","Max","Off"}
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
         fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
@@ -121,6 +121,28 @@ local QUALITY_PRESETS={
         bloomSize=32,contrast=.19,saturation=.16,shadowLift=.65,highlightProtection=.58,
         atmosphereDensity=.38,atmosphereHaze=1.95,
         atmosphereGlare=.21,sunRaysIntensity=.81,sunlightGlow=.52},
+    Performance={wetFilmEnabled=false,maxLayers=100,bloomIntensity=.025,sunRaysEnabled=false,
+        dofEnabled=false,brightness=1.65,shadowSoftness=.35,envSpecular=.70},
+    Realistic={wetFilmEnabled=false,contrast=.08,saturation=.045,envSpecular=.85,
+        atmosphereDensity=.16,atmosphereHaze=.50,bloomIntensity=.055},
+    Cinematic={contrast=.15,saturation=.075,shadowTone=.55,highlightProtection=.80,
+        bloomIntensity=.12,bloomSize=26,atmosphereHaze=.90,sunRaysIntensity=.35},
+    Photorealism={wetFilmEnabled=false,smartMaterials=true,envSpecular=1,
+        envDiffuse=.96,shadowSoftness=.47,highlightProtection=.82,
+        naturalSaturation=.78,contrast=.07,saturation=.045,atmosphereDensity=.14,
+        atmosphereHaze=.48,distanceDetail=.90,bloomIntensity=.045},
+    ["Ultra Realism"]={maxLayers=550,envSpecular=1,envDiffuse=.96,
+        shadowSoftness=.50,highlightProtection=.82,contrast=.09,saturation=.055,
+        atmosphereDensity=.19,atmosphereHaze=.60,bloomIntensity=.085,wetStrength=.75},
+    ["Wet Cinematic"]={wetFilmEnabled=true,smartMaterials=true,maxLayers=450,wetStrength=.90,
+        overlayReflectance=.10,overlayTransparency=.88,reflectionBalance=.85,
+        contrast=.14,bloomIntensity=.10,atmosphereHaze=.85},
+    ["Night Realism"]={mode="Night",brightness=1.7,exposure=.06,shadowLift=.63,
+        nightAtmosphere=.80,distanceDetail=.85,atmosphereDensity=.16,atmosphereHaze=.55,
+        sunRaysEnabled=false,bloomIntensity=.09},
+    Photography={wetFilmEnabled=false,dofEnabled=true,cameraAutoFocus=true,cameraAdaptiveDOF=true,
+        dofFarIntensity=.18,dofNearIntensity=.01,highlightProtection=.80,
+        shadowSoftness=.48,atmosphereDensity=.15,atmosphereHaze=.50},
     Off={off=true},
 }
 for key,value in pairs(QUALITY_PRESETS["Adaptive Realism"]) do S[key]=value end
@@ -158,7 +180,7 @@ local MODE_PROFILES={
 
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
-    "adaptivePerformance","targetFPS","performanceMonitor",
+    "adaptivePerformance","targetFPS","performanceMonitor","advancedUI",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
     "wetFilmEnabled","wetStrength","reflectionBalance",
@@ -228,12 +250,41 @@ local function snapshot()
     data.charMaterial=S.charMaterial.Name
     return data
 end
+local PresetUI={defaults=snapshot(),slotCount=6,format="XWM_CONFIG",version=1}
+function PresetUI.validate(data)
+    if type(data)~="table" then return nil,"Konfigurasi harus berupa objek JSON" end
+    local clean={}
+    local count=0
+    for _,key in ipairs(SAVE_FIELDS) do
+        local value=data[key]
+        if value~=nil then
+            local default=PresetUI.defaults[key]
+            if type(value)~=type(default) then return nil,"Tipe tidak valid: "..key end
+            if type(value)=="number" then
+                local bounds=FIELD_RANGES[key]
+                if not bounds or value~=value or math.abs(value)==math.huge
+                    or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
+            elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
+            elseif key=="quality" and not (QUALITY_PRESETS[value] or value=="Custom") then return nil,"Preset tidak dikenal" end
+            clean[key]=value;count+=1
+        end
+    end
+    if count==0 then return nil,"Tidak ada pengaturan yang dikenali" end
+    return clean
+end
+function PresetUI.decode(raw)
+    if type(raw)~="string" or #raw>32768 then return nil,"JSON maksimum 32 KB" end
+    local ok,doc=pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok or type(doc)~="table" then return nil,"JSON tidak valid" end
+    if doc.format~=PresetUI.format or doc.version~=PresetUI.version then return nil,"Format atau versi konfigurasi tidak didukung" end
+    return PresetUI.validate(doc.settings)
+end
 local function applySnapshot(data)
     if type(data)~="table" then return false end
     for _,key in ipairs(SAVE_FIELDS)do
         local value=data[key]
         local current=S[key]
-        if type(current)=="number" and type(value)=="number" and value==value then
+        if type(current)=="number" and type(value)=="number" and value==value and math.abs(value)<math.huge then
             local bounds=FIELD_RANGES[key]
             if bounds then
                 S[key]=math.clamp(value,bounds[1],bounds[2])
@@ -258,7 +309,7 @@ local function importSaved(container)
     if type(container)~="table" then return end
     local src=container.slots
     if type(src)=="table" then
-        for i=1,3 do
+        for i=1,PresetUI.slotCount do
             local slot=src[tostring(i)]
             if type(slot)=="table" and type(slot.data)=="table" then
                 local name=if type(slot.name)=="string" then slot.name else "Preset "..i
@@ -274,7 +325,7 @@ local function importSaved(container)
         end
     end
     local current=tonumber(container.selectedSlot)
-    if current then selectedSlot=math.clamp(math.floor(current),1,3)end
+    if current then selectedSlot=math.clamp(math.floor(current),1,PresetUI.slotCount)end
     if container.autoLoad~=false then
         local active=savedSlots[tostring(selectedSlot)]
         if active then applySnapshot(active.data);selectedName=active.name end
@@ -1479,6 +1530,17 @@ local function applyQuality(name)
         status="Quality Off"
         return
     end
+    -- All quality presets start from one complete baseline. Session/UI
+    -- preferences and user-selected time mode are kept unless overridden.
+    local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
+        performanceMonitor=true,advancedUI=true,quality=true,mode=true}
+    restoreParts()
+    restoreLighting()
+    clearLayers()
+    Performance.tier=0
+    for _,key in ipairs(SAVE_FIELDS) do
+        if not keep[key] then S[key]=PresetUI.defaults[key] end
+    end
     for key,value in pairs(preset)do S[key]=value end
     S.enabled=true
     fullApply()
@@ -1534,34 +1596,34 @@ end
 local function corner(obj,r)
     make("UICorner",obj,{CornerRadius=UDim.new(0,r)})
 end
-local dark=Color3.fromRGB(30,30,30)
-local muted=Color3.fromRGB(45,45,45)
-local blue=Color3.fromRGB(0,120,212)
+local dark=Color3.fromRGB(23,26,32)
+local muted=Color3.fromRGB(35,40,49)
+local blue=Color3.fromRGB(49,107,177)
 local fg=Color3.fromRGB(241,242,247)
 local sub=Color3.fromRGB(172,177,187)
 local main=make("Frame",gui,{
-    Name="Main",Size=UDim2.fromOffset(820,540),
+    Name="Main",Size=UDim2.fromOffset(860,600),
     AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
     BackgroundColor3=dark,BackgroundTransparency=.035,
     BorderSizePixel=0,Visible=false
 })
-corner(main,8)
+corner(main,12)
 make("UIStroke",main,{Color=Color3.fromRGB(100,105,113),Transparency=.55,Thickness=1})
 local scale=make("UIScale",main,{Scale=1})
 local sidebar=make("Frame",main,{
-    Size=UDim2.new(0,190,1,0),BackgroundColor3=Color3.fromRGB(24,24,24),
+    Size=UDim2.new(0,190,1,0),BackgroundColor3=Color3.fromRGB(18,21,27),
     BackgroundTransparency=.08,BorderSizePixel=0
 })
 corner(sidebar,8)
 local brand=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,30),Position=UDim2.fromOffset(14,14),
-    BackgroundTransparency=1,Text="WET VISUAL SUITE",
+    BackgroundTransparency=1,Text="XANDME VISUAL",
     TextColor3=fg,Font=Enum.Font.GothamBold,TextSize=15,
     TextXAlignment=Enum.TextXAlignment.Left
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.5",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.6",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1579,7 +1641,7 @@ local topbar=make("TextButton",content,{
     AutoButtonColor=false
 })
 local title=make("TextLabel",topbar,{
-    Position=UDim2.fromOffset(18,13),Size=UDim2.new(1,-78,0,29),
+    Position=UDim2.fromOffset(18,5),Size=UDim2.new(1,-180,0,27),
     BackgroundTransparency=1,Text="Characters",TextSize=21,
     Font=Enum.Font.GothamBold,TextColor3=fg,
     TextXAlignment=Enum.TextXAlignment.Left
@@ -1591,6 +1653,14 @@ local closeButton=make("TextButton",topbar,{
     TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true
 })
 corner(closeButton,6)
+PresetUI.switch=make("TextButton",topbar,{Size=UDim2.fromOffset(92,30),AnchorPoint=Vector2.new(1,0),
+    Position=UDim2.new(1,-54,0,12),BackgroundColor3=muted,Text="Basic",TextSize=12,
+    TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
+corner(PresetUI.switch,6)
+Performance.header=make("TextLabel",topbar,{Position=UDim2.fromOffset(18,32),
+    Size=UDim2.new(1,-180,0,17),BackgroundTransparency=1,Text="FPS -- | -- ms",
+    TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
+    TextTruncate=Enum.TextTruncate.AtEnd})
 track(closeButton.Activated:Connect(function()
     S.menuOpen=false
     main.Visible=false
@@ -1605,9 +1675,9 @@ local statusLabel=make("TextLabel",content,{
 local pages={}
 local navButtons={}
 local names={
-    {"looks","Visual Modes"},
+    {"looks","Overview"},
     {"characters","Characters"},
-    {"varnish","Wet Overlay"},
+    {"varnish","Reflection"},
     {"lighting","Lighting"},
     {"fog","Fog & Rays"},
     {"presets","My Presets"},
@@ -1646,12 +1716,17 @@ for index,item in ipairs(names)do
     make("UIListLayout",page,{Padding=UDim.new(0,9)})
     pages[key]=page
 end
+function PresetUI.isBasicTab(name)
+    return name=="looks" or name=="presets" or name=="system"
+end
 local function showTab(name)
+    if not pages[name] or (not S.advancedUI and not PresetUI.isBasicTab(name)) then name="looks" end
     S.selectedTab=name
     for key,page in pairs(pages) do
         local selected=key==name
         page.Visible=selected
         local button=navButtons[key]
+        button.Visible=S.advancedUI or PresetUI.isBasicTab(key)
         TweenService:Create(button,TweenInfo.new(.13),{
             BackgroundColor3=muted,
             BackgroundTransparency=if selected then .05 else 1
@@ -1662,7 +1737,13 @@ local function showTab(name)
     for _,item in ipairs(names)do
         if item[1]==name then title.Text=item[2]break end
     end
+    PresetUI.switch.Text=if S.advancedUI then "Advanced" else "Basic"
+    PresetUI.switch.BackgroundColor3=if S.advancedUI then blue else muted
 end
+track(PresetUI.switch.Activated:Connect(function()
+    S.advancedUI=not S.advancedUI
+    showTab(S.selectedTab)
+end))
 for key,btn in pairs(navButtons)do
     track(btn.Activated:Connect(function()showTab(key)end))
 end
@@ -1694,6 +1775,7 @@ local redraw={}
 local activeSlider=nil
 local function syncControls()
     for _,func in ipairs(redraw)do func()end
+    if PresetUI.switch.Text~=(if S.advancedUI then "Advanced" else "Basic") then showTab(S.selectedTab) end
     statusLabel.Text=string.format("%s  |  %s · %s",status,S.quality,S.mode)
 end
 local function changed(kind)
@@ -1892,10 +1974,18 @@ local function optionGrid(holder,values,field,callback,columns)
         draw()
     end
 end
-local looks=section(pages.looks,"GRAPHICS QUALITY")
+local looks=section(pages.looks,"QUALITY PROFILES")
 optionGrid(looks,QUALITY_ORDER,"quality",applyQuality,2)
 local timeOptions=section(pages.looks,"TIME & CINEMATIC MODES")
 optionGrid(timeOptions,MODE_ORDER,"mode",applyMode,3)
+PresetUI.quick=section(pages.looks,"QUICK CONTROLS")
+toggle(PresetUI.quick,"Visual Suite","enabled","system")
+toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
+toggle(PresetUI.quick,"Wet Reflections","varnishEnabled","wet")
+toggle(PresetUI.quick,"Atmosphere","fogEnabled","fog")
+toggle(PresetUI.quick,"Depth of Field","dofEnabled","camera")
+slider(PresetUI.quick,"Character Gloss","charReflectance",0,1,"char")
+slider(PresetUI.quick,"Brightness","brightness",.5,4,"lighting")
 
 local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
@@ -2195,14 +2285,14 @@ local slotLabel=make("TextLabel",presetSection,{
     Font=Enum.Font.Gotham,TextSize=12,TextColor3=sub
 })
 local slotRow=make("Frame",presetSection,{
-    Size=UDim2.new(1,0,0,37),BackgroundTransparency=1
+    Size=UDim2.new(1,0,0,math.ceil(PresetUI.slotCount/3)*37),BackgroundTransparency=1
 })
 make("UIGridLayout",slotRow,{
     CellSize=UDim2.new(1/3,-7,0,34),
     CellPadding=UDim2.fromOffset(7,3),
     SortOrder=Enum.SortOrder.LayoutOrder
 })
-for i=1,3 do
+for i=1,PresetUI.slotCount do
     local slotNumber=i
     local slotButton=make("TextButton",slotRow,{
         Text="Slot "..i,Size=UDim2.new(1/3,-7,0,34),
@@ -2249,6 +2339,14 @@ rowButton(presetSection,"Hapus slot",function()
         else "Slot sesi "..selectedSlot.." dihapus"
     syncControls()
 end,Color3.fromRGB(125,65,80))
+rowButton(presetSection,"Rename slot",function()
+    local entry=savedSlots[tostring(selectedSlot)]
+    if not entry then status="Slot kosong";syncControls();return end
+    local name=string.sub(presetNameBox.Text,1,32)
+    if string.match(name,"^%s*$") then name="Preset "..selectedSlot end
+    entry.name=name;selectedName=name;saveContainer()
+    status="Nama preset diperbarui";syncControls()
+end)
 local saveInfo=make("TextLabel",presetSection,{
     Size=UDim2.new(1,0,0,50),BackgroundTransparency=1,
     TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,
@@ -2259,6 +2357,60 @@ local saveInfo=make("TextLabel",presetSection,{
         else "Penyimpanan: sesi saja. Executor tidak menyediakan readfile/writefile; preset tidak dijamin tersimpan setelah aplikasi ditutup."
 })
 
+PresetUI.transfer=section(pages.presets,"IMPORT / EXPORT JSON")
+PresetUI.json=make("TextBox",PresetUI.transfer,{Size=UDim2.new(1,0,0,110),
+    BackgroundColor3=Color3.fromRGB(20,24,31),Text="",PlaceholderText="Paste konfigurasi JSON di sini",
+    ClearTextOnFocus=false,MultiLine=true,TextWrapped=true,TextSize=11,
+    Font=Enum.Font.Code,TextColor3=fg,PlaceholderColor3=sub,
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top})
+corner(PresetUI.json,6)
+make("UIPadding",PresetUI.json,{PaddingTop=UDim.new(0,8),PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)})
+rowButton(PresetUI.transfer,"Export current configuration",function()
+    local ok,encoded=pcall(function()
+        return HttpService:JSONEncode({format=PresetUI.format,version=PresetUI.version,settings=snapshot()})
+    end)
+    if ok then PresetUI.json.Text=encoded;status="JSON siap disalin"
+    else status="Export gagal" end
+    syncControls()
+end)
+rowButton(PresetUI.transfer,"Import & apply configuration",function()
+    local data,err=PresetUI.decode(PresetUI.json.Text)
+    if not data then status=err;syncControls();return end
+    -- Validate all values before any writes. Imported data cannot run code.
+    restoreParts();clearLayers();restoreLighting()
+    Performance.tier=0
+    applySnapshot(data)
+    if S.quality=="Off" then S.enabled=false end
+    if S.enabled then fullApply() else restoreAll() end
+    showTab(S.selectedTab)
+    status="Konfigurasi berhasil diimpor";syncControls()
+end)
+PresetUI.categories={
+    {"Character & Materials",{"charEnabled","smartMaterials","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
+    {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
+    {"Lighting",{"lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
+    {"Color Correction",{"adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
+    {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
+    {"Camera",{"dofEnabled","cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
+    {"Performance",{"adaptivePerformance","targetFPS","performanceMonitor"}},
+}
+PresetUI.resetSection=section(pages.system,"RESET BY CATEGORY")
+for _,category in ipairs(PresetUI.categories) do
+    local label,keys=category[1],category[2]
+    rowButton(PresetUI.resetSection,"Reset "..label,function()
+        for _,key in ipairs(keys) do S[key]=PresetUI.defaults[key] end
+        S.quality=if S.enabled then "Custom" else "Off"
+        if S.enabled then
+            if label=="Character & Materials" then changed("materials")
+            elseif label=="Reflection" then changed("wet")
+            elseif label=="Color Correction" then changed("color")
+            elseif label=="Camera" then CameraEngine.setProfile(nil);changed("camera")
+            elseif label=="Performance" then Performance.setTier(0);changed("performance")
+            else changed("lighting") end
+        end
+        status=label.." kembali ke default";syncControls()
+    end,Color3.fromRGB(60,88,124))
+end
 local performanceSection=section(pages.system,"ADAPTIVE PERFORMANCE ENGINE")
 toggle(performanceSection,"Adaptive Performance","adaptivePerformance","performance")
 toggle(performanceSection,"Performance Monitor","performanceMonitor","performance")
@@ -2272,6 +2424,12 @@ function Performance.draw()
     local label=Performance.label
     if not label or not label.Parent then return end
     label.Visible=S.performanceMonitor
+    if Performance.header then
+        Performance.header.Visible=S.performanceMonitor
+        Performance.header.Text=if not S.enabled then "Suite off" elseif Performance.lastFPS then
+            string.format("%.0f FPS  |  %.1f ms  |  %s",Performance.lastFPS,Performance.lastMs,Performance.names[Performance.level()+1])
+            else "FPS -- | -- ms"
+    end
     if not S.performanceMonitor then return end
     if not S.enabled then label.Text="Suite off";return end
     if Performance.lastFPS==nil then label.Text="Collecting frame-time samples...";return end
@@ -2414,8 +2572,8 @@ local function resize()
     local vp=camera.ViewportSize
     local compact=vp.X<640
     local factor=if compact then .88 else 1
-    local width=math.max(1,math.min(820,(vp.X-20)/factor))
-    local height=math.max(1,math.min(540,(vp.Y-55)/factor))
+    local width=math.max(1,math.min(860,(vp.X-20)/factor))
+    local height=math.max(1,math.min(600,(vp.Y-55)/factor))
     scale.Scale=factor
     main.Size=UDim2.fromOffset(width,height)
     if compact then
@@ -2678,4 +2836,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.5] Adaptive Performance Engine ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.6] UI/UX & Preset Overhaul ready. Press F3 or V.")
