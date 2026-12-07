@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.6 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.6.1 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -39,10 +39,10 @@ wetRoot.Parent=Workspace
 
 local S={
     enabled=true,autoApply=true,
-    adaptivePerformance=true,targetFPS=60,performanceMonitor=true,
-    adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+    adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=false,
+    adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,glossMode="Enhanced",
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
-    wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
+    wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,manualWet=false,
     adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
@@ -74,7 +74,7 @@ local status="Siap"
 -- Runtime scaling is separate from user presets; never persist transient tiers.
 local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
     lastChange=-math.huge,lastFPS=nil,lastMs=nil,memory=nil,slowRatio=0,
-    factors={1,.65,.30,0},names={"Full","Balanced","Reduced","Minimal"}}
+    factors={1,.80,.55,.30},names={"Full","Balanced","Reduced","Minimal"}}
 
 -- Preset quality data. They adjust only existing, client-side visual settings.
 local QUALITY_ORDER={"Performance","Balanced","Adaptive Realism","Realistic","Cinematic","Photorealism","Ultra Realism","Wet Cinematic","Night Realism","Photography","Ultra","High Ultra","Max","Off"}
@@ -180,10 +180,10 @@ local MODE_PROFILES={
 
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
-    "adaptivePerformance","targetFPS","performanceMonitor","advancedUI",
-    "adaptiveGrade","adaptiveStrength","smartMaterials",
+    "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","performanceScaleOptics",
+    "adaptiveGrade","adaptiveStrength","smartMaterials","glossMode",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
-    "wetFilmEnabled","wetStrength","reflectionBalance",
+    "wetFilmEnabled","wetStrength","reflectionBalance","manualWet",
     "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
@@ -264,6 +264,7 @@ function PresetUI.validate(data)
                 local bounds=FIELD_RANGES[key]
                 if not bounds or value~=value or math.abs(value)==math.huge
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
+            elseif key=="glossMode" and value~="Natural" and value~="Enhanced" and value~="Legacy" then return nil,"Gloss mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
             elseif key=="quality" and not (QUALITY_PRESETS[value] or value=="Custom") then return nil,"Preset tidak dikenal" end
             clean[key]=value;count+=1
@@ -290,6 +291,8 @@ local function applySnapshot(data)
                 S[key]=math.clamp(value,bounds[1],bounds[2])
             end
         elseif type(current)=="boolean" and type(value)=="boolean" then
+            S[key]=value
+        elseif key=="glossMode" and (value=="Natural" or value=="Enhanced" or value=="Legacy") then
             S[key]=value
         elseif key=="mode" and type(value)=="string" and MODE_PROFILES[value] then
             S[key]=value
@@ -359,6 +362,9 @@ local function track(conn) connections[#connections+1]=conn;return conn end
 local function clamp(x,a,b)return math.clamp(x,a,b)end
 function Performance.level()
     return if S.adaptivePerformance then Performance.tier else 0
+end
+function Performance.opticalLevel()
+    return if S.performanceScaleOptics then Performance.level() else 0
 end
 function Performance.budget()
     return math.max(0,math.floor(S.maxLayers*Performance.factors[Performance.level()+1]))
@@ -533,7 +539,7 @@ local function computeColorTarget(profile)
     local brightness=clamp(S.ccBrightness-.008*protection+.035*tone,-.1,.1)
     local contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail-.10*tone,-.07,.4)
     local saturation=clamp(S.saturation+profile.saturation,-.4,.4)
-    local tint=profile.tint
+    local tint=if S.mode=="Auto" or S.mode=="Realistic" then Color3.new(1,1,1) else profile.tint
     local clock=Lighting.ClockTime
     local daylight=clamp(math.sin((clock-6)*math.pi/12),0,1)
     local indoor=if S.dynamicLighting and Suite.LightingDiagnostics
@@ -541,6 +547,10 @@ local function computeColorTarget(profile)
     local ambient=managedBase(Lighting,"Ambient") or Color3.fromRGB(90,90,90)
     local outdoor=managedBase(Lighting,"OutdoorAmbient") or ambient
     local sceneColor=ambient:Lerp(outdoor,(1-indoor)*(.25+.75*daylight))
+    local sunTint=managedBase(Lighting,"ColorShift_Top")
+    if sunTint and math.max(sunTint.R,sunTint.G,sunTint.B)>.20 then
+        sceneColor=sceneColor:Lerp(sunTint,.25*daylight*(1-indoor))
+    end
     local correction,confidence=estimateWhiteBalance(sceneColor)
     local strength=if S.adaptiveGrade then clamp(S.adaptiveStrength,0,1) else 0
     local exposure=safeGet(Lighting,"ExposureCompensation") or 0
@@ -550,14 +560,18 @@ local function computeColorTarget(profile)
     local shadow=clamp(S.gradeShadow,0,1)*shadowRisk*strength
     -- Global compensation approximates highlight/shadow balance; cannot
     -- recover clipped pixels or independently address tonal ranges.
-    brightness=clamp(brightness+.032*shadow-.028*highlight,-.1,.1)
-    contrast=clamp(contrast-.055*shadow-.035*highlight,-.10,.4)
+    brightness=clamp(brightness+.055*shadow-.045*highlight,-.1,.1)
+    contrast=clamp(contrast-.075*shadow-.045*highlight,-.10,.4)
     local natural=clamp(S.naturalSaturation,0,1)*strength
     saturation=clamp(saturation*(1-.55*natural)-.025*natural*(1-daylight),-.4,.4)
-    tint=tint:Lerp(Color3.new(1,1,1),strength*.22)
+    tint=tint:Lerp(Color3.new(1,1,1),strength*.45)
     if S.autoWhiteBalance then
         tint=tint:Lerp(Color3.new(tint.R*correction.R,tint.G*correction.G,
             tint.B*correction.B),strength*clamp(S.whiteBalanceStrength,0,1)*confidence)
+    end
+    if not S.adaptiveGrade then
+        brightness=S.ccBrightness;contrast=S.contrast;saturation=S.saturation
+        tint=Color3.new(1,1,1)
     end
     local manual=manualColorTint(clamp(S.colorTemperature,3500,9500),clamp(S.colorTint,-1,1))
     tint=Color3.new(clamp(tint.R*manual.R,.60,1),clamp(tint.G*manual.G,.60,1),
@@ -751,8 +765,8 @@ function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
         local modeStrength=if S.mode=="Golden Hour" or S.mode=="Sunset"
             then 1.14 elseif S.mode=="Realistic" then .82 else 1
         local solar=clamp(day+.30*twilight*(1-night),0,1)
-        local visibility=(1-a)+a*solar*(1-.55*coverage)
-        local scale=if state.owned then ({1,.75,.40,0})[Performance.level()+1] else 1
+        local visibility=(1-a)+a*solar*(1-.30*coverage)
+        local scale=if state.owned then ({1,.75,.40,0})[Performance.opticalLevel()+1] else 1
         return {Intensity=clamp(.78*(S.sunRaysIntensity^1.18)*modeStrength*scale
             *(1-.18*S.highlightProtection)*visibility,0,.82),
             Spread=clamp(S.sunRaysSpread*(1-.18*a*coverage),0,1)}
@@ -764,8 +778,13 @@ function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
         *(1+a*(.08*twilight-.24*coverage-.14*night*nightTone)),0,.7)
     local haze=clamp(S.atmosphereHaze*multiplier*(1.25-.40*S.fogDistance)
         *(1+a*(.14*twilight-.32*coverage-.18*night*nightTone)),0,5)
-    density=math.min(density,.70-.46*detail)
-    haze=math.min(haze,5-3.75*detail)
+    if S.adaptiveAtmosphere then
+        density=density*(1-.28*detail*a)
+        haze=haze*(1-.30*detail*a)
+    else
+        density=clamp(S.atmosphereDensity,0,.6)
+        haze=clamp(S.atmosphereHaze,0,3.5)
+    end
     -- Never lower fog density or haze authored by the experience itself.
     if not state.owned then
         density=math.max(density,state.base.Density or 0)
@@ -883,13 +902,13 @@ function CameraEngine.computeTarget(camera)
         far=far*clamp(1-distance/300,.35,1)
         near=near*clamp(distance/15,0,1)
     end
-    local scale=if Performance.level()==2 then .45 elseif Performance.level()==1 then .75 else 1
+    local scale=if Performance.opticalLevel()==2 then .45 elseif Performance.opticalLevel()==1 then .75 else 1
     return {FocusDistance=distance,InFocusRadius=radius,NearIntensity=near*scale,FarIntensity=far*scale}
 end
 function CameraEngine.sync()
     local camera=Workspace.CurrentCamera
     local fx=findOwnedEffect("XWM_DOF")
-    local active=Suite.Alive and S.enabled and S.lightingEnabled and Performance.level()<3
+    local active=Suite.Alive and S.enabled and S.lightingEnabled and Performance.opticalLevel()<3
         and (S.dofEnabled or CameraEngine.profile~=nil)
     if CameraEngine.camera~=camera then
         CameraEngine.camera=camera
@@ -937,7 +956,7 @@ function CameraEngine.step(dt)
     CameraEngine.elapsed+=math.max(0,dt)
     CameraEngine.writeElapsed+=math.max(0,dt)
     -- At most four optical samples per second in steady state.
-    local interval=if Performance.level()>=2 then .75 elseif Performance.level()==1 then .4 else .25
+    local interval=if Performance.opticalLevel()>=2 then .75 elseif Performance.opticalLevel()==1 then .4 else .25
     if CameraEngine.elapsed>=interval or CameraEngine.camera~=Workspace.CurrentCamera then
         CameraEngine.elapsed=0
         local ok,err=pcall(CameraEngine.sync)
@@ -959,7 +978,7 @@ end
 function Performance.applyBloom()
     local bloom=findOwnedEffect("XWM_Bloom")
     if not bloom or not S.enabled or not S.lightingEnabled then return end
-    local tier=Performance.level()
+    local tier=Performance.opticalLevel()
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
     local glow=if S.sunRaysEnabled then S.sunlightGlow else 0
     local soft=S.highlightSoftness
@@ -997,8 +1016,9 @@ local function applyLighting()
     local lift=clamp(.12+.72*S.shadowLift,0,.84)
     managedSet(Lighting,"Ambient",baseAmbient:Lerp(profile.ambient,lift))
     managedSet(Lighting,"OutdoorAmbient",baseOutdoor:Lerp(profile.outdoor,lift*.66))
-    managedSet(Lighting,"ColorShift_Top",profile.tint)
-    managedSet(Lighting,"ColorShift_Bottom",Color3.fromRGB(96,104,118))
+    -- Preserve authored global light shifts instead of stacking another tint.
+    restoreManaged(Lighting,"ColorShift_Top")
+    restoreManaged(Lighting,"ColorShift_Bottom")
     captureDynamicBaseline()
 
     getEffect("BloomEffect","XWM_Bloom")
@@ -1129,7 +1149,7 @@ local MaterialEngine={
         Plaster="matte",Salt="matte",Pebble="matte",
     },
 }
-function MaterialEngine.protectedSurface(part)
+function MaterialEngine.protectedSurface(part,allowClassicTexture)
     if part:GetAttribute("XWM_PreserveMaterial")==true then return true end
     if part.MaterialVariant~="" or part:FindFirstChildOfClass("SurfaceAppearance")
         or part:FindFirstChildOfClass("WrapLayer") then return true end
@@ -1139,6 +1159,8 @@ function MaterialEngine.protectedSurface(part)
         return MaterialEngine.service:GetBaseMaterialOverride(part.Material)
     end)
     if ok and type(variant)=="string" and variant~="" then return true end
+    -- Only allowlisted avatar parts may opt into classic texture reflectance.
+    if allowClassicTexture then return false end
     -- A texture can carry baked cloth, skin, face, lighting or other detail.
     -- Avoid artificial reflectance and glass overlays on those surfaces.
     if part:IsA("MeshPart") and part.TextureID~="" then return true end
@@ -1160,8 +1182,8 @@ function MaterialEngine.classicClothing(part,model)
     return (shirt~=nil and (torso or arm)) or (pants~=nil and (torso or leg))
         or (graphic~=nil and torso)
 end
-function MaterialEngine.classify(part,model,target)
-    if MaterialEngine.protectedSurface(part) then return "protected" end
+function MaterialEngine.classify(part,model,target,allowClassicTexture)
+    if MaterialEngine.protectedSurface(part,allowClassicTexture) then return "protected" end
     if target=="body" and model and MaterialEngine.classicClothing(part,model) then
         return "fabric"
     end
@@ -1188,16 +1210,20 @@ local function applyCharacterPart(part,model)
         restorePart(part)
         return
     end
-    -- Protection is unconditional, including when Smart Materials is off.
-    -- Never force Plastic/SmoothPlastic onto authored surfaces.
+    -- Keep face/head allowlist, PBR, layered clothes and original material.
     restoreManaged(part,"Material")
-    local class=MaterialEngine.classify(part,model,target)
+    local mode=S.glossMode
+    local class=MaterialEngine.classify(part,model,target,mode~="Natural")
+    if class=="protected" or class=="matte" then restorePart(part);return end
     local cap=MaterialEngine.cap(class)
-    if cap<=0 then restorePart(part);return end
-    if not S.smartMaterials and (class=="plastic" or class=="metal" or class=="polished") then
-        -- Optional stronger gloss for eligible hard surfaces only.
-        cap=math.max(cap,.24)
+    if mode=="Enhanced" then
+        local caps={fabric=.32,leather=.48,metal=.75,plastic=.60,body=.55,
+            corroded=.20,wood=.16,stone=.20,polished=.65}
+        cap=math.max(cap,caps[class] or 0)
+    elseif mode=="Legacy" then
+        cap=1
     end
+    if cap<=0 then restorePart(part);return end
     local originalReflectance=managedBase(part,"Reflectance")
     if originalReflectance==nil then restorePart(part);return end
     partOriginals[part]=true
@@ -1209,8 +1235,9 @@ local function applyCharacterPart(part,model)
     end
     -- Blend across the full slider range instead of instantly hitting a cap.
     -- Original reflectance is a floor; do not remove an author's own sheen.
-    local reflectance=if cap>originalReflectance
-        then originalReflectance+(cap-originalReflectance)*result else originalReflectance
+    local reflectance=if mode=="Legacy" then math.max(originalReflectance,result)
+        elseif cap>originalReflectance then originalReflectance+(cap-originalReflectance)*result
+        else originalReflectance
     managedSet(part,"Reflectance",reflectance)
 end
 local function applyCharacter(model)
@@ -1294,21 +1321,21 @@ function ReflectionEngine.face(part)
     return nil
 end
 function ReflectionEngine.filmValues(source,class)
-    local cap=ReflectionEngine.caps[class] or 0
-    local weight=ReflectionEngine.weights[class] or 0
+    local cap=if S.manualWet then .40 else ReflectionEngine.caps[class] or 0
+    local weight=if S.manualWet then 1 else ReflectionEngine.weights[class] or 0
     local strength=clamp(S.wetStrength,0,1)
     local balance=clamp(S.reflectionBalance,0,1)
     local value=select(3,source.Color:ToHSV())
     local daylight=clamp(math.sin((Lighting.ClockTime-6)*math.pi/12),0,1)
     local risk=clamp(.60*value+.40*daylight,0,1)
-    local restraint=1-.45*balance*risk
+    local restraint=if S.manualWet then 1 else 1-.45*balance*risk
     local reflectance=math.min(math.max(0,cap-source.Reflectance),S.overlayReflectance)*strength*weight*restraint
     -- Reflectance is independent of partial transparency in Roblox.
     -- Cap it separately; make the film nearly clear and source-colored.
-    local opacity=clamp((1-S.overlayTransparency)*strength*weight*restraint,0,.12)
+    local opacity=clamp((1-S.overlayTransparency)*strength*weight*restraint,0,if S.manualWet then .45 else .12)
     if opacity<.001 and reflectance<.001 then return 1,0,source.Color end
-    local transparency=clamp(1-math.max(opacity,.001),.88,.999)
-    local darkness=clamp(S.overlayDarkness*strength*weight,0,.07)
+    local transparency=clamp(1-math.max(opacity,.001),if S.manualWet then .55 else .88,.999)
+    local darkness=clamp(S.overlayDarkness*strength*weight,0,if S.manualWet then .35 else .07)
     local color=source.Color:Lerp(Color3.new(0,0,0),darkness)
     return transparency,reflectance,color
 end
@@ -1326,7 +1353,7 @@ local function wetCandidate(part)
     local class=MaterialEngine.classes[part.Material.Name]
     if not class or not ReflectionEngine.caps[class] then return false end
     if S.smartMaterials and class=="plastic" then return false end
-    if part.Reflectance>=ReflectionEngine.caps[class] then return false end
+    if part.Reflectance>=(if S.manualWet then .40 else ReflectionEngine.caps[class]) then return false end
     return ReflectionEngine.face(part)~=nil
 end
 local function updateLayer(source,layer)
@@ -1490,14 +1517,14 @@ function Performance.evaluate()
     if not S.adaptivePerformance then Performance.setTier(0)
     else
         local target=clamp(S.targetFPS,30,120)
-        local bad=fps<target*.86 or (slowRatio>.25 and fps<target*.98)
-        local good=fps>=target*.97 and slowRatio<.05
+        local bad=fps<target*.78 or (slowRatio>.40 and fps<target*.88)
+        local good=(fps>=target*.95 and slowRatio<.20) or fps>=target*1.08
         Performance.bad=if bad then Performance.bad+1 else 0
         Performance.good=if good then Performance.good+1 else 0
         local elapsed=os.clock()-Performance.lastChange
-        if Performance.bad>=2 and elapsed>=4 and Performance.tier<3 then
+        if Performance.bad>=3 and elapsed>=6 and Performance.tier<3 then
             Performance.setTier(Performance.tier+1)
-        elseif Performance.good>=5 and elapsed>=10 and Performance.tier>0 then
+        elseif Performance.good>=3 and elapsed>=6 and Performance.tier>0 then
             Performance.setTier(Performance.tier-1)
         end
     end
@@ -1533,7 +1560,7 @@ local function applyQuality(name)
     -- All quality presets start from one complete baseline. Session/UI
     -- preferences and user-selected time mode are kept unless overridden.
     local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
-        performanceMonitor=true,advancedUI=true,quality=true,mode=true}
+        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true}
     restoreParts()
     restoreLighting()
     clearLayers()
@@ -1623,7 +1650,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.6",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.6.1",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1796,6 +1823,9 @@ local function changed(kind)
     elseif kind=="performance" then
         Performance.bad=0;Performance.good=0;Performance.resetWindow()
         if not S.adaptivePerformance then Performance.setTier(0) end
+        if S.enabled and S.lightingEnabled then
+            Performance.applyBloom();CameraEngine.sync();AtmosphereEngine.update(false)
+        end
         if Performance.draw then Performance.draw() end
     elseif kind=="camera" then
         CameraEngine.sync()
@@ -1989,29 +2019,32 @@ slider(PresetUI.quick,"Brightness","brightness",.5,4,"lighting")
 
 local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
-toggle(a,"Smart Materials (kilau natural)","smartMaterials","materials")
+toggle(a,"Smart Map Materials","smartMaterials","materials")
+optionGrid(a,{"Natural","Enhanced","Legacy"},"glossMode",function(mode)
+    S.glossMode=mode;changed("char");status="Gloss mode: "..mode
+end,3)
 toggle(a,"Aksesori tubuh ikut mengilap","shinyAccessories","char")
 slider(a,"Character Gloss","charReflectance",0,1,"char")
 slider(a,"Gloss Boost","charGlossBias",0,1,"char")
 slider(a,"Accessory Boost","charAccessoryBoost",0,.6,"char")
 slider(a,"Specular Retention (global)","specularRetention",0,1,"lighting")
 rowButton(a,"Gloss Boost • Strong",function()
-    S.charGlossBias=.85
+    S.glossMode="Enhanced";S.charReflectance=.80;S.charGlossBias=.85
     S.specularRetention=1
     changed("char")
     changed("lighting")
     status="Gloss boost aktif";syncControls()
 end,Color3.fromRGB(60,88,124))
 rowButton(a,"Natural Material Profile",function()
-    S.smartMaterials=true
+    S.smartMaterials=true;S.glossMode="Natural"
     S.fabricSheen=.035;S.leatherSheen=.09;S.metalSheen=.30;S.plasticSheen=.11
     changed("materials")
     status="Material asli dipertahankan";syncControls()
 end)
-rowButton(a,"Enhanced Hard-Surface Gloss",function()
-    S.smartMaterials=false
+rowButton(a,"Legacy Character Gloss",function()
+    S.glossMode="Legacy";S.charReflectance=.45;S.charGlossBias=.45
     changed("materials")
-    status="Gloss tambahan hanya permukaan keras";syncControls()
+    status="Legacy gloss range aktif";syncControls()
 end,Color3.fromRGB(60,88,124))
 local materialSection=section(pages.characters,"ADVANCED MATERIAL & TEXTURE")
 slider(materialSection,"Fabric Sheen Cap","fabricSheen",0,.08,"char")
@@ -2026,6 +2059,7 @@ local b=section(pages.varnish,"ADVANCED REFLECTION ENGINE")
 toggle(b,"Aktifkan lapisan basah","varnishEnabled","wet")
 toggle(b,"Thin Wet Film (off = native only)","wetFilmEnabled","wet")
 slider(b,"Wet Strength","wetStrength",0,1,"wet")
+toggle(b,"Manual Wet Intensity","manualWet","wetValues")
 slider(b,"Reflection Balance","reflectionBalance",0,1,"wetValues")
 slider(b,"Native Environment Specular","envSpecular",0,1,"lighting")
 toggle(b,"Lantai dan jalan","applyToFloors","wet")
@@ -2043,7 +2077,7 @@ rowButton(b,"Native Reflections Only",function()
 end)
 rowButton(b,"Natural Wet Film",function()
     S.varnishEnabled=true;S.wetFilmEnabled=true
-    S.smartMaterials=true;S.wetStrength=.70;S.reflectionBalance=.80
+    S.smartMaterials=true;S.manualWet=false;S.wetStrength=.70;S.reflectionBalance=.80
     S.overlayReflectance=.045;S.overlayTransparency=.94
     S.overlayDarkness=.025;S.overlayExpand=.015
     S.applyToFloors=true;S.applyToWalls=false;S.applyToNamedObjects=false
@@ -2386,13 +2420,13 @@ rowButton(PresetUI.transfer,"Import & apply configuration",function()
     status="Konfigurasi berhasil diimpor";syncControls()
 end)
 PresetUI.categories={
-    {"Character & Materials",{"charEnabled","smartMaterials","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
-    {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
+    {"Character & Materials",{"charEnabled","smartMaterials","glossMode","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
+    {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
     {"Camera",{"dofEnabled","cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
-    {"Performance",{"adaptivePerformance","targetFPS","performanceMonitor"}},
+    {"Performance",{"adaptivePerformance","targetFPS","performanceMonitor","performanceScaleOptics"}},
 }
 PresetUI.resetSection=section(pages.system,"RESET BY CATEGORY")
 for _,category in ipairs(PresetUI.categories) do
@@ -2413,6 +2447,7 @@ for _,category in ipairs(PresetUI.categories) do
 end
 local performanceSection=section(pages.system,"ADAPTIVE PERFORMANCE ENGINE")
 toggle(performanceSection,"Adaptive Performance","adaptivePerformance","performance")
+toggle(performanceSection,"Scale Cinematic Effects","performanceScaleOptics","performance")
 toggle(performanceSection,"Performance Monitor","performanceMonitor","performance")
 slider(performanceSection,"Target FPS (match client limit)","targetFPS",30,120,"performance")
 Performance.label=make("TextLabel",performanceSection,{
@@ -2836,4 +2871,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.6] UI/UX & Preset Overhaul ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.6.1] Regression Recovery ready. Press F3 or V.")
