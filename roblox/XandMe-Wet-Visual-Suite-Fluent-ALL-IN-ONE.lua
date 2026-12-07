@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.7.1-rc.1 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.7.1-rc.2 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -1208,6 +1208,14 @@ function MaterialEngine.cap(class)
     if class=="polished" then return .15 end
     return 0
 end
+function MaterialEngine.glossValue(raw,bias,boost,cap,original,mode)
+    raw=clamp(raw,0,1)
+    local result=1-(1-raw)^1.6
+    result=clamp(result+result*(1-result)*clamp(bias,0,1),0,1)
+    result=clamp(result*(1+boost),0,1)
+    if mode=="Legacy" then return math.max(original,result) end
+    return if cap>original then original+(cap-original)*result else original
+end
 local function applyCharacterPart(part,model)
     if not Suite.Alive or not S.enabled or not S.charEnabled then restorePart(part);return end
     local target=glossTarget(part,model)
@@ -1232,17 +1240,8 @@ local function applyCharacterPart(part,model)
     local originalReflectance=managedBase(part,"Reflectance")
     if originalReflectance==nil then restorePart(part);return end
     partOriginals[part]=true
-    local raw=clamp(S.charReflectance,0,1)
-    local result=1-(1-raw)^1.6
-    result=clamp(result+result*(1-result)*clamp(S.charGlossBias,0,1),0,1)
-    if target=="accessory" then
-        result=clamp(result*(1+S.charAccessoryBoost),0,1)
-    end
-    -- Blend across the full slider range instead of instantly hitting a cap.
-    -- Original reflectance is a floor; do not remove an author's own sheen.
-    local reflectance=if mode=="Legacy" then math.max(originalReflectance,result)
-        elseif cap>originalReflectance then originalReflectance+(cap-originalReflectance)*result
-        else originalReflectance
+    local reflectance=MaterialEngine.glossValue(S.charReflectance,S.charGlossBias,
+        if target=="accessory" then S.charAccessoryBoost else 0,cap,originalReflectance,mode)
     managedSet(part,"Reflectance",reflectance)
 end
 local function applyCharacter(model)
@@ -1679,7 +1678,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.7.1-rc.1",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.7.1-rc.2",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -2517,6 +2516,153 @@ rowButton(performanceSection,"Reset Adaptive Quality",function()
     Performance.lastChange=os.clock();Performance.resetWindow()
     Performance.draw();status="Adaptive quality reset";syncControls()
 end)
+-- Phase 12: diagnostics read the current client state on demand.
+-- No player names, account IDs, positions, file paths or network calls.
+function Suite:GetVisualReport()
+    local report={Version="2.7.1-rc.2",Studio=RunService:IsStudio(),Enabled=S.enabled,
+        Preset=S.quality,GlossMode=S.glossMode,GlossRequested=S.charReflectance,
+        LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
+        OverlayCount=layerCount,OverlayBudget=Performance.budget(),
+        PerformanceTier=Performance.names[Performance.level()+1],
+        LastVisualError=Suite.LastVisualError and "A visual update reported an error; inspect local Output" or nil,
+        Character={Eligible=0,Excluded=0,Protected=0,Managed=0,VisibleReflectance=0,Classes={}}}
+    local char=LocalPlayer.Character
+    if char then
+        for _,part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                local target=glossTarget(part,char)
+                if not target or (target=="accessory" and not S.shinyAccessories) then
+                    report.Character.Excluded+=1
+                else
+                    local class=MaterialEngine.classify(part,char,target,S.glossMode~="Natural")
+                    report.Character.Classes[class]=(report.Character.Classes[class] or 0)+1
+                    if class=="protected" or class=="matte" then
+                        report.Character.Protected+=1
+                    else
+                        report.Character.Eligible+=1
+                        if part.Reflectance>.01 then report.Character.VisibleReflectance+=1 end
+                    end
+                    if partOriginals[part] then report.Character.Managed+=1 end
+                end
+            end
+        end
+    end
+    -- This indicates property values, not measured pixel reflections.
+    report.Performance=Suite.PerformanceDiagnostics
+    report.HasOwnBloom=findOwnedEffect("XWM_Bloom")~=nil
+    report.HasOwnDOF=findOwnedEffect("XWM_DOF")~=nil
+    return report
+end
+function Suite:RunStudioChecks()
+    if not RunService:IsStudio() then return nil,"Studio only" end
+    local results={Passed=0,Failed=0,Tests={}}
+    local fixtures={}
+    local function makeFixture(class,parent,name)
+        local obj=Instance.new(class)
+        fixtures[#fixtures+1]=obj
+        if name then obj.Name=name end
+        if parent then obj.Parent=parent end
+        return obj
+    end
+    local function check(name,fn)
+        local ok,err=pcall(fn)
+        results.Tests[#results.Tests+1]={Name=name,Passed=ok,Error=if ok then nil else tostring(err)}
+        if ok then results.Passed+=1 else results.Failed+=1 end
+    end
+    local function near(a,b) return math.abs(a-b)<.0001 end
+    local model=makeFixture("Model")
+    local torso=makeFixture("Part",model,"Torso")
+    local head=makeFixture("Part",model,"Head")
+    local r15=makeFixture("Part",model,"UpperTorso")
+    local root=makeFixture("Part",model,"HumanoidRootPart")
+    check("R6 and R15 body eligibility",function()
+        assert(glossTarget(torso,model)=="body")
+        assert(glossTarget(r15,model)=="body")
+    end)
+    check("Head and root exclusion",function()
+        assert(glossTarget(head,model)==nil)
+        assert(glossTarget(root,model)==nil)
+    end)
+    check("Explicit material opt-out",function()
+        torso:SetAttribute("XWM_PreserveMaterial",true)
+        assert(MaterialEngine.protectedSurface(torso,true))
+        torso:SetAttribute("XWM_PreserveMaterial",nil)
+    end)
+    check("PBR protection in Legacy mode",function()
+        local mesh=makeFixture("MeshPart",model,"LeftUpperArm")
+        makeFixture("SurfaceAppearance",mesh)
+        assert(MaterialEngine.protectedSurface(mesh,true))
+    end)
+    check("Legacy gloss endpoints",function()
+        assert(near(MaterialEngine.glossValue(0,.45,0,1,0,"Legacy"),0))
+        assert(near(MaterialEngine.glossValue(1,.45,0,1,0,"Legacy"),1))
+    end)
+    check("Enhanced gloss cap and monotonic response",function()
+        local last=0
+        for i=0,10 do
+            local value=MaterialEngine.glossValue(i/10,.45,0,.32,0,"Enhanced")
+            assert(value>=last and value<=.3201);last=value
+        end
+        assert(near(last,.32))
+    end)
+    check("Authored reflectance floor",function()
+        assert(near(MaterialEngine.glossValue(0,0,0,.1,.4,"Natural"),.4))
+    end)
+    check("Managed restore",function()
+        local part=makeFixture("Part")
+        part.Reflectance=.1
+        assert(managedSet(part,"Reflectance",.6))
+        assert(near(part.Reflectance,.6))
+        restoreManaged(part)
+        assert(near(part.Reflectance,.1))
+    end)
+    check("Restore preserves external edits",function()
+        local part=makeFixture("Part")
+        part.Reflectance=.1
+        assert(managedSet(part,"Reflectance",.6))
+        part.Reflectance=.25
+        restoreManaged(part)
+        assert(near(part.Reflectance,.25))
+    end)
+    check("Reject invalid configuration",function()
+        assert(PresetUI.validate({glossMode="Invalid"})==nil)
+        assert(PresetUI.validate({targetFPS=999})==nil)
+        assert(PresetUI.validate({charReflectance="1"})==nil)
+    end)
+    check("Accept valid partial configuration",function()
+        local clean=PresetUI.validate({glossMode="Legacy",charReflectance=1,targetFPS=60})
+        assert(clean and clean.glossMode=="Legacy" and clean.charReflectance==1)
+    end)
+    check("Overlay count within current budget",function()
+        assert(layerCount>=0 and layerCount<=Performance.budget())
+    end)
+    for i=#fixtures,1,-1 do
+        restoreManaged(fixtures[i])
+        fixtures[i]:Destroy()
+    end
+    return results
+end
+PresetUI.diagnostics=section(pages.system,"RUNTIME DIAGNOSTICS")
+PresetUI.reportBox=make("TextBox",PresetUI.diagnostics,{Size=UDim2.new(1,0,0,120),
+    BackgroundColor3=Color3.fromRGB(20,24,31),Text="Generate a visual report",
+    ClearTextOnFocus=false,MultiLine=true,TextWrapped=true,TextSize=11,
+    Font=Enum.Font.Code,TextColor3=fg,TextXAlignment=Enum.TextXAlignment.Left,
+    TextYAlignment=Enum.TextYAlignment.Top})
+corner(PresetUI.reportBox,6)
+rowButton(PresetUI.diagnostics,"Generate Visual Report",function()
+    local ok,encoded=pcall(function() return HttpService:JSONEncode(Suite:GetVisualReport()) end)
+    PresetUI.reportBox.Text=if ok then encoded else "Report unavailable; inspect Output"
+    status=if ok then "Diagnostic report ready" else "Diagnostic report failed"
+    syncControls()
+end)
+if RunService:IsStudio() then
+    rowButton(PresetUI.diagnostics,"Run Studio Self Tests",function()
+        local ok,results=pcall(function() return Suite:RunStudioChecks() end)
+        PresetUI.reportBox.Text=if ok then HttpService:JSONEncode(results) else tostring(results)
+        status=if ok then ("Studio checks: "..results.Passed.." passed / "..results.Failed.." failed") else "Studio checks failed"
+        syncControls()
+    end)
+end
 local d=section(pages.system,"SYSTEM")
 toggle(d,"Aktifkan suite","enabled","system")
 toggle(d,"Objek baru otomatis","autoApply","system")
@@ -2922,4 +3068,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.7.1-rc.1] Release Candidate ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.7.1-rc.2] Release Candidate ready. Press F3 or V.")
