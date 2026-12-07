@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.2 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.3 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -41,6 +41,7 @@ local S={
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
     wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
+    adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
@@ -74,6 +75,7 @@ local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
         fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
         wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
+        adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
         autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
         naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
         dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
@@ -151,6 +153,7 @@ local SAVE_FIELDS={
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
     "wetFilmEnabled","wetStrength","reflectionBalance",
+    "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
@@ -170,6 +173,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    atmosphereAdaptStrength={0,1},distanceDetail={0,1},nightAtmosphere={0,1},atmosphereSmoothness={0,1},
     wetStrength={0,1},reflectionBalance={0,1},
     fabricSheen={0,.08},leatherSheen={0,.18},metalSheen={0,.45},plasticSheen={0,.20},
     adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
@@ -629,6 +633,113 @@ local function updateDynamicLighting()
         Exposure=safeGet(Lighting,"ExposureCompensation"),YieldedProperties=blockedCount,
     }
 end
+-- Phase 06: native atmospheric approximation, not volumetric light transport.
+-- Only the existing atmosphere and suite-owned effects are used.
+local AtmosphereEngine={states={},lastTick=nil}
+function AtmosphereEngine.reset()
+    table.clear(AtmosphereEngine.states)
+    AtmosphereEngine.lastTick=nil
+    Suite.AtmosphereDiagnostics=nil
+end
+function AtmosphereEngine.bind(obj,kind,owned)
+    if not obj then return end
+    local state={kind=kind,owned=owned,last={},blocked={},base={}}
+    local keys=if kind=="fog" then {"Density","Haze","Glare","Offset","Color","Decay"}
+        else {"Intensity","Spread"}
+    for _,key in ipairs(keys) do
+        state.base[key]=managedBase(obj,key)
+        state.last[key]=safeGet(obj,key)
+    end
+    AtmosphereEngine.states[obj]=state
+end
+function AtmosphereEngine.conditions()
+    local clock=Lighting.ClockTime
+    local sunHeight=math.sin((clock-6)*math.pi/12)
+    local ok,dir=pcall(function() return Lighting:GetSunDirection() end)
+    if ok then sunHeight=clamp(dir.Y,-1,1) end
+    local day=clamp(sunHeight*2,0,1)
+    local twilight=clamp(1-math.abs(sunHeight)/.30,0,1)
+    local night=clamp(-sunHeight*3,0,1)
+    local coverage=lightState.coverage or 0
+    return day,twilight,night,coverage
+end
+function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
+    local a=if S.adaptiveAtmosphere then clamp(S.atmosphereAdaptStrength,0,1) else 0
+    local detail=clamp(S.distanceDetail,0,1)
+    local nightTone=clamp(S.nightAtmosphere,0,1)
+    if state.kind=="rays" then
+        local modeStrength=if S.mode=="Golden Hour" or S.mode=="Sunset"
+            then 1.14 elseif S.mode=="Realistic" then .82 else 1
+        local solar=clamp(day+.30*twilight*(1-night),0,1)
+        local visibility=(1-a)+a*solar*(1-.55*coverage)
+        return {Intensity=clamp(.78*(S.sunRaysIntensity^1.18)*modeStrength
+            *(1-.18*S.highlightProtection)*visibility,0,.82),
+            Spread=clamp(S.sunRaysSpread*(1-.18*a*coverage),0,1)}
+    end
+    local multiplier=FOG_MODE_MULTIPLIER[S.mode] or 1
+    local distanceFactor=1.42-.78*S.fogDistance
+    -- Keep the extra suite fog restrained in covered areas and at night.
+    local density=clamp(S.atmosphereDensity*multiplier*distanceFactor
+        *(1+a*(.08*twilight-.24*coverage-.14*night*nightTone)),0,.7)
+    local haze=clamp(S.atmosphereHaze*multiplier*(1.25-.40*S.fogDistance)
+        *(1+a*(.14*twilight-.32*coverage-.18*night*nightTone)),0,5)
+    density=math.min(density,.70-.46*detail)
+    haze=math.min(haze,5-3.75*detail)
+    -- Never lower fog density or haze authored by the experience itself.
+    if not state.owned then
+        density=math.max(density,state.base.Density or 0)
+        haze=math.max(haze,state.base.Haze or 0)
+    end
+    local baseColor=if state.owned then Color3.fromRGB(180,199,220)
+        else state.base.Color or Color3.fromRGB(180,199,220)
+    local baseDecay=if state.owned then Color3.fromRGB(111,124,143)
+        else state.base.Decay or Color3.fromRGB(111,124,143)
+    local neutral=Color3.fromRGB(171,193,211):Lerp(Color3.fromRGB(130,151,189),night*nightTone)
+    neutral=neutral:Lerp(Color3.fromRGB(215,177,148),.30*twilight*(1-night))
+    local color=baseColor:Lerp(neutral,clamp(.18*S.fogTint+.22*a*S.fogTint,0,1))
+    color=color:Lerp(profile.tint,.10*S.fogTint)
+    local decay=baseDecay:Lerp(Color3.fromRGB(103,117,139):Lerp(
+        Color3.fromRGB(74,88,120),night*nightTone),.36*S.fogTint*a)
+    local glow=if S.sunRaysEnabled then .34*S.sunlightGlow else 0
+    local glare=clamp((S.atmosphereGlare+glow)*((1-a)+a*clamp(day+.45*twilight,0,1))
+        *(1-.45*a*coverage),0,1)
+    return {Density=density,Haze=haze,Glare=glare,Offset=clamp(S.atmosphereOffset,-.35,.65),
+        Color=color,Decay=decay}
+end
+function AtmosphereEngine.update(force)
+    if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
+    local now=os.clock()
+    local dt=if AtmosphereEngine.lastTick then clamp(now-AtmosphereEngine.lastTick,.01,1) else .5
+    AtmosphereEngine.lastTick=now
+    local tau=.35+2.15*clamp(S.atmosphereSmoothness,0,1)
+    local alpha=if force then 1 else 1-math.exp(-dt/tau)
+    local day,twilight,night,coverage=AtmosphereEngine.conditions()
+    local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
+    for obj,state in pairs(AtmosphereEngine.states) do
+        if obj.Parent~=Lighting then
+            AtmosphereEngine.states[obj]=nil
+        else
+            local targets=AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
+            for key,target in pairs(targets) do
+                local current=safeGet(obj,key)
+                -- Yield when another controller changes a property. Never
+                -- continually fight authored weather or lighting scripts.
+                if current~=state.last[key] then state.blocked[key]=true end
+                if current~=nil and not state.blocked[key] then
+                    local value=if typeof(target)=="Color3" then current:Lerp(target,alpha)
+                        else current+(target-current)*alpha
+                    local changed=if typeof(target)=="Color3" then
+                        math.max(math.abs(value.R-current.R),math.abs(value.G-current.G),
+                            math.abs(value.B-current.B))>.0001
+                        else math.abs(value-current)>.0001
+                    if changed and managedSet(obj,key,value) then state.last[key]=safeGet(obj,key) end
+                end
+            end
+        end
+    end
+    Suite.AtmosphereDiagnostics={Daylight=day,Twilight=twilight,Night=night,
+        RoofCoverage=coverage,DistanceDetail=S.distanceDetail}
+end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
@@ -718,26 +829,7 @@ local function applyLighting()
         destroyOwnedEffect("XWM_Atmosphere")
         at=nil
     end
-    if at then
-        if S.fogEnabled then
-            local multiplier=FOG_MODE_MULTIPLIER[S.mode] or 1
-            -- The distance slider is approximate for Atmosphere: more to the
-            -- right means visibility travels farther, not a literal FogEnd.
-            local distanceFactor=1.42-.78*S.fogDistance
-            managedSet(at,"Density",clamp(S.atmosphereDensity*multiplier*distanceFactor,0,.7))
-            managedSet(at,"Haze",clamp(S.atmosphereHaze*multiplier*(1.25-.40*S.fogDistance),0,5))
-            managedSet(at,"Offset",S.atmosphereOffset)
-            managedSet(at,"Glare",clamp(S.atmosphereGlare+
-                (if S.sunRaysEnabled then .34*S.sunlightGlow else 0),0,1))
-            -- Tint stays near the original map palette so distant objects
-            -- remain readable instead of being washed into bright white.
-            local baseColor=managedBase(at,"Color") or Color3.fromRGB(180,199,220)
-            local baseDecay=managedBase(at,"Decay") or Color3.fromRGB(111,124,143)
-            local fogColor=baseColor:Lerp(Color3.fromRGB(171,193,211),.33)
-            managedSet(at,"Color",fogColor:Lerp(profile.tint,.16*S.fogTint))
-            managedSet(at,"Decay",baseDecay:Lerp(Color3.fromRGB(103,117,139),.36*S.fogTint))
-        end
-    end
+    -- Phase 06 binds atmosphere after resolving effect ownership.
     -- Sun rays are directional light scattering around the sun;
     -- they are not true per-lamp volumetric beams.
     local rays=findSceneEffect("SunRaysEffect","XWM_SunRays")
@@ -753,18 +845,12 @@ local function applyLighting()
         destroyOwnedEffect("XWM_SunRays")
         rays=nil
     end
-    -- Sun rays are independently switchable from fog. The occlusion effect
-    -- appears when the sun is in/near the camera view and geometry blocks it.
-    -- It does not create rays from lamps or real volumetric fog shafts.
-    if rays then
-        managedSet(rays,"Enabled",true)
-        local shaft=S.sunRaysIntensity
-        local modeStrength=if S.mode=="Golden Hour" or S.mode=="Sunset"
-            then 1.14 elseif S.mode=="Realistic" then .82 else 1
-        managedSet(rays,"Intensity",clamp(.78*(shaft^1.18)*modeStrength
-            *(1-.18*protection),0,.82))
-        managedSet(rays,"Spread",clamp(S.sunRaysSpread,0,1))
-    end
+    -- Sun rays are native screen-space sun halos, not local volumetric beams.
+    if rays then managedSet(rays,"Enabled",true) end
+    AtmosphereEngine.reset()
+    AtmosphereEngine.bind(at,"fog",at~=nil and at==findOwnedEffect("XWM_Atmosphere"))
+    AtmosphereEngine.bind(rays,"rays",rays~=nil and rays==findOwnedEffect("XWM_SunRays"))
+    AtmosphereEngine.update(true)
 
     managedSet(Terrain,"WaterReflectance",S.terrainWaterReflectance)
     managedSet(Terrain,"WaterTransparency",S.terrainWaterTransparency)
@@ -772,6 +858,7 @@ local function applyLighting()
     managedSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
 end
 local function restoreLighting()
+    AtmosphereEngine.reset()
     resetColorGrade()
     resetDynamicLighting()
     restoreManaged(Lighting)
@@ -1248,7 +1335,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.2",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.3",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1718,7 +1805,12 @@ rowButton(focusSection,"Reset DOF",function()
     changed("lighting")
     status="DOF kembali ke default";syncControls()
 end)
-local fogSection=section(pages.fog,"CINEMATIC ATMOSPHERE")
+local fogSection=section(pages.fog,"ATMOSPHERE & ENVIRONMENT ENGINE")
+toggle(fogSection,"Adaptive Atmosphere","adaptiveAtmosphere","fog")
+slider(fogSection,"Atmosphere Adapt Strength","atmosphereAdaptStrength",0,1,"fog")
+slider(fogSection,"Distance Detail Protection","distanceDetail",0,1,"fog")
+slider(fogSection,"Night Atmosphere","nightAtmosphere",0,1,"fog")
+slider(fogSection,"Atmosphere Smoothness","atmosphereSmoothness",0,1,"fog")
 toggle(fogSection,"Aktifkan kabut atmosfer","fogEnabled","fog")
 slider(fogSection,"Fog Density","atmosphereDensity",0,.6,"fog")
 slider(fogSection,"Fog Haze","atmosphereHaze",0,3.5,"fog")
@@ -1726,6 +1818,21 @@ slider(fogSection,"Fog Glare","atmosphereGlare",0,1,"fog")
 slider(fogSection,"Fog Offset","atmosphereOffset",-.35,.65,"fog")
 slider(fogSection,"Jarak kabut (perkiraan)","fogDistance",0,1,"fog")
 slider(fogSection,"Fog Color Tint","fogTint",0,1,"fog")
+rowButton(fogSection,"Natural Distance Haze",function()
+    S.fogEnabled=true;S.adaptiveAtmosphere=true
+    S.atmosphereDensity=.19;S.atmosphereHaze=.65;S.atmosphereGlare=.035
+    S.atmosphereOffset=.04;S.fogDistance=.65;S.fogTint=.45
+    S.distanceDetail=.85;S.atmosphereAdaptStrength=.65
+    changed("fog")
+    status="Natural distance haze aktif";syncControls()
+end)
+rowButton(fogSection,"Natural Night Atmosphere",function()
+    S.fogEnabled=true;S.adaptiveAtmosphere=true;S.mode="Night"
+    S.atmosphereDensity=.20;S.atmosphereHaze=.70;S.atmosphereGlare=.025
+    S.nightAtmosphere=.75;S.distanceDetail=.75;S.fogDistance=.62
+    changed("fog")
+    status="Night atmosphere aktif";syncControls()
+end)
 local raySection=section(pages.fog,"SUNLIGHT SCATTERING")
 toggle(raySection,"Sun Rays / God Rays","sunRaysEnabled","fog")
 slider(raySection,"Light Shafts • kuat","sunRaysIntensity",0,1,"fog")
@@ -2190,6 +2297,10 @@ task.spawn(function()
             if not ok then Suite.LastVisualError=tostring(err) end
         end
         if Suite.Alive and S.enabled and S.lightingEnabled then
+            if S.adaptiveAtmosphere then
+                local ok,err=pcall(AtmosphereEngine.update,false)
+                if not ok then Suite.LastVisualError=tostring(err) end
+            end
             local color=findOwnedEffect("XWM_Color")
             if color and color:IsA("ColorCorrectionEffect") and color.Enabled then
                 local ok,err=pcall(queueColorGrade,color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto)
@@ -2237,4 +2348,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.2] Advanced Reflection Engine ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.3] Atmosphere & Environmental Engine ready. Press F3 or V.")
