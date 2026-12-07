@@ -1,0 +1,11 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {parseArgs,buildFilters} from "./enhance.mjs";
+test("default profile and scale",()=>{const p=parseArgs(["image","in.png","out.png"]);assert.equal(p.scale,2);assert.equal(p.preset,"natural");assert.equal(p.ai,null)});
+test("reject identical input/output",()=>assert.throws(()=>parseArgs(["video","same.mp4","same.mp4"])));
+test("require bounded AI video preview",()=>assert.throws(()=>parseArgs(["video","in.mp4","out.mp4","--ai","model.exe"])));
+test("accept bounded AI preview",()=>{const p=parseArgs(["video","in.mp4","out.mp4","--ai","model.exe","--seconds","10","--fps","60"]);assert.equal(p.seconds,10);assert.equal(p.fps,60)});
+test("reject bad scale and unknown flags",()=>{assert.throws(()=>parseArgs(["image","in.png","out.png","--scale","9"]));assert.throws(()=>parseArgs(["image","in.png","out.png","--invalid","1"]))});
+test("reject invalid output extensions",()=>assert.throws(()=>parseArgs(["image","in.jpg","out.exe"])));
+test("compose interpolation and resize",()=>{const o=parseArgs(["video","in.mp4","out.mp4","--fps","60"]);const f=buildFilters(o,{video:true});assert.match(f,/minterpolate=fps=60/);assert.match(f,/scale=iw\*2:ih\*2/)});
+test("general AI x4 output is resized to requested scale",()=>{const o=parseArgs(["image","in.png","out.png","--ai","model.exe"]);assert.match(buildFilters(o,{aiInput:true}),/scale=iw\*2\/4/)});
