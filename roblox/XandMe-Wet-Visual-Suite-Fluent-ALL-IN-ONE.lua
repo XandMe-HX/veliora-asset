@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.6.1 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.7.1-rc.1 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -282,6 +282,8 @@ function PresetUI.decode(raw)
 end
 local function applySnapshot(data)
     if type(data)~="table" then return false end
+    for _,key in ipairs(SAVE_FIELDS) do S[key]=PresetUI.defaults[key] end
+    S.charMaterial=Enum.Material.SmoothPlastic
     for _,key in ipairs(SAVE_FIELDS)do
         local value=data[key]
         local current=S[key]
@@ -306,6 +308,7 @@ local function applySnapshot(data)
     elseif data.charMaterial=="SmoothPlastic" then
         S.charMaterial=Enum.Material.SmoothPlastic
     end
+    if S.quality=="Off" then S.enabled=false end
     return true
 end
 local function importSaved(container)
@@ -328,7 +331,9 @@ local function importSaved(container)
         end
     end
     local current=tonumber(container.selectedSlot)
-    if current then selectedSlot=math.clamp(math.floor(current),1,PresetUI.slotCount)end
+    if current and current==current and math.abs(current)<math.huge then
+        selectedSlot=math.clamp(math.floor(current),1,PresetUI.slotCount)
+    end
     if container.autoLoad~=false then
         local active=savedSlots[tostring(selectedSlot)]
         if active then applySnapshot(active.data);selectedName=active.name end
@@ -337,9 +342,9 @@ end
 local dataRead=false
 if diskSaveAvailable then
     local ok,content=pcall(fileRead,FILE_PATH)
-    if ok and type(content)=="string" then
+    if ok and type(content)=="string" and #content<=262144 then
         local good,decoded=pcall(function()return HttpService:JSONDecode(content)end)
-        if good then importSaved(decoded);dataRead=true end
+        if good and type(decoded)=="table" then importSaved(decoded);dataRead=true end
     end
 end
 if not dataRead then
@@ -1269,6 +1274,24 @@ local function refreshKnownCharacters()
         else trackedCharacters[model]=nil end
     end
 end
+function MaterialEngine.revalidate()
+    local batch={}
+    for part in pairs(partOriginals) do batch[#batch+1]=part end
+    for index,part in ipairs(batch) do
+        if not Suite.Alive or not S.enabled or not S.charEnabled then return end
+        if partOriginals[part] then
+            local ok,err=pcall(function()
+                local model=if part:IsDescendantOf(Workspace) then characterAncestor(part) else nil
+                if not model then restorePart(part)
+                else
+                    applyCharacterPart(part,model)
+                end
+            end)
+            if not ok then Suite.LastVisualError=tostring(err) end
+        end
+        if index%48==0 then task.wait() end
+    end
+end
 local function restoreCharacterOnly()
     restoreParts()
     -- Only character entries are recorded in partOriginals.
@@ -1551,6 +1574,10 @@ local function applyQuality(name)
     S.quality=name
     if preset.off then
         S.enabled=false
+        Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
+        Performance.lastFPS=nil;Performance.lastMs=nil;Performance.memory=nil;Performance.slowRatio=0
+        Suite.PerformanceDiagnostics=nil
+        if Performance.draw then Performance.draw() end
         clearLayers()
         restoreCharacterOnly()
         restoreLighting()
@@ -1587,6 +1614,7 @@ local function loadSelectedSlot()
     local slot=savedSlots[tostring(selectedSlot)]
     if not slot then status="Slot "..selectedSlot.." masih kosong";return end
     applySnapshot(slot.data)
+    Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
     selectedName=slot.name
     clearLayers()
     restoreParts()
@@ -1600,6 +1628,7 @@ local function restoreAll()
     S.enabled=false
     Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
     Suite.PerformanceDiagnostics=nil
+    Performance.lastFPS=nil;Performance.lastMs=nil;Performance.memory=nil;Performance.slowRatio=0
     if Performance.draw then Performance.draw() end
     clearLayers()
     restoreCharacterOnly()
@@ -1650,7 +1679,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.6.1",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.7.1-rc.1",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1804,6 +1833,7 @@ local function syncControls()
     for _,func in ipairs(redraw)do func()end
     if PresetUI.switch.Text~=(if S.advancedUI then "Advanced" else "Basic") then showTab(S.selectedTab) end
     statusLabel.Text=string.format("%s  |  %s · %s",status,S.quality,S.mode)
+    if Performance.draw then Performance.draw() end
 end
 local function changed(kind)
     if kind=="camera" or kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
@@ -1819,7 +1849,9 @@ local function changed(kind)
         if not S.varnishEnabled or not S.wetFilmEnabled then clearLayers()
         else refreshLayers();task.spawn(scanWet)end
     elseif kind=="wetValues" then
-        refreshLayers()
+        if S.enabled and S.varnishEnabled and S.wetFilmEnabled then
+            Performance.trim();refreshLayers();task.spawn(scanWet)
+        else clearLayers() end
     elseif kind=="performance" then
         Performance.bad=0;Performance.good=0;Performance.resetWindow()
         if not S.adaptivePerformance then Performance.setTier(0) end
@@ -1941,13 +1973,18 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         if not numeric:IsFocused() then numeric.Text=string.format("%.3f",val) end
     end
     redraw[#redraw+1]=draw
-    local function setX(x)
+    local lastApply=-math.huge
+    local function setX(x,commit)
         local width=trackFrame.AbsoluteSize.X
         if width<=0 then return end
         local alpha=clamp((x-trackFrame.AbsolutePosition.X)/width,0,1)
         S[key]=minValue+(maxValue-minValue)*alpha
         draw()
-        changed(kind)
+        local now=os.clock()
+        -- Heavy edits apply on release; optical/color preview is throttled.
+        if commit or ((kind=="color" or kind=="camera") and now-lastApply>=.12) then
+            lastApply=now;changed(kind)
+        end
     end
     track(numeric.FocusLost:Connect(function()
         local value=tonumber(numeric.Text)
@@ -1963,7 +2000,7 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         local typ=input.UserInputType
         if typ==Enum.UserInputType.Touch or typ==Enum.UserInputType.MouseButton1 then
             activeSlider={input=input,touch=typ==Enum.UserInputType.Touch,
-                callback=setX,page=pages[S.selectedTab]}
+                callback=setX,page=pages[S.selectedTab],commit=function() changed(kind) end}
             if activeSlider.page then activeSlider.page.ScrollingEnabled=false end
             setX(input.Position.X)
         end
@@ -2210,13 +2247,14 @@ function CameraEngine.drawGuide()
     local camera=Workspace.CurrentCamera
     local visible=Suite.Alive and S.enabled and S.lightingEnabled and S.cameraGuides
         and profile~=nil and camera~=nil and not S.menuOpen
-    guide.Visible=visible
+    if guide.Visible~=visible then guide.Visible=visible end
     if not visible then return end
     local vp=camera.ViewportSize
     if vp.X<=0 or vp.Y<=0 then return end
     local aspect=if profile=="Portrait" then 4/5 else 2.39
     local width=math.min(vp.X*.85,vp.Y*.80*aspect)
-    guide.Size=UDim2.fromOffset(width,width/aspect)
+    local size=UDim2.fromOffset(width,width/aspect)
+    if guide.Size~=size then guide.Size=size end
 end
 local fogSection=section(pages.fog,"ATMOSPHERE & ENVIRONMENT ENGINE")
 toggle(fogSection,"Adaptive Atmosphere","adaptiveAtmosphere","fog")
@@ -2414,6 +2452,7 @@ rowButton(PresetUI.transfer,"Import & apply configuration",function()
     restoreParts();clearLayers();restoreLighting()
     Performance.tier=0
     applySnapshot(data)
+    if data.quality==nil then S.quality=if S.enabled then "Custom" else "Off" end
     if S.quality=="Off" then S.enabled=false end
     if S.enabled then fullApply() else restoreAll() end
     showTab(S.selectedTab)
@@ -2570,7 +2609,7 @@ end))
 track(UIS.InputEnded:Connect(function(input)
     if activeSlider and ((activeSlider.touch and input==activeSlider.input)
         or (not activeSlider.touch and input.UserInputType==Enum.UserInputType.MouseButton1))then
-        activeSlider.callback(input.Position.X)
+        activeSlider.callback(input.Position.X,true)
         if activeSlider.page then activeSlider.page.ScrollingEnabled=true end
         activeSlider=nil
     end
@@ -2587,6 +2626,14 @@ track(UIS.InputEnded:Connect(function(input)
         (not panelDrag.touch and input.UserInputType==Enum.UserInputType.MouseButton1))then
         panelDrag=nil
     end
+end))
+track(UIS.WindowFocusReleased:Connect(function()
+    if activeSlider then
+        local drag=activeSlider;activeSlider=nil
+        if drag.page then drag.page.ScrollingEnabled=true end
+        drag.commit()
+    end
+    launcherDrag=nil;panelDrag=nil
 end))
 track(UIS.InputBegan:Connect(function(input,processed)
     if not processed and input.KeyCode==Enum.KeyCode.F3 then
@@ -2844,6 +2891,10 @@ task.spawn(function()
             local ok,err=pcall(ReflectionEngine.maintain)
             if not ok then Suite.LastVisualError=tostring(err) end
         end
+        if Suite.Alive and S.enabled and S.charEnabled and next(partOriginals) then
+            local ok,err=pcall(MaterialEngine.revalidate)
+            if not ok then Suite.LastVisualError=tostring(err) end
+        end
     end
 end)
 
@@ -2871,4 +2922,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.6.1] Regression Recovery ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.7.1-rc.1] Release Candidate ready. Press F3 or V.")
