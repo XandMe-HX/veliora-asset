@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.8 | Adaptive Realism
+-- XandMe Wet Visual Suite v1.8.1 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -26,12 +26,11 @@ local partOriginals=setmetatable({},{__mode="k"})
 local trackedCharacters=setmetatable({},{__mode="k"})
 local layers={}
 local ownedEffects={}
-local lightingOriginal={}
-local terrainOriginal={}
+local managedOriginals=setmetatable({},{__mode="k"})
 local oldAtmosphere=nil
-local atmosphereOriginal=nil
 local previousSunRays=nil
-local sunRaysOriginal=nil
+local layerCount=0
+local wetGeneration=0
 local wetRoot=Instance.new("Folder")
 wetRoot.Name="XWM_WetLayers_"..tostring(LocalPlayer.UserId)
 wetRoot.Parent=Workspace
@@ -279,27 +278,63 @@ end
 local function safeSet(obj,key,value)
     return pcall(function() obj[key]=value end)
 end
-local function rememberPart(part)
-    if not partOriginals[part] then
-        partOriginals[part]={Material=part.Material,Reflectance=part.Reflectance}
+-- Record only properties actually changed by this suite. If the experience
+-- changes a property later, its new value becomes the baseline on next write.
+local function managedBase(obj,key)
+    local current=safeGet(obj,key)
+    local record=managedOriginals[obj]
+    local entry=record and record[key]
+    if entry and current==entry.last then return entry.original end
+    return current
+end
+local function managedSet(obj,key,value)
+    local current=safeGet(obj,key)
+    if current==nil then return false end
+    local record=managedOriginals[obj]
+    local entry=record and record[key]
+    local original=current
+    if entry and current==entry.last then original=entry.original end
+    if current==value then
+        if entry and current~=entry.last then record[key]=nil end
+        return true
     end
+    if not safeSet(obj,key,value) then return false end
+    local actual=safeGet(obj,key)
+    if actual==nil then return false end
+    if not record then record={};managedOriginals[obj]=record end
+    record[key]={original=original,last=actual}
+    return true
+end
+local function restoreManaged(obj,onlyKey)
+    local record=managedOriginals[obj]
+    if not record then return end
+    for key,entry in pairs(record) do
+        if onlyKey==nil or key==onlyKey then
+            local current=safeGet(obj,key)
+            if current==entry.last then safeSet(obj,key,entry.original) end
+            record[key]=nil
+        end
+    end
+    if next(record)==nil then managedOriginals[obj]=nil end
+end
+local function restorePart(part)
+    restoreManaged(part)
+    partOriginals[part]=nil
 end
 local function restoreParts()
-    for part,original in pairs(partOriginals) do
-        if part and part.Parent then
-            safeSet(part,"Material",original.Material)
-            safeSet(part,"Reflectance",original.Reflectance)
-        end
-        partOriginals[part]=nil
-    end
+    for part in pairs(partOriginals) do restorePart(part) end
 end
 local function dropLayer(part)
     local layer=layers[part]
+    if not layer then return end
     layers[part]=nil
-    if layer then pcall(function()layer:Destroy()end) end
+    layerCount=math.max(0,layerCount-1)
+    pcall(function()layer:Destroy()end)
 end
 local function clearLayers()
+    wetGeneration+=1
     for part in pairs(layers) do dropLayer(part) end
+    layerCount=0
 end
 local function ensureWetRoot()
     if wetRoot.Parent==Workspace then return end
@@ -311,31 +346,45 @@ local function ensureWetRoot()
     wetRoot.Name="XWM_WetLayers_"..tostring(LocalPlayer.UserId)
     wetRoot.Parent=Workspace
 end
-local function saveProps(obj,props,target)
-    for _,key in ipairs(props) do
-        if target[key]==nil then target[key]=safeGet(obj,key) end
+local Terrain=Workspace.Terrain
+-- Identity-based ownership: never destroy or reuse another script's effect
+-- just because its name happens to match our own.
+local function findOwnedEffect(name)
+    local obj=ownedEffects[name]
+    if obj and obj.Parent==Lighting then return obj end
+    if obj then
+        ownedEffects[name]=nil
+        managedOriginals[obj]=nil
+        pcall(function()obj:Destroy()end)
+    end
+    return nil
+end
+local function destroyOwnedEffect(name)
+    local obj=ownedEffects[name]
+    ownedEffects[name]=nil
+    if obj then
+        managedOriginals[obj]=nil
+        pcall(function()obj:Destroy()end)
     end
 end
-
-saveProps(Lighting,{"ClockTime","Brightness","EnvironmentDiffuseScale","EnvironmentSpecularScale",
-    "ExposureCompensation","GlobalShadows","ShadowSoftness",
-    "Ambient","OutdoorAmbient","ColorShift_Top","ColorShift_Bottom"},lightingOriginal)
-local Terrain=Workspace.Terrain
-saveProps(Terrain,{"WaterReflectance","WaterTransparency",
-    "WaterWaveSize","WaterWaveSpeed"},terrainOriginal)
-
-local function restoreProps(obj,record)
-    for key,value in pairs(record)do safeSet(obj,key,value)end
-end
 local function getEffect(className,name)
-    local found=Lighting:FindFirstChild(name)
-    if found and found.ClassName==className then return found end
-    if found then found:Destroy() end
-    local obj=Instance.new(className)
+    local obj=findOwnedEffect(name)
+    if obj then return obj end
+    obj=Instance.new(className)
     obj.Name=name
+    ownedEffects[name]=obj
     obj.Parent=Lighting
-    ownedEffects[#ownedEffects+1]=obj
     return obj
+end
+local function findSceneEffect(className,name)
+    local owned=findOwnedEffect(name)
+    for _,obj in ipairs(Lighting:GetChildren()) do
+        if obj:IsA(className) and obj~=owned then
+            if owned then destroyOwnedEffect(name) end
+            return obj
+        end
+    end
+    return owned
 end
 
 local FOG_MODE_MULTIPLIER={
@@ -371,31 +420,31 @@ end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
-    if profile.clock~=nil then safeSet(Lighting,"ClockTime",profile.clock) end
+    if profile.clock~=nil then managedSet(Lighting,"ClockTime",profile.clock) end
     -- Gentle tone mapping of existing game lighting:
     -- highlight protection reduces overexposure; shadow lift raises ambient
     -- only, leaving unlit places darker than sunlit ones.
     local protection=S.highlightProtection
     local brightness=clamp(S.brightness-.36*protection,.5,4)
     local exposure=clamp(S.exposure+profile.exposure-.20*protection,-.55,.45)
-    safeSet(Lighting,"Brightness",brightness)
-    safeSet(Lighting,"EnvironmentDiffuseScale",S.envDiffuse)
+    managedSet(Lighting,"Brightness",brightness)
+    managedSet(Lighting,"EnvironmentDiffuseScale",S.envDiffuse)
     -- Reduce environmental highlight strength without changing materials or maps.
     -- This is an approximation, not a specular anti-aliasing filter.
     local soft=S.highlightSoftness
     -- Global environment specular only; no new illumination or local light sources.
     local retention=clamp(S.specularRetention,0,1)
-    safeSet(Lighting,"EnvironmentSpecularScale",clamp(S.envSpecular*(1-.35*soft*(1-retention)),0,1))
-    safeSet(Lighting,"ExposureCompensation",exposure)
-    safeSet(Lighting,"GlobalShadows",true)
-    safeSet(Lighting,"ShadowSoftness",S.shadowSoftness)
-    local baseAmbient=lightingOriginal.Ambient or Color3.fromRGB(75,75,75)
-    local baseOutdoor=lightingOriginal.OutdoorAmbient or Color3.fromRGB(110,110,110)
+    managedSet(Lighting,"EnvironmentSpecularScale",clamp(S.envSpecular*(1-.35*soft*(1-retention)),0,1))
+    managedSet(Lighting,"ExposureCompensation",exposure)
+    managedSet(Lighting,"GlobalShadows",true)
+    managedSet(Lighting,"ShadowSoftness",S.shadowSoftness)
+    local baseAmbient=managedBase(Lighting,"Ambient") or Color3.fromRGB(75,75,75)
+    local baseOutdoor=managedBase(Lighting,"OutdoorAmbient") or Color3.fromRGB(110,110,110)
     local lift=clamp(.12+.72*S.shadowLift,0,.84)
-    safeSet(Lighting,"Ambient",baseAmbient:Lerp(profile.ambient,lift))
-    safeSet(Lighting,"OutdoorAmbient",baseOutdoor:Lerp(profile.outdoor,lift*.66))
-    safeSet(Lighting,"ColorShift_Top",profile.tint)
-    safeSet(Lighting,"ColorShift_Bottom",Color3.fromRGB(96,104,118))
+    managedSet(Lighting,"Ambient",baseAmbient:Lerp(profile.ambient,lift))
+    managedSet(Lighting,"OutdoorAmbient",baseOutdoor:Lerp(profile.outdoor,lift*.66))
+    managedSet(Lighting,"ColorShift_Top",profile.tint)
+    managedSet(Lighting,"ColorShift_Bottom",Color3.fromRGB(96,104,118))
 
     local bloom=getEffect("BloomEffect","XWM_Bloom")
     bloom.Enabled=true
@@ -416,7 +465,7 @@ local function applyLighting()
 
     -- Optional photographic depth of field. Never disable another
     -- effect authored by the experience or stack on an active external DOF.
-    local focus=Lighting:FindFirstChild("XWM_DOF")
+    local focus=findOwnedEffect("XWM_DOF")
     if focus and not focus:IsA("DepthOfFieldEffect") then focus=nil end
     if S.dofEnabled then
         local external=false
@@ -443,19 +492,18 @@ local function applyLighting()
         focus.Enabled=false
     end
 
-    local at=Lighting:FindFirstChildOfClass("Atmosphere")
-    if not at and S.fogEnabled then
-        at=Instance.new("Atmosphere")
-        at.Name="XWM_Atmosphere"
-        at.Parent=Lighting
-        ownedEffects[#ownedEffects+1]=at
-    elseif at and at~=oldAtmosphere and at.Name~="XWM_Atmosphere" then
-        if oldAtmosphere and oldAtmosphere.Parent and atmosphereOriginal then
-            restoreProps(oldAtmosphere,atmosphereOriginal)
-        end
-        oldAtmosphere=at
-        atmosphereOriginal={}
-        saveProps(at,{"Density","Offset","Color","Decay","Glare","Haze"},atmosphereOriginal)
+    local at=findSceneEffect("Atmosphere","XWM_Atmosphere")
+    if oldAtmosphere and oldAtmosphere~=at then
+        restoreManaged(oldAtmosphere)
+        oldAtmosphere=nil
+    end
+    if S.fogEnabled then
+        if not at then at=getEffect("Atmosphere","XWM_Atmosphere") end
+        if at~=findOwnedEffect("XWM_Atmosphere") then oldAtmosphere=at end
+    else
+        if oldAtmosphere then restoreManaged(oldAtmosphere);oldAtmosphere=nil end
+        destroyOwnedEffect("XWM_Atmosphere")
+        at=nil
     end
     if at then
         if S.fogEnabled then
@@ -463,75 +511,59 @@ local function applyLighting()
             -- The distance slider is approximate for Atmosphere: more to the
             -- right means visibility travels farther, not a literal FogEnd.
             local distanceFactor=1.42-.78*S.fogDistance
-            at.Density=clamp(S.atmosphereDensity*multiplier*distanceFactor,0,.7)
-            at.Haze=clamp(S.atmosphereHaze*multiplier*(1.25-.40*S.fogDistance),0,5)
-            at.Offset=S.atmosphereOffset
-            at.Glare=clamp(S.atmosphereGlare+
-                (if S.sunRaysEnabled then .34*S.sunlightGlow else 0),0,1)
+            managedSet(at,"Density",clamp(S.atmosphereDensity*multiplier*distanceFactor,0,.7))
+            managedSet(at,"Haze",clamp(S.atmosphereHaze*multiplier*(1.25-.40*S.fogDistance),0,5))
+            managedSet(at,"Offset",S.atmosphereOffset)
+            managedSet(at,"Glare",clamp(S.atmosphereGlare+
+                (if S.sunRaysEnabled then .34*S.sunlightGlow else 0),0,1))
             -- Tint stays near the original map palette so distant objects
             -- remain readable instead of being washed into bright white.
-            local baseColor=if atmosphereOriginal and atmosphereOriginal.Color
-                then atmosphereOriginal.Color else Color3.fromRGB(180,199,220)
-            local baseDecay=if atmosphereOriginal and atmosphereOriginal.Decay
-                then atmosphereOriginal.Decay else Color3.fromRGB(111,124,143)
+            local baseColor=managedBase(at,"Color") or Color3.fromRGB(180,199,220)
+            local baseDecay=managedBase(at,"Decay") or Color3.fromRGB(111,124,143)
             local fogColor=baseColor:Lerp(Color3.fromRGB(171,193,211),.33)
-            at.Color=fogColor:Lerp(profile.tint,.16*S.fogTint)
-            at.Decay=baseDecay:Lerp(Color3.fromRGB(103,117,139),.36*S.fogTint)
-        elseif oldAtmosphere and at==oldAtmosphere and atmosphereOriginal then
-            restoreProps(at,atmosphereOriginal)
-        else
-            at.Density=0
-            at.Haze=0
-            at.Glare=0
+            managedSet(at,"Color",fogColor:Lerp(profile.tint,.16*S.fogTint))
+            managedSet(at,"Decay",baseDecay:Lerp(Color3.fromRGB(103,117,139),.36*S.fogTint))
         end
     end
     -- Sun rays are directional light scattering around the sun;
     -- they are not true per-lamp volumetric beams.
-    local rays=Lighting:FindFirstChildOfClass("SunRaysEffect")
-    if not rays then
-        rays=Instance.new("SunRaysEffect")
-        rays.Name="XWM_SunRays"
-        rays.Parent=Lighting
-        ownedEffects[#ownedEffects+1]=rays
-    elseif rays.Name~="XWM_SunRays" and rays~=previousSunRays then
-        if previousSunRays and previousSunRays.Parent and sunRaysOriginal then
-            restoreProps(previousSunRays,sunRaysOriginal)
-        end
-        previousSunRays=rays
-        sunRaysOriginal={}
-        saveProps(rays,{"Enabled","Intensity","Spread"},sunRaysOriginal)
+    local rays=findSceneEffect("SunRaysEffect","XWM_SunRays")
+    if previousSunRays and previousSunRays~=rays then
+        restoreManaged(previousSunRays)
+        previousSunRays=nil
+    end
+    if S.sunRaysEnabled then
+        if not rays then rays=getEffect("SunRaysEffect","XWM_SunRays") end
+        if rays~=findOwnedEffect("XWM_SunRays") then previousSunRays=rays end
+    else
+        if previousSunRays then restoreManaged(previousSunRays);previousSunRays=nil end
+        destroyOwnedEffect("XWM_SunRays")
+        rays=nil
     end
     -- Sun rays are independently switchable from fog. The occlusion effect
     -- appears when the sun is in/near the camera view and geometry blocks it.
     -- It does not create rays from lamps or real volumetric fog shafts.
-    rays.Enabled=S.sunRaysEnabled
-    if rays.Enabled then
+    if rays then
+        managedSet(rays,"Enabled",true)
         local shaft=S.sunRaysIntensity
         local modeStrength=if S.mode=="Golden Hour" or S.mode=="Sunset"
             then 1.14 elseif S.mode=="Realistic" then .82 else 1
-        rays.Intensity=clamp(.78*(shaft^1.18)*modeStrength
-            *(1-.18*protection),0,.82)
-        rays.Spread=clamp(S.sunRaysSpread,0,1)
+        managedSet(rays,"Intensity",clamp(.78*(shaft^1.18)*modeStrength
+            *(1-.18*protection),0,.82))
+        managedSet(rays,"Spread",clamp(S.sunRaysSpread,0,1))
     end
 
-    safeSet(Terrain,"WaterReflectance",S.terrainWaterReflectance)
-    safeSet(Terrain,"WaterTransparency",S.terrainWaterTransparency)
-    safeSet(Terrain,"WaterWaveSize",S.terrainWaterWaveSize)
-    safeSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
+    managedSet(Terrain,"WaterReflectance",S.terrainWaterReflectance)
+    managedSet(Terrain,"WaterTransparency",S.terrainWaterTransparency)
+    managedSet(Terrain,"WaterWaveSize",S.terrainWaterWaveSize)
+    managedSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
 end
 local function restoreLighting()
-    restoreProps(Lighting,lightingOriginal)
-    restoreProps(Terrain,terrainOriginal)
-    if oldAtmosphere and oldAtmosphere.Parent and atmosphereOriginal then
-        restoreProps(oldAtmosphere,atmosphereOriginal)
-    end
-    if previousSunRays and previousSunRays.Parent and sunRaysOriginal then
-        restoreProps(previousSunRays,sunRaysOriginal)
-    end
-    for _,fx in ipairs(ownedEffects)do
-        if fx and fx.Parent then fx:Destroy()end
-    end
-    table.clear(ownedEffects)
+    restoreManaged(Lighting)
+    restoreManaged(Terrain)
+    if oldAtmosphere then restoreManaged(oldAtmosphere);oldAtmosphere=nil end
+    if previousSunRays then restoreManaged(previousSunRays);previousSunRays=nil end
+    for name in pairs(ownedEffects) do destroyOwnedEffect(name) end
 end
 
 local function characterAncestor(part)
@@ -579,19 +611,16 @@ local function glossTarget(part,model)
     return "accessory"
 end
 local function applyCharacterPart(part,model)
-    if not Suite.Alive or not S.enabled or not S.charEnabled then return end
+    if not Suite.Alive or not S.enabled or not S.charEnabled then restorePart(part);return end
     local target=glossTarget(part,model)
     if target==nil or (target=="accessory" and not S.shinyAccessories) then
-        local original=partOriginals[part]
-        if original then
-            safeSet(part,"Material",original.Material)
-            safeSet(part,"Reflectance",original.Reflectance)
-            partOriginals[part]=nil
-        end
+        restorePart(part)
         return
     end
-    rememberPart(part)
-    local original=partOriginals[part]
+    partOriginals[part]=true
+    local originalMaterial=managedBase(part,"Material")
+    local originalReflectance=managedBase(part,"Reflectance")
+    if originalMaterial==nil or originalReflectance==nil then restorePart(part);return end
     -- Nonlinear slider: left stays subtle, right produces strong glossy.
     local raw=clamp(S.charReflectance,0,1)
     local result=1-(1-raw)^1.6
@@ -603,7 +632,7 @@ local function applyCharacterPart(part,model)
     end
     if S.smartMaterials then
         -- Never replace authored material, textures or PBR maps in realism mode.
-        local material=original.Material.Name
+        local material=originalMaterial.Name
         local cap=.12
         if material=="Fabric" or material=="Leather" then cap=.025
         elseif material=="Metal" or material=="DiamondPlate" then cap=.32
@@ -614,15 +643,16 @@ local function applyCharacterPart(part,model)
             cap=math.min(cap,.055)
         end
         if target=="accessory" then cap=math.min(cap,.12) end
-        safeSet(part,"Material",original.Material)
-        safeSet(part,"Reflectance",math.max(original.Reflectance,math.min(result,cap)))
+        restoreManaged(part,"Material")
+        if cap==0 then restorePart(part);return end
+        managedSet(part,"Reflectance",math.max(originalReflectance,math.min(result,cap)))
     else
-        safeSet(part,"Material",S.charMaterial)
-        safeSet(part,"Reflectance",result)
+        managedSet(part,"Material",S.charMaterial)
+        managedSet(part,"Reflectance",result)
     end
 end
 local function applyCharacter(model)
-    if not model or not model.Parent then return end
+    if not Suite.Alive or not model or not model:IsDescendantOf(Workspace) then return end
     trackedCharacters[model]=true
     for _,v in ipairs(model:GetDescendants())do
         if v:IsA("BasePart") then
@@ -703,7 +733,7 @@ local function updateLayer(source,layer)
 end
 local function applyWetPart(part)
     if not Suite.Alive or not S.enabled or not S.varnishEnabled then return end
-    if not part:IsDescendantOf(Workspace) or not wetCandidate(part) then return end
+    if not part:IsDescendantOf(Workspace) or not wetCandidate(part) then dropLayer(part);return end
     ensureWetRoot()
     local layer=layers[part]
     if layer and layer.Parent~=wetRoot then
@@ -711,9 +741,7 @@ local function applyWetPart(part)
         layer=nil
     end
     if not layer then
-        local count=0
-        for _ in pairs(layers) do count+=1 end
-        if count>=S.maxLayers then return end
+        if layerCount>=S.maxLayers then return end
         layer=Instance.new("Part")
         layer.Name="XWM_WetOverlay"
         layer.Anchored=true
@@ -726,6 +754,7 @@ local function applyWetPart(part)
         layer.Locked=true
         layer.Parent=wetRoot
         layers[part]=layer
+        layerCount+=1
     end
     updateLayer(part,layer)
 end
@@ -733,7 +762,7 @@ local function refreshLayers()
     for source,layer in pairs(layers)do
         if not S.enabled or not S.varnishEnabled
             or not source:IsDescendantOf(Workspace)
-            or layer.Parent~=wetRoot or not wetCandidate(source) then
+            or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>S.maxLayers then
             dropLayer(source)
         else
             updateLayer(source,layer)
@@ -741,26 +770,37 @@ local function refreshLayers()
     end
 end
 local scanRunning=false
+local scanRequested=false
 local function scanWet()
-    if scanRunning or not Suite.Alive then return end
+    if not Suite.Alive or not S.enabled or not S.varnishEnabled then return end
+    if scanRunning then scanRequested=true;return end
     scanRunning=true
-    if S.enabled and S.varnishEnabled then
-        local count=0
-        for _,obj in ipairs(Workspace:GetDescendants())do
-            if not Suite.Alive or not S.enabled or not S.varnishEnabled then break end
-            if obj:IsA("Part") and obj:IsDescendantOf(Workspace)
-                and not obj:IsDescendantOf(wetRoot) then
-                applyWetPart(obj)
-                count+=1
-                if count%120==0 then task.wait()end
+    repeat
+        scanRequested=false
+        local ok,err=pcall(function()
+            ensureWetRoot()
+            local generation=wetGeneration
+            local count=0
+            for _,obj in ipairs(Workspace:GetDescendants()) do
+                if not (Suite.Alive and S.enabled and S.varnishEnabled
+                    and generation==wetGeneration) then break end
+                if obj:IsA("Part") and obj:IsDescendantOf(Workspace)
+                    and not obj:IsDescendantOf(wetRoot) then
+                    local applied,message=pcall(applyWetPart,obj)
+                    if not applied then Suite.LastVisualError=tostring(message) end
+                    count+=1
+                    if count%120==0 then task.wait() end
+                end
             end
-        end
-    end
+        end)
+        if not ok then Suite.LastVisualError=tostring(err) end
+    until not (scanRequested and Suite.Alive and S.enabled and S.varnishEnabled)
     scanRunning=false
 end
 local function fullApply()
     S.enabled=true
-    applyLighting()
+    if S.lightingEnabled then applyLighting() else restoreLighting() end
+    if not S.charEnabled then restoreCharacterOnly() end
     scanCharacters()
     refreshLayers()
     task.spawn(scanWet)
@@ -787,8 +827,8 @@ local function applyMode(name)
     if not MODE_PROFILES[name] then return end
     local old=S.mode
     S.mode=name
-    if name=="Auto" and old~="Auto" then
-        safeSet(Lighting,"ClockTime",lightingOriginal.ClockTime)
+    if MODE_PROFILES[name].clock==nil and MODE_PROFILES[old] and MODE_PROFILES[old].clock~=nil then
+        restoreManaged(Lighting,"ClockTime")
     end
     if S.enabled and S.lightingEnabled then applyLighting() end
     status="Mode "..name
@@ -857,7 +897,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.8",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.8.1",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1579,9 +1619,9 @@ local function resize()
 end
 local cameraConn=nil
 local function watchCamera()
-    if cameraConn then cameraConn:Disconnect()end
+    if cameraConn then cameraConn:Disconnect();cameraConn=nil end
     local camera=Workspace.CurrentCamera
-    if camera then cameraConn=track(camera:GetPropertyChangedSignal("ViewportSize"):Connect(resize))end
+    if camera then cameraConn=camera:GetPropertyChangedSignal("ViewportSize"):Connect(resize) end
     resize()
 end
 track(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera))
@@ -1600,6 +1640,23 @@ local mapRootRemoved=false
 local function autoActive()
     return Suite.Alive and S.enabled and S.autoApply
 end
+local function processQueuedItem(item)
+    if not item:IsDescendantOf(Workspace) or item:IsDescendantOf(wetRoot) then return end
+    if item:IsA("Humanoid") then
+        local model=item.Parent
+        if model and model:IsA("Model") then applyCharacter(model) end
+    elseif item:IsA("BasePart") then
+        local model=characterAncestor(item)
+        if model then
+            trackedCharacters[model]=true
+            dropLayer(item)
+            applyCharacterPart(item,model)
+        else
+            if partOriginals[item] then restorePart(item) end
+            applyWetPart(item)
+        end
+    end
+end
 local function queueMapPart(obj)
     if not autoActive() then return end
     pendingMapParts[obj]=true
@@ -1611,21 +1668,8 @@ local function queueMapPart(obj)
                 local item=next(pendingMapParts)
                 if not item then break end
                 pendingMapParts[item]=nil
-                if item:IsDescendantOf(Workspace) and not item:IsDescendantOf(wetRoot) then
-                    if item:IsA("Humanoid") then
-                        local model=item.Parent
-                        if model and model:IsA("Model") then applyCharacter(model) end
-                    elseif item:IsA("BasePart") then
-                        local model=characterAncestor(item)
-                        if model then
-                            trackedCharacters[model]=true
-                            dropLayer(item)
-                            applyCharacterPart(item,model)
-                        else
-                            applyWetPart(item)
-                        end
-                    end
-                end
+                local ok,err=pcall(processQueuedItem,item)
+                if not ok then Suite.LastVisualError=tostring(err) end
             end
             if next(pendingMapParts) then task.wait() end
         end
@@ -1643,14 +1687,11 @@ local function scheduleMapRecovery()
         -- Keep current settings; only recover missing suite effects. Do not
         -- repeatedly overwrite lighting values that the game changes.
         if S.lightingEnabled and (
-            not Lighting:FindFirstChild("XWM_Bloom")
-            or not Lighting:FindFirstChild("XWM_Color")
+            not findOwnedEffect("XWM_Bloom")
+            or not findOwnedEffect("XWM_Color")
             or (S.fogEnabled and not Lighting:FindFirstChildOfClass("Atmosphere"))
             or (S.sunRaysEnabled and not Lighting:FindFirstChildOfClass("SunRaysEffect"))
         ) then
-            for i=#ownedEffects,1,-1 do
-                if not ownedEffects[i].Parent then table.remove(ownedEffects,i) end
-            end
             applyLighting()
         end
         refreshLayers()
@@ -1667,16 +1708,15 @@ track(Workspace.DescendantRemoving:Connect(function(obj)
         -- The event runs before removal. Release the layer slot immediately,
         -- then destroy only our separate overlay outside the signal.
         local layer=layers[obj]
-        layers[obj]=nil
-        local original=partOriginals[obj]
-        if layer or original then
+        if layer then
+            layers[obj]=nil
+            layerCount=math.max(0,layerCount-1)
+        end
+        if layer or partOriginals[obj] then
             task.defer(function()
                 if layer then pcall(function() layer:Destroy() end) end
-                if original and partOriginals[obj]==original
-                    and not obj:IsDescendantOf(Workspace) then
-                    safeSet(obj,"Material",original.Material)
-                    safeSet(obj,"Reflectance",original.Reflectance)
-                    partOriginals[obj]=nil
+                if partOriginals[obj] and not obj:IsDescendantOf(Workspace) then
+                    restorePart(obj)
                 end
             end)
         end
@@ -1718,7 +1758,7 @@ local function watchPlayer(player)
     if characterConnections[player] then return end
     characterConnections[player]=player.CharacterAdded:Connect(function(ch)
         task.delay(.35,function()
-            if not autoActive() or not ch:IsDescendantOf(Workspace) then return end
+            if not autoActive() or player.Character~=ch or not ch:IsDescendantOf(Workspace) then return end
             applyCharacter(ch)
             if player==LocalPlayer then scheduleMapRecovery() end
         end)
@@ -1736,7 +1776,7 @@ task.spawn(function()
     while Suite.Alive do
         task.wait(.5)
         if Suite.Alive and S.enabled and S.lightingEnabled and S.adaptiveGrade then
-            local color=Lighting:FindFirstChild("XWM_Color")
+            local color=findOwnedEffect("XWM_Color")
             if color and color:IsA("ColorCorrectionEffect") and color.Enabled then
                 applyAdaptiveGrade(color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto,.35)
             end
@@ -1768,4 +1808,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.8] Adaptive Realism ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.8.1] Core Stability & Compatibility ready. Press F3 or V.")
