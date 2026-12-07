@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.3 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.4 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -58,6 +58,7 @@ local S={
     highlightSoftness=.35,shadowDetail=.50,shadowTone=.35,specularRetention=.65,
     dofEnabled=false,dofFocusDistance=24,dofInFocusRadius=20,
     dofNearIntensity=0,dofFarIntensity=.12,
+    cameraAutoFocus=true,cameraAdaptiveDOF=true,focusSpeed=.60,focusRange=160,cameraGuides=true,
     fogEnabled=true,atmosphereDensity=.32,atmosphereHaze=1.50,
     atmosphereGlare=.13,atmosphereOffset=.04,fogDistance=.52,fogTint=.45,
     sunRaysEnabled=true,sunRaysIntensity=.55,sunRaysSpread=.89,
@@ -87,7 +88,8 @@ local QUALITY_PRESETS={
         bloomIntensity=.075,bloomSize=19,bloomThreshold=1.45,
         contrast=.10,saturation=.055,ccBrightness=0,highlightSoftness=.70,
         shadowDetail=.62,shadowTone=.36,specularRetention=.70,
-        dofEnabled=false,atmosphereDensity=.19,atmosphereHaze=.65,
+        dofEnabled=false,cameraAutoFocus=true,cameraAdaptiveDOF=true,
+        focusSpeed=.60,focusRange=160,cameraGuides=true,atmosphereDensity=.19,atmosphereHaze=.65,
         atmosphereGlare=.035,sunRaysIntensity=.22,sunlightGlow=.12},
     Balanced={charReflectance=.25,charAccessoryBoost=.05,
         overlayReflectance=.04,overlayTransparency=.90,overlayDarkness=.07,
@@ -165,6 +167,7 @@ local SAVE_FIELDS={
     "shadowLift","highlightProtection","bloomIntensity","bloomSize","bloomThreshold",
     "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail","shadowTone","specularRetention",
     "dofEnabled","dofFocusDistance","dofInFocusRadius",
+    "cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides",
     "dofNearIntensity","dofFarIntensity","fogEnabled",
     "atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset",
     "fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread",
@@ -188,7 +191,7 @@ local FIELD_RANGES={
     bloomIntensity={0,.4},bloomSize={0,56},bloomThreshold={.5,2},
     contrast={0,.4},saturation={-.4,.4},ccBrightness={-.1,.1},
     highlightSoftness={0,1},shadowDetail={0,1},shadowTone={0,1},specularRetention={0,1},
-    dofFocusDistance={1,200},dofInFocusRadius={0,100},
+    dofFocusDistance={1,200},dofInFocusRadius={0,100},focusSpeed={0,1},focusRange={20,200},
     dofNearIntensity={0,1},dofFarIntensity={0,1},
     atmosphereDensity={0,.6},atmosphereHaze={0,3.5},
     atmosphereGlare={0,1},atmosphereOffset={-.35,.65},
@@ -740,6 +743,138 @@ function AtmosphereEngine.update(force)
     Suite.AtmosphereDiagnostics={Daylight=day,Twilight=twilight,Night=night,
         RoofCoverage=coverage,DistanceDetail=S.distanceDetail}
 end
+-- Phase 07: optical effects only. Never control CFrame, CameraSubject,
+-- CameraType, field of view, movement, targeting, or an experience's own UI.
+local CameraEngine={profile=nil,camera=nil,effect=nil,target=nil,elapsed=0,writeElapsed=0}
+function CameraEngine.reset()
+    CameraEngine.profile=nil
+    CameraEngine.camera=nil
+    CameraEngine.effect=nil
+    CameraEngine.target=nil
+    CameraEngine.elapsed=0
+    CameraEngine.writeElapsed=0
+    Suite.CameraDiagnostics=nil
+    if CameraEngine.drawGuide then CameraEngine.drawGuide() end
+end
+function CameraEngine.hasExternalDOF(camera,owned)
+    for _,parent in ipairs({Lighting,camera}) do
+        for _,fx in ipairs(parent:GetChildren()) do
+            if fx~=owned and fx:IsA("DepthOfFieldEffect") and fx.Enabled then return true end
+        end
+    end
+    return false
+end
+function CameraEngine.sampleDistance(camera)
+    local size=camera.ViewportSize
+    if size.X<=0 or size.Y<=0 then return nil end
+    local ray=camera:ViewportPointToRay(size.X*.5,size.Y*.5)
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={wetRoot,camera}
+    params.IgnoreWater=true
+    local hit=Workspace:Raycast(ray.Origin,ray.Direction*clamp(S.focusRange,20,200),params)
+    if not hit then return nil end
+    if hit.Instance:IsA("BasePart") and hit.Instance.Transparency>.85 then return nil end
+    -- An optical distance along the view axis, not a selected player target.
+    return clamp((hit.Position-camera.CFrame.Position):Dot(camera.CFrame.LookVector),1,200)
+end
+function CameraEngine.computeTarget(camera)
+    local profile=CameraEngine.profile
+    local distance=clamp(S.dofFocusDistance,1,200)
+    local autofocus=S.cameraAutoFocus or profile~=nil
+    if autofocus then
+        local sample=CameraEngine.sampleDistance(camera)
+        distance=sample or (CameraEngine.target and CameraEngine.target.FocusDistance)
+            or distance
+    end
+    local radius=clamp(S.dofInFocusRadius,0,100)
+    local near=clamp(S.dofNearIntensity,0,1)
+    local far=clamp(S.dofFarIntensity,0,1)
+    if profile=="Portrait" then
+        radius=clamp(distance*.22,3,18);near=.035;far=.35
+    elseif profile=="Photography" then
+        radius=clamp(distance*.36,6,45);near=.015;far=.20
+    elseif S.cameraAdaptiveDOF and autofocus then
+        radius=clamp(math.max(radius*.45,distance*.24),2,100)
+        far=far*clamp(1-distance/240,.30,1)
+        near=near*clamp(distance/25,0,1)
+    end
+    -- Photo profiles protect foreground readability and soften far blur
+    -- as subjects become distant. Manual controls retain their full range.
+    if profile~=nil then
+        far=far*clamp(1-distance/300,.35,1)
+        near=near*clamp(distance/15,0,1)
+    end
+    return {FocusDistance=distance,InFocusRadius=radius,NearIntensity=near,FarIntensity=far}
+end
+function CameraEngine.sync()
+    local camera=Workspace.CurrentCamera
+    local fx=findOwnedEffect("XWM_DOF")
+    local active=Suite.Alive and S.enabled and S.lightingEnabled and (S.dofEnabled or CameraEngine.profile~=nil)
+    if CameraEngine.camera~=camera then
+        CameraEngine.camera=camera
+        CameraEngine.target=nil
+    end
+    if not active or not camera then
+        if fx then fx.Enabled=false end
+        CameraEngine.effect=nil
+        CameraEngine.target=nil
+        Suite.CameraDiagnostics=nil
+        return
+    end
+    if CameraEngine.hasExternalDOF(camera,fx) then
+        if fx then fx.Enabled=false end
+        CameraEngine.effect=nil
+        CameraEngine.target=nil
+        Suite.CameraDiagnostics={Mode=CameraEngine.profile or "Manual",Status="External DOF"}
+        return
+    end
+    if not fx then fx=getEffect("DepthOfFieldEffect","XWM_DOF") end
+    if CameraEngine.effect~=fx or not fx.Enabled then
+        -- Initialize with no blur; avoid a visible flash on activation.
+        fx.FocusDistance=clamp(S.dofFocusDistance,1,200)
+        fx.InFocusRadius=clamp(S.dofInFocusRadius,0,100)
+        fx.NearIntensity=0;fx.FarIntensity=0
+        fx.Enabled=true
+    end
+    CameraEngine.effect=fx
+    CameraEngine.target=CameraEngine.computeTarget(camera)
+    Suite.CameraDiagnostics={Mode=CameraEngine.profile or "Manual",Status="Active",
+        FocusDistance=CameraEngine.target.FocusDistance,InFocusRadius=CameraEngine.target.InFocusRadius}
+end
+function CameraEngine.setProfile(profile)
+    CameraEngine.profile=profile
+    CameraEngine.target=nil
+    CameraEngine.elapsed=0
+    CameraEngine.sync()
+    if CameraEngine.drawGuide then CameraEngine.drawGuide() end
+end
+function CameraEngine.step(dt)
+    if not Suite.Alive then return end
+    if CameraEngine.drawGuide then CameraEngine.drawGuide() end
+    if not S.enabled or not S.lightingEnabled then return end
+    if not S.dofEnabled and CameraEngine.profile==nil then return end
+    CameraEngine.elapsed+=math.max(0,dt)
+    CameraEngine.writeElapsed+=math.max(0,dt)
+    -- At most four optical samples per second in steady state.
+    if CameraEngine.elapsed>=.25 or CameraEngine.camera~=Workspace.CurrentCamera then
+        CameraEngine.elapsed=0
+        local ok,err=pcall(CameraEngine.sync)
+        if not ok then Suite.LastVisualError=tostring(err);return end
+    end
+    local fx,target=CameraEngine.effect,CameraEngine.target
+    if not fx or fx.Parent~=Lighting or not fx.Enabled or not target then return end
+    if CameraEngine.writeElapsed<1/30 then return end
+    local elapsed=math.min(CameraEngine.writeElapsed,.25)
+    CameraEngine.writeElapsed=0
+    local tau=1.55-1.30*clamp(S.focusSpeed,0,1)
+    local alpha=1-math.exp(-elapsed/tau)
+    for _,key in ipairs({"FocusDistance","InFocusRadius","NearIntensity","FarIntensity"}) do
+        local current=fx[key]
+        local difference=target[key]-current
+        if math.abs(difference)>.0001 then safeSet(fx,key,current+difference*alpha) end
+    end
+end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
     local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
@@ -787,34 +922,7 @@ local function applyLighting()
     -- Preserve authored local lights; do not add light sources or disable shadows.
     queueColorGrade(color,profile)
 
-    -- Optional photographic depth of field. Never disable another
-    -- effect authored by the experience or stack on an active external DOF.
-    local focus=findOwnedEffect("XWM_DOF")
-    if focus and not focus:IsA("DepthOfFieldEffect") then focus=nil end
-    if S.dofEnabled then
-        local external=false
-        for _,parent in ipairs({Lighting,Workspace.CurrentCamera}) do
-            for _,fx in ipairs(parent:GetChildren()) do
-                if fx:IsA("DepthOfFieldEffect") and fx~=focus and fx.Enabled then
-                    external=true
-                    break
-                end
-            end
-            if external then break end
-        end
-        if external then
-            if focus then focus.Enabled=false end
-        else
-            if not focus then focus=getEffect("DepthOfFieldEffect","XWM_DOF") end
-            focus.FocusDistance=S.dofFocusDistance
-            focus.InFocusRadius=S.dofInFocusRadius
-            focus.NearIntensity=S.dofNearIntensity
-            focus.FarIntensity=S.dofFarIntensity
-            focus.Enabled=true
-        end
-    elseif focus then
-        focus.Enabled=false
-    end
+    CameraEngine.sync()
 
     local at=findSceneEffect("Atmosphere","XWM_Atmosphere")
     if oldAtmosphere and oldAtmosphere~=at then
@@ -858,6 +966,7 @@ local function applyLighting()
     managedSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
 end
 local function restoreLighting()
+    CameraEngine.reset()
     AtmosphereEngine.reset()
     resetColorGrade()
     resetDynamicLighting()
@@ -1335,7 +1444,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.3",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.4",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1471,7 +1580,7 @@ local function syncControls()
     statusLabel.Text=string.format("%s  |  %s · %s",status,S.quality,S.mode)
 end
 local function changed(kind)
-    if kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
+    if kind=="camera" or kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
         S.quality="Custom"
     end
     if kind=="materials" then
@@ -1485,6 +1594,9 @@ local function changed(kind)
         else refreshLayers();task.spawn(scanWet)end
     elseif kind=="wetValues" then
         refreshLayers()
+    elseif kind=="camera" then
+        CameraEngine.sync()
+        if CameraEngine.drawGuide then CameraEngine.drawGuide() end
     elseif kind=="color" then
         if S.enabled and S.lightingEnabled then
             local color=findOwnedEffect("XWM_Color")
@@ -1792,19 +1904,75 @@ rowButton(colorSection,"Reset Color Grading",function()
     status="Color grading kembali ke default";syncControls()
 end,Color3.fromRGB(60,88,124))
 
-local focusSection=section(pages.lighting,"CAMERA / DEPTH OF FIELD")
-toggle(focusSection,"Depth of Field (DOF)","dofEnabled","lighting")
-slider(focusSection,"Focus Distance (studs)","dofFocusDistance",1,200,"lighting")
-slider(focusSection,"In-Focus Radius (studs)","dofInFocusRadius",0,100,"lighting")
-slider(focusSection,"Near Blur","dofNearIntensity",0,1,"lighting")
-slider(focusSection,"Far Blur","dofFarIntensity",0,1,"lighting")
+local focusSection=section(pages.lighting,"CINEMATIC CAMERA ENGINE")
+toggle(focusSection,"Depth of Field (DOF)","dofEnabled","camera")
+toggle(focusSection,"Auto Focus","cameraAutoFocus","camera")
+toggle(focusSection,"Adaptive Depth of Field","cameraAdaptiveDOF","camera")
+slider(focusSection,"Focus Speed","focusSpeed",0,1,"camera")
+slider(focusSection,"Focus Range (studs)","focusRange",20,200,"camera")
+slider(focusSection,"Manual / Fallback Distance","dofFocusDistance",1,200,"camera")
+slider(focusSection,"In-Focus Radius (studs)","dofInFocusRadius",0,100,"camera")
+slider(focusSection,"Near Blur","dofNearIntensity",0,1,"camera")
+slider(focusSection,"Far Blur","dofFarIntensity",0,1,"camera")
+toggle(focusSection,"Framing Guides","cameraGuides","camera")
+rowButton(focusSection,"Portrait Mode (4:5 guide)",function()
+    if not S.enabled or not S.lightingEnabled then
+        status="Aktifkan suite dan lighting dahulu";syncControls();return
+    end
+    CameraEngine.setProfile("Portrait")
+    S.menuOpen=false;main.Visible=false
+    status="Portrait mode aktif";syncControls()
+end)
+rowButton(focusSection,"Photography Mode (2.39:1 guide)",function()
+    if not S.enabled or not S.lightingEnabled then
+        status="Aktifkan suite dan lighting dahulu";syncControls();return
+    end
+    CameraEngine.setProfile("Photography")
+    S.menuOpen=false;main.Visible=false
+    status="Photography mode aktif";syncControls()
+end)
+rowButton(focusSection,"Exit Photo Mode",function()
+    CameraEngine.setProfile(nil)
+    status="Mode foto nonaktif";syncControls()
+end,Color3.fromRGB(120,65,79))
 rowButton(focusSection,"Reset DOF",function()
-    S.dofEnabled=false
+    S.dofEnabled=false;S.cameraAutoFocus=true;S.cameraAdaptiveDOF=true
+    S.focusSpeed=.60;S.focusRange=160;S.cameraGuides=true
     S.dofFocusDistance=24;S.dofInFocusRadius=20
     S.dofNearIntensity=0;S.dofFarIntensity=.12
-    changed("lighting")
+    CameraEngine.setProfile(nil)
+    changed("camera")
     status="DOF kembali ke default";syncControls()
 end)
+-- Non-interactive framing overlay, owned by this suite only.
+-- No cropping, capture automation or hiding of game-owned UI.
+CameraEngine.guide=make("Frame",gui,{Name="XWM_PhotoGuide",BackgroundTransparency=1,
+    AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+    Size=UDim2.fromScale(.8,.8),Visible=false,Active=false,ZIndex=1})
+make("UIStroke",CameraEngine.guide,{Color=Color3.fromRGB(240,240,240),Transparency=.35,Thickness=1})
+for _,v in ipairs({1/3,2/3}) do
+    make("Frame",CameraEngine.guide,{Position=UDim2.fromScale(v,0),Size=UDim2.new(0,1,1,0),
+        BackgroundColor3=Color3.fromRGB(240,240,240),BackgroundTransparency=.65,
+        BorderSizePixel=0,Active=false,ZIndex=1})
+    make("Frame",CameraEngine.guide,{Position=UDim2.fromScale(0,v),Size=UDim2.new(1,0,0,1),
+        BackgroundColor3=Color3.fromRGB(240,240,240),BackgroundTransparency=.65,
+        BorderSizePixel=0,Active=false,ZIndex=1})
+end
+function CameraEngine.drawGuide()
+    local guide=CameraEngine.guide
+    if not guide or not guide.Parent then return end
+    local profile=CameraEngine.profile
+    local camera=Workspace.CurrentCamera
+    local visible=Suite.Alive and S.enabled and S.lightingEnabled and S.cameraGuides
+        and profile~=nil and camera~=nil and not S.menuOpen
+    guide.Visible=visible
+    if not visible then return end
+    local vp=camera.ViewportSize
+    if vp.X<=0 or vp.Y<=0 then return end
+    local aspect=if profile=="Portrait" then 4/5 else 2.39
+    local width=math.min(vp.X*.85,vp.Y*.80*aspect)
+    guide.Size=UDim2.fromOffset(width,width/aspect)
+end
 local fogSection=section(pages.fog,"ATMOSPHERE & ENVIRONMENT ENGINE")
 toggle(fogSection,"Adaptive Atmosphere","adaptiveAtmosphere","fog")
 slider(fogSection,"Atmosphere Adapt Strength","atmosphereAdaptStrength",0,1,"fog")
@@ -2312,6 +2480,7 @@ end)
 
 -- Track this single connection so Destroy disconnects it with the other resources.
 track(RunService.Heartbeat:Connect(stepColorGrade))
+track(RunService.Heartbeat:Connect(CameraEngine.step))
 
 -- Independent low-frequency maintenance; stops after Suite:Destroy().
 task.spawn(function()
@@ -2348,4 +2517,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.3] Atmosphere & Environmental Engine ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.4] Cinematic Camera Engine ready. Press F3 or V.")
