@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.7 | Gloss & Fluent Refresh
+-- XandMe Wet Visual Suite v1.7.1 | Avatar Appearance Protection
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -506,18 +506,46 @@ local function characterAncestor(part)
     end
     return nil
 end
-local function accessoryAncestor(part,model)
-    local p=part.Parent
-    while p and p~=model do
-        if p:IsA("Accessory") then return true end
-        p=p.Parent
+-- Avatar appearance protection: only standard body parts and verified
+-- body-mounted accessories may receive gloss. Unknown/custom parts fail closed.
+local function glossTarget(part,model)
+    if part.Parent==model then
+        local n=part.Name
+        if n=="Torso" or n=="UpperTorso" or n=="LowerTorso"
+            or n=="Left Arm" or n=="Right Arm" or n=="Left Leg" or n=="Right Leg"
+            or n=="LeftUpperArm" or n=="RightUpperArm"
+            or n=="LeftLowerArm" or n=="RightLowerArm"
+            or n=="LeftHand" or n=="RightHand"
+            or n=="LeftUpperLeg" or n=="RightUpperLeg"
+            or n=="LeftLowerLeg" or n=="RightLowerLeg"
+            or n=="LeftFoot" or n=="RightFoot" then
+            return "body"
+        end
+        return nil
     end
-    return false
+    local accessory=part.Parent
+    if not accessory or not accessory:IsA("Accessory")
+        or accessory.Parent~=model or part.Name~="Handle" then return nil end
+    -- Never coat hair, hats, face items, eyebrows, eyelashes or unknown items.
+    local kind=accessory.AccessoryType.Name
+    if kind~="Back" and kind~="Front" and kind~="Waist"
+        and kind~="Shoulder" and kind~="Neck" then return nil end
+    -- AccessoryType alone is not trustworthy for custom or late-loaded assets.
+    local weld=part:FindFirstChild("AccessoryWeld")
+    if not weld or not (weld:IsA("JointInstance") or weld:IsA("WeldConstraint")) then
+        return nil
+    end
+    local other=if weld.Part0==part then weld.Part1
+        elseif weld.Part1==part then weld.Part0 else nil
+    if not other or other.Parent~=model or glossTarget(other,model)~="body" then
+        return nil
+    end
+    return "accessory"
 end
 local function applyCharacterPart(part,model)
     if not Suite.Alive or not S.enabled or not S.charEnabled then return end
-    if part.Name=="HumanoidRootPart" then return end
-    if not S.shinyAccessories and accessoryAncestor(part,model) then
+    local target=glossTarget(part,model)
+    if target==nil or (target=="accessory" and not S.shinyAccessories) then
         local original=partOriginals[part]
         if original then
             safeSet(part,"Material",original.Material)
@@ -534,7 +562,7 @@ local function applyCharacterPart(part,model)
     -- Extra coating bias, monotonic with exact 0 and 1 endpoints.
     -- This does not measure ambient light or create reflections in total darkness.
     result=clamp(result+result*(1-result)*clamp(S.charGlossBias,0,1),0,1)
-    if accessoryAncestor(part,model) then
+    if target=="accessory" then
         result=clamp(result*(1+S.charAccessoryBoost),0,1)
     end
     safeSet(part,"Reflectance",result)
@@ -764,7 +792,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.7",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.7.1",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1087,7 +1115,7 @@ optionGrid(timeOptions,MODE_ORDER,"mode",applyMode,3)
 
 local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
-toggle(a,"Aksesori ikut mengilap","shinyAccessories","char")
+toggle(a,"Aksesori tubuh ikut mengilap","shinyAccessories","char")
 slider(a,"Character Gloss","charReflectance",0,1,"char")
 slider(a,"Gloss Boost","charGlossBias",0,1,"char")
 slider(a,"Accessory Boost","charAccessoryBoost",0,.6,"char")
@@ -1598,7 +1626,12 @@ track(Workspace.DescendantRemoving:Connect(function(obj)
 end))
 track(Workspace.DescendantAdded:Connect(function(obj)
     if not autoActive() or obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
-    if obj:IsA("BasePart") or obj:IsA("Humanoid") then queueMapPart(obj) end
+    if obj:IsA("BasePart") or obj:IsA("Humanoid") then
+        queueMapPart(obj)
+    elseif obj.Name=="AccessoryWeld" and obj.Parent and obj.Parent:IsA("BasePart") then
+        -- An accessory may arrive before its weld; reconsider only its handle.
+        queueMapPart(obj.Parent)
+    end
     if obj:IsA("BasePart") and obj.Anchored and os.clock()-lastMapRemoval<=15 then
         addedMapParts+=1
         if mapRootRemoved or (removedMapParts>=32 and addedMapParts>=24) then
@@ -1649,4 +1682,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.7] Gloss & Fluent Refresh ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v1.7.1] Gloss & Fluent Refresh ready. Press F3 or V.")
