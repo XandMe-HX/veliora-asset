@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v1.9 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.0 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -9,6 +9,7 @@ local Workspace=game:GetService("Workspace")
 local Lighting=game:GetService("Lighting")
 local UIS=game:GetService("UserInputService")
 local TweenService=game:GetService("TweenService")
+local RunService=game:GetService("RunService")
 local HttpService=game:GetService("HttpService")
 local LocalPlayer=Players.LocalPlayer
 if not LocalPlayer then return end
@@ -38,6 +39,8 @@ wetRoot.Parent=Workspace
 local S={
     enabled=true,autoApply=true,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+    autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
+    naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
     charEnabled=true,charReflectance=.45,charAccessoryBoost=.12,charGlossBias=.45,
     charMaterial=Enum.Material.SmoothPlastic,shinyAccessories=true,
@@ -67,6 +70,8 @@ local status="Siap"
 local QUALITY_ORDER={"Adaptive Realism","Balanced","Ultra","High Ultra","Max","Off"}
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
+        autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
+        naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
         dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
         charReflectance=.28,charAccessoryBoost=.08,charGlossBias=.18,
         varnishEnabled=true,applyToFloors=true,applyToWalls=false,applyToNamedObjects=false,
@@ -140,6 +145,8 @@ local MODE_PROFILES={
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
     "adaptiveGrade","adaptiveStrength","smartMaterials",
+    "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
+    "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
     "enabled","autoApply","charEnabled","charReflectance","charAccessoryBoost","charGlossBias",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
@@ -158,6 +165,8 @@ local SAVE_FIELDS={
 }
 local FIELD_RANGES={
     adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
+    whiteBalanceStrength={0,1},colorTemperature={3500,9500},colorTint={-1,1},
+    naturalSaturation={0,1},gradeHighlight={0,1},gradeShadow={0,1},colorSmoothness={0,1},
     charReflectance={0,1},charAccessoryBoost={0,.6},charGlossBias={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
     overlayDarkness={0,.35},overlayExpand={.01,.12},
@@ -165,7 +174,7 @@ local FIELD_RANGES={
     envDiffuse={0,1},exposure={-.5,.5},shadowSoftness={0,1},
     shadowLift={0,1},highlightProtection={0,1},
     bloomIntensity={0,.4},bloomSize={0,56},bloomThreshold={.5,2},
-    contrast={0,.4},saturation={0,.4},ccBrightness={-.1,.1},
+    contrast={0,.4},saturation={-.4,.4},ccBrightness={-.1,.1},
     highlightSoftness={0,1},shadowDetail={0,1},shadowTone={0,1},specularRetention={0,1},
     dofFocusDistance={1,200},dofInFocusRadius={0,100},
     dofNearIntensity={0,1},dofFarIntensity={0,1},
@@ -395,30 +404,106 @@ local FOG_MODE_MULTIPLIER={
     Dusk=1.24,Night=1.24,["Neon Night"]=1.18,
     Cinematic=1.10,Realistic=.90,
 }
--- Time-adaptive heuristic grading, not image analysis or neural rendering.
--- Only the suite's own ColorCorrectionEffect is updated periodically.
-local function applyAdaptiveGrade(color,profile,alpha)
+-- Phase 03: scene-property-based color grading. This is not a pixel
+-- histogram, per-tone curve, calibrated camera white balance or AI model.
+local gradeState={effect=nil,target=nil,elapsed=0}
+local function resetColorGrade()
+    gradeState.effect=nil
+    gradeState.target=nil
+    gradeState.elapsed=0
+    Suite.ColorDiagnostics=nil
+end
+local function estimateWhiteBalance(ambient)
+    -- RGB inverse cast, normalized to a maximum gain of 1 because Roblox
+    -- TintColor is multiplicative. Weak/near-black estimates are rejected.
+    local hi=math.max(ambient.R,ambient.G,ambient.B)
+    local lo=math.min(ambient.R,ambient.G,ambient.B)
+    if hi<.08 then return Color3.new(1,1,1),0 end
+    local confidence=clamp((hi-.08)/.30,0,1)
+    local floor=math.max(lo,.04)
+    return Color3.new(clamp(floor/math.max(ambient.R,.04),.80,1),
+        clamp(floor/math.max(ambient.G,.04),.80,1),
+        clamp(floor/math.max(ambient.B,.04),.80,1)),confidence
+end
+local function manualColorTint(temperature,tint)
+    -- Kelvin-labelled artistic control, neutral at 6500 K. This is an
+    -- approximate RGB tint, not a measured blackbody chromatic adaptation.
+    local warm=clamp((6500-temperature)/3000,0,1)
+    local cool=clamp((temperature-6500)/3000,0,1)
+    local magenta=math.max(0,tint)
+    local green=math.max(0,-tint)
+    return Color3.new(1-.17*cool-.07*green,1-.05*(warm+cool)-.13*magenta,
+        1-.23*warm-.07*green)
+end
+local function computeColorTarget(profile)
     local protection=clamp(S.highlightProtection,0,1)
     local tone=clamp(S.shadowTone,0,1)
     local brightness=clamp(S.ccBrightness-.008*protection+.035*tone,-.1,.1)
     local contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail-.10*tone,-.07,.4)
-    local saturation=clamp(S.saturation+profile.saturation,0,.4)
+    local saturation=clamp(S.saturation+profile.saturation,-.4,.4)
     local tint=profile.tint
-    if S.adaptiveGrade then
-        local strength=clamp(S.adaptiveStrength,0,1)
-        local clock=Lighting.ClockTime
-        local daylight=clamp(math.sin((clock-6)*math.pi/12),0,1)
-        local dusk=1-daylight
-        brightness=clamp(brightness+strength*(.032*dusk-.018*daylight),-.1,.1)
-        contrast=clamp(contrast+strength*(.025*daylight-.025*dusk),-.07,.4)
-        saturation=clamp(saturation-strength*(.035+.025*dusk),-.1,.4)
-        local neutral=Color3.fromRGB(255,252,249):Lerp(Color3.fromRGB(240,246,255),dusk)
-        tint=tint:Lerp(neutral,strength*.55)
+    local clock=Lighting.ClockTime
+    local daylight=clamp(math.sin((clock-6)*math.pi/12),0,1)
+    local indoor=if S.dynamicLighting and Suite.LightingDiagnostics
+        then clamp(Suite.LightingDiagnostics.RoofCoverage,0,1) else 0
+    local ambient=managedBase(Lighting,"Ambient") or Color3.fromRGB(90,90,90)
+    local outdoor=managedBase(Lighting,"OutdoorAmbient") or ambient
+    local sceneColor=ambient:Lerp(outdoor,(1-indoor)*(.25+.75*daylight))
+    local correction,confidence=estimateWhiteBalance(sceneColor)
+    local strength=if S.adaptiveGrade then clamp(S.adaptiveStrength,0,1) else 0
+    local exposure=safeGet(Lighting,"ExposureCompensation") or 0
+    local brightRisk=clamp(.65*daylight*(1-indoor)+.35*math.max(0,exposure)/.45,0,1)
+    local shadowRisk=clamp(.65*indoor+.35*(1-daylight),0,1)
+    local highlight=clamp(S.gradeHighlight,0,1)*brightRisk*strength
+    local shadow=clamp(S.gradeShadow,0,1)*shadowRisk*strength
+    -- Global compensation approximates highlight/shadow balance; cannot
+    -- recover clipped pixels or independently address tonal ranges.
+    brightness=clamp(brightness+.032*shadow-.028*highlight,-.1,.1)
+    contrast=clamp(contrast-.055*shadow-.035*highlight,-.10,.4)
+    local natural=clamp(S.naturalSaturation,0,1)*strength
+    saturation=clamp(saturation*(1-.55*natural)-.025*natural*(1-daylight),-.4,.4)
+    tint=tint:Lerp(Color3.new(1,1,1),strength*.22)
+    if S.autoWhiteBalance then
+        tint=tint:Lerp(Color3.new(tint.R*correction.R,tint.G*correction.G,
+            tint.B*correction.B),strength*clamp(S.whiteBalanceStrength,0,1)*confidence)
     end
-    color.Brightness=color.Brightness+(brightness-color.Brightness)*alpha
-    color.Contrast=color.Contrast+(contrast-color.Contrast)*alpha
-    color.Saturation=color.Saturation+(saturation-color.Saturation)*alpha
-    color.TintColor=color.TintColor:Lerp(tint,alpha)
+    local manual=manualColorTint(clamp(S.colorTemperature,3500,9500),clamp(S.colorTint,-1,1))
+    tint=Color3.new(clamp(tint.R*manual.R,.60,1),clamp(tint.G*manual.G,.60,1),
+        clamp(tint.B*manual.B,.60,1))
+    Suite.ColorDiagnostics={WhiteBalanceConfidence=confidence,SceneColor=sceneColor,
+        TemperatureSetting=S.colorTemperature,IndoorCoverage=indoor,
+        HighlightRisk=brightRisk,ShadowRisk=shadowRisk,TargetTint=tint}
+    return {Brightness=brightness,Contrast=contrast,Saturation=saturation,TintColor=tint}
+end
+local function queueColorGrade(color,profile)
+    if gradeState.effect~=color then
+        resetColorGrade()
+        gradeState.effect=color
+    end
+    gradeState.target=computeColorTarget(profile)
+end
+local function stepColorGrade(dt)
+    if not (Suite.Alive and S.enabled and S.lightingEnabled) then return end
+    local color=gradeState.effect
+    local target=gradeState.target
+    if not color or color.Parent~=Lighting or not color.Enabled or not target then return end
+    -- Accumulate delta time, cap updates around 30 Hz; no map/pixel reads here.
+    gradeState.elapsed+=math.max(0,dt)
+    if gradeState.elapsed<1/30 then return end
+    local elapsed=math.min(gradeState.elapsed,.25)
+    gradeState.elapsed=0
+    local tau=.12+1.38*clamp(S.colorSmoothness,0,1)
+    local alpha=1-math.exp(-elapsed/tau)
+    for _,key in ipairs({"Brightness","Contrast","Saturation"}) do
+        local current=color[key]
+        local difference=target[key]-current
+        if math.abs(difference)>.0001 then color[key]=current+difference*alpha end
+    end
+    local current=color.TintColor
+    if math.max(math.abs(current.R-target.TintColor.R),
+        math.abs(current.G-target.TintColor.G),math.abs(current.B-target.TintColor.B))>.0001 then
+        color.TintColor=current:Lerp(target.TintColor,alpha)
+    end
 end
 -- Phase 02: geometry/clock-based lighting approximation. No pixel readback,
 -- no added lights, no renderer overrides, and no character or gameplay writes.
@@ -581,7 +666,7 @@ local function applyLighting()
     -- map lighting, shadow geometry and local lights intact.
     -- Gentle global color grading, not a light sensor or a shadow-only HDR curve.
     -- Preserve authored local lights; do not add light sources or disable shadows.
-    applyAdaptiveGrade(color,profile,1)
+    queueColorGrade(color,profile)
 
     -- Optional photographic depth of field. Never disable another
     -- effect authored by the experience or stack on an active external DOF.
@@ -679,6 +764,7 @@ local function applyLighting()
     managedSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
 end
 local function restoreLighting()
+    resetColorGrade()
     resetDynamicLighting()
     restoreManaged(Lighting)
     restoreManaged(Terrain)
@@ -1018,7 +1104,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v1.9",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.0",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1154,7 +1240,7 @@ local function syncControls()
     statusLabel.Text=string.format("%s  |  %s · %s",status,S.quality,S.mode)
 end
 local function changed(kind)
-    if kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
+    if kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
         S.quality="Custom"
     end
     if kind=="materials" then
@@ -1168,6 +1254,11 @@ local function changed(kind)
         else refreshLayers();task.spawn(scanWet)end
     elseif kind=="wetValues" then
         refreshLayers()
+    elseif kind=="color" then
+        if S.enabled and S.lightingEnabled then
+            local color=findOwnedEffect("XWM_Color")
+            if color then queueColorGrade(color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto) end
+        end
     elseif kind=="lighting" or kind=="fog" then
         if S.enabled and S.lightingEnabled then applyLighting()
         else restoreLighting() end
@@ -1394,8 +1485,6 @@ toggle(c,"Dynamic Lighting","dynamicLighting","lighting")
 slider(c,"Lighting Adapt Strength","lightingAdaptStrength",0,1,"lighting")
 slider(c,"Indoor Shadow Lift","indoorLift",0,1,"lighting")
 slider(c,"Lighting Adapt Speed","lightingAdaptSpeed",0,1,"lighting")
-toggle(c,"Adaptive Color Grading","adaptiveGrade","lighting")
-slider(c,"Adaptive Strength","adaptiveStrength",0,1,"lighting")
 slider(c,"Brightness","brightness",.5,4,"lighting")
 slider(c,"Exposure","exposure",-.5,.5,"lighting")
 slider(c,"Shadow Softness","shadowSoftness",0,1,"lighting")
@@ -1417,14 +1506,35 @@ slider(c,"Environment Diffuse","envDiffuse",0,1,"lighting")
 slider(c,"Bloom","bloomIntensity",0,.4,"lighting")
 slider(c,"Bloom Radius","bloomSize",0,56,"lighting")
 slider(c,"Bloom Threshold","bloomThreshold",.5,2,"lighting")
-slider(c,"Color Brightness","ccBrightness",-.1,.1,"lighting")
-slider(c,"Contrast","contrast",0,.4,"lighting")
-slider(c,"Saturation","saturation",0,.4,"lighting")
 slider(c,"Terrain Water Reflection","terrainWaterReflectance",0,1,"lighting")
 slider(c,"Terrain Water Clarity","terrainWaterTransparency",0,1,"lighting")
 rowButton(c,"Terapkan pencahayaan",function()
     applyLighting();status="Pencahayaan diperbarui";syncControls()
 end)
+
+local colorSection=section(pages.lighting,"INTELLIGENT COLOR CORRECTION")
+toggle(colorSection,"Adaptive Color Grading","adaptiveGrade","color")
+slider(colorSection,"Adaptive Strength","adaptiveStrength",0,1,"color")
+toggle(colorSection,"Estimated White Balance","autoWhiteBalance","color")
+slider(colorSection,"White Balance Strength","whiteBalanceStrength",0,1,"color")
+slider(colorSection,"Color Temperature (K)","colorTemperature",3500,9500,"color")
+slider(colorSection,"Tint (green / magenta)","colorTint",-1,1,"color")
+slider(colorSection,"Natural Saturation","naturalSaturation",0,1,"color")
+slider(colorSection,"Highlight Balance","gradeHighlight",0,1,"color")
+slider(colorSection,"Shadow Balance","gradeShadow",0,1,"color")
+slider(colorSection,"Color Smoothness","colorSmoothness",0,1,"color")
+slider(colorSection,"Color Brightness","ccBrightness",-.1,.1,"color")
+slider(colorSection,"Contrast","contrast",0,.4,"color")
+slider(colorSection,"Saturation","saturation",-.4,.4,"color")
+rowButton(colorSection,"Reset Color Grading",function()
+    S.adaptiveGrade=true;S.adaptiveStrength=.75
+    S.autoWhiteBalance=true;S.whiteBalanceStrength=.45
+    S.colorTemperature=6500;S.colorTint=0
+    S.naturalSaturation=.65;S.gradeHighlight=.60;S.gradeShadow=.50
+    S.colorSmoothness=.60;S.ccBrightness=0;S.contrast=.10;S.saturation=.055
+    changed("color")
+    status="Color grading kembali ke default";syncControls()
+end,Color3.fromRGB(60,88,124))
 
 local focusSection=section(pages.lighting,"CAMERA / DEPTH OF FIELD")
 toggle(focusSection,"Depth of Field (DOF)","dofEnabled","lighting")
@@ -1905,14 +2015,18 @@ task.spawn(function()
             local ok,err=pcall(updateDynamicLighting)
             if not ok then Suite.LastVisualError=tostring(err) end
         end
-        if Suite.Alive and S.enabled and S.lightingEnabled and S.adaptiveGrade then
+        if Suite.Alive and S.enabled and S.lightingEnabled then
             local color=findOwnedEffect("XWM_Color")
             if color and color:IsA("ColorCorrectionEffect") and color.Enabled then
-                applyAdaptiveGrade(color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto,.35)
+                local ok,err=pcall(queueColorGrade,color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto)
+                if not ok then Suite.LastVisualError=tostring(err) end
             end
         end
     end
 end)
+
+-- Track this single connection so Destroy disconnects it with the other resources.
+track(RunService.Heartbeat:Connect(stepColorGrade))
 
 function Suite:Restore()
     restoreAll()
@@ -1938,4 +2052,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v1.9] Advanced Lighting Engine ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.0] Intelligent Color Correction ready. Press F3 or V.")
