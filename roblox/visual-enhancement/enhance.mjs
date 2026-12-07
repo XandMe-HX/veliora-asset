@@ -3,8 +3,9 @@
 import {spawnSync} from "node:child_process";
 import {existsSync,statSync,mkdtempSync,mkdirSync,rmSync,copyFileSync,constants,realpathSync,readdirSync} from "node:fs";
 import {resolve,dirname,join} from "node:path";
+import {pathToFileURL} from "node:url";
 import {tmpdir} from "node:os";
-function parseArgs(args){
+export function parseArgs(args){
  const [kind,input,output,...rest]=args;
  if(!["image","video"].includes(kind)||!input||!output)throw Error("Usage: image|video INPUT OUTPUT [options]");
  if(input===output)throw Error("Input and output must be different");
@@ -26,7 +27,7 @@ function parseArgs(args){
  if(kind==="video"&&!/\.mp4$/i.test(output))throw Error("Video output must be MP4");
  return o
 }
-function buildFilters(o,{aiInput=false,video=false}={}){
+export function buildFilters(o,{aiInput=false,video=false}={}){
  const presets={natural:["hqdn3d=1.0:0.8:2.0:1.5","eq=contrast=1.02:saturation=1.015","unsharp=5:5:0.30:5:5:0"],clean:["hqdn3d=2.0:1.5:3.0:2.0","unsharp=5:5:0.22:5:5:0"],detail:["hqdn3d=0.7:0.5:1.2:1.0","unsharp=5:5:0.55:5:5:0"]};
  const f=[...presets[o.preset]];
  if(video&&o.fps!==null)f.unshift("minterpolate=fps="+o.fps+":mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff");
@@ -86,11 +87,13 @@ function main(){
    const duration=o.seconds===null?[]:["-t",String(o.seconds)];
    run(ff,["-hide_banner","-nostdin","-n",...inputArgs,...duration,"-map","0:v:0","-map",audioMap,
     "-vf",buildFilters(o,{aiInput:!!o.ai,video:true}),"-c:v","libx264","-preset","medium","-crf",String(o.crf),
-    "-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart","-shortest",result]);
+    "-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-af","apad","-movflags","+faststart","-shortest",result]);
   }
   if(!existsSync(result)||statSync(result).size===0)throw Error("No output produced");
   copyFileSync(result,o.output,constants.COPYFILE_EXCL);
   console.log("Saved:",o.output);
  }finally{rmSync(temp,{recursive:true,force:true})}
 }
-try{main()}catch(e){console.error("[ERROR]",e.message);process.exitCode=1}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+ try{main()}catch(e){console.error("[ERROR]",e.message);process.exitCode=1}
+}
