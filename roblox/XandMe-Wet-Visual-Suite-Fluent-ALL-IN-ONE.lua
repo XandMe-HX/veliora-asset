@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.8.5 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.8.6 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -40,17 +40,15 @@ wetRoot.Parent=Workspace
 local S={
     enabled=true,autoApply=true,
     adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=false,
-    adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,glossMode="Direct",
+    adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     visualFidelity=false,textureDetail=.55,specularBalance=.45,
     colorCorrectionEnabled=true,respectSceneColor=true,
-    fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
     wetFilmEnabled=true,wetStrength=1,reflectionBalance=.80,manualWet=false,wetMode="Original V10",
     adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
-    charEnabled=true,charReflectance=.30,charAccessoryBoost=.12,charGlossBias=.45,
-    charMaterial=Enum.Material.SmoothPlastic,shinyAccessories=true,
+    charEnabled=true,charReflectance=.30,shinyAccessories=true,shinyHead=false,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
     applyToNamedObjects=true,overlayReflectance=.01,
     overlayTransparency=.85,overlayDarkness=.12,overlayExpand=.04,
@@ -83,13 +81,12 @@ local QUALITY_ORDER={"Performance","Balanced","Adaptive Realism","Realistic","Ci
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
         visualFidelity=false,textureDetail=.55,specularBalance=.45,
-        fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
         wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
         adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
         autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
         naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
         dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
-        charReflectance=.28,charAccessoryBoost=.08,charGlossBias=.18,
+        charReflectance=.28,
         varnishEnabled=true,applyToFloors=true,applyToWalls=false,applyToNamedObjects=false,
         overlayReflectance=.045,overlayTransparency=.94,overlayDarkness=.025,overlayExpand=.015,
         maxLayers=350,brightness=1.85,envSpecular=.85,envDiffuse=.90,
@@ -100,25 +97,25 @@ local QUALITY_PRESETS={
         dofEnabled=false,cameraAutoFocus=true,cameraAdaptiveDOF=true,
         focusSpeed=.60,focusRange=160,cameraGuides=true,atmosphereDensity=.19,atmosphereHaze=.65,
         atmosphereGlare=.035,sunRaysIntensity=.22,sunlightGlow=.12},
-    Balanced={charReflectance=.25,charAccessoryBoost=.05,
+    Balanced={charReflectance=.25,
         overlayReflectance=.04,overlayTransparency=.90,overlayDarkness=.07,
         brightness=1.75,exposure=-.10,shadowSoftness=.32,bloomIntensity=.10,
         bloomSize=20,contrast=.09,saturation=.08,shadowLift=.48,highlightProtection=.65,
         atmosphereDensity=.24,atmosphereHaze=.85,
         atmosphereGlare=.06,sunRaysIntensity=.27,sunlightGlow=.20},
-    Ultra={charReflectance=.45,charAccessoryBoost=.12,
+    Ultra={charReflectance=.45,
         overlayReflectance=.08,overlayTransparency=.83,overlayDarkness=.12,
         brightness=1.95,exposure=-.04,shadowSoftness=.22,bloomIntensity=.15,
         bloomSize=27,contrast=.14,saturation=.12,shadowLift=.57,highlightProtection=.60,
         atmosphereDensity=.32,atmosphereHaze=1.5,
         atmosphereGlare=.13,sunRaysIntensity=.55,sunlightGlow=.40},
-    ["High Ultra"]={charReflectance=.60,charAccessoryBoost=.17,
+    ["High Ultra"]={charReflectance=.60,
         overlayReflectance=.11,overlayTransparency=.83,overlayDarkness=.13,
         brightness=2.03,exposure=-.02,shadowSoftness=.17,bloomIntensity=.18,
         bloomSize=30,contrast=.16,saturation=.14,shadowLift=.61,highlightProtection=.60,
         atmosphereDensity=.35,atmosphereHaze=1.75,
         atmosphereGlare=.17,sunRaysIntensity=.68,sunlightGlow=.46},
-    Max={charReflectance=.78,charAccessoryBoost=.23,
+    Max={charReflectance=.78,
         overlayReflectance=.15,overlayTransparency=.81,overlayDarkness=.14,
         brightness=2.10,exposure=0,shadowSoftness=.12,bloomIntensity=.21,
         bloomSize=32,contrast=.19,saturation=.16,shadowLift=.65,highlightProtection=.58,
@@ -131,12 +128,12 @@ local QUALITY_PRESETS={
     Cinematic={contrast=.15,saturation=.075,shadowTone=.55,highlightProtection=.80,
         bloomIntensity=.12,bloomSize=26,atmosphereHaze=.90,sunRaysIntensity=.35},
     Photorealism={wetFilmEnabled=false,smartMaterials=true,envSpecular=1,
-        visualFidelity=true,textureDetail=.85,specularBalance=.70,glossMode="Natural",
+        visualFidelity=true,textureDetail=.85,specularBalance=.70,
         envDiffuse=.96,shadowSoftness=.47,highlightProtection=.82,
         naturalSaturation=.78,contrast=.07,saturation=.045,atmosphereDensity=.14,
         atmosphereHaze=.48,distanceDetail=.90,bloomIntensity=.045},
     ["Ultra Realism"]={maxLayers=550,envSpecular=1,envDiffuse=.96,
-        visualFidelity=true,textureDetail=.55,specularBalance=.40,glossMode="Enhanced",
+        visualFidelity=true,textureDetail=.55,specularBalance=.40,
         shadowSoftness=.50,highlightProtection=.82,contrast=.09,saturation=.055,
         atmosphereDensity=.19,atmosphereHaze=.60,bloomIntensity=.085,wetStrength=.75},
     ["Wet Cinematic"]={wetFilmEnabled=true,smartMaterials=true,maxLayers=450,wetStrength=.90,
@@ -186,15 +183,14 @@ local MODE_PROFILES={
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","performanceScaleOptics",
-    "adaptiveGrade","adaptiveStrength","smartMaterials","glossMode",
+    "adaptiveGrade","adaptiveStrength","smartMaterials",
     "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
-    "fabricSheen","leatherSheen","metalSheen","plasticSheen",
     "wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode",
     "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
-    "enabled","autoApply","charEnabled","charReflectance","charAccessoryBoost","charGlossBias",
+    "enabled","autoApply","charEnabled","charReflectance","shinyHead",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
     "overlayDarkness","overlayExpand","maxLayers","lightingEnabled",
@@ -215,11 +211,10 @@ local FIELD_RANGES={
     targetFPS={30,120},
     atmosphereAdaptStrength={0,1},distanceDetail={0,1},nightAtmosphere={0,1},atmosphereSmoothness={0,1},
     wetStrength={0,1},reflectionBalance={0,1},
-    fabricSheen={0,.08},leatherSheen={0,.18},metalSheen={0,.45},plasticSheen={0,.20},
     adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
     whiteBalanceStrength={0,1},colorTemperature={3500,9500},colorTint={-1,1},
     naturalSaturation={0,1},gradeHighlight={0,1},gradeShadow={0,1},colorSmoothness={0,1},
-    charReflectance={0,1},charAccessoryBoost={0,.6},charGlossBias={0,1},
+    charReflectance={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
     overlayDarkness={0,.35},overlayExpand={.012,.05},
     maxLayers={100,1200},brightness={.5,4},envSpecular={0,1},
@@ -254,7 +249,6 @@ local diskSaveAvailable=fileRead~=nil and fileWrite~=nil
 local function snapshot()
     local data={}
     for _,key in ipairs(SAVE_FIELDS)do data[key]=S[key]end
-    data.charMaterial=S.charMaterial.Name
     return data
 end
 local PresetUI={defaults=snapshot(),slotCount=6,format="XWM_CONFIG",version=1}
@@ -272,15 +266,10 @@ function PresetUI.validate(data)
                 if not bounds or value~=value or math.abs(value)==math.huge
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
             elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
-            elseif key=="glossMode" and value~="Natural" and value~="Enhanced" and value~="Legacy" and value~="Original" and value~="Direct" then return nil,"Gloss mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
             elseif key=="quality" and not (QUALITY_PRESETS[value] or value=="Custom") then return nil,"Preset tidak dikenal" end
             clean[key]=value;count+=1
         end
-    end
-    if data.charMaterial~=nil then
-        if data.charMaterial~="SmoothPlastic" and data.charMaterial~="Plastic" then return nil,"Material glossy tidak dikenal" end
-        clean.charMaterial=data.charMaterial;count+=1
     end
     if count==0 then return nil,"Tidak ada pengaturan yang dikenali" end
     return clean
@@ -295,7 +284,6 @@ end
 local function applySnapshot(data)
     if type(data)~="table" then return false end
     for _,key in ipairs(SAVE_FIELDS) do S[key]=PresetUI.defaults[key] end
-    S.charMaterial=Enum.Material.SmoothPlastic
     -- Older saved wet configurations were authored for the thin film engine.
     if data.wetMode==nil then S.wetMode="Adaptive" end
     for _,key in ipairs(SAVE_FIELDS)do
@@ -310,19 +298,12 @@ local function applySnapshot(data)
             S[key]=value
         elseif key=="wetMode" and (value=="Original V9" or value=="Original V10" or value=="Adaptive") then
             S[key]=value
-        elseif key=="glossMode" and (value=="Natural" or value=="Enhanced" or value=="Legacy" or value=="Original" or value=="Direct") then
-            S[key]=value
         elseif key=="mode" and type(value)=="string" and MODE_PROFILES[value] then
             S[key]=value
         elseif key=="quality" and type(value)=="string"
             and (QUALITY_PRESETS[value] or value=="Custom") then
             S[key]=value
         end
-    end
-    if data.charMaterial=="Plastic" then
-        S.charMaterial=Enum.Material.Plastic
-    elseif data.charMaterial=="SmoothPlastic" then
-        S.charMaterial=Enum.Material.SmoothPlastic
     end
     if S.quality=="Off" then S.enabled=false end
     return true
@@ -1156,42 +1137,7 @@ local function characterAncestor(part)
 end
 -- Avatar appearance protection: only standard body parts and verified
 -- body-mounted accessories may receive gloss. Unknown/custom parts fail closed.
-local function glossTarget(part,model)
-    if part.Parent==model then
-        local n=part.Name
-        if n=="Torso" or n=="UpperTorso" or n=="LowerTorso"
-            or n=="Left Arm" or n=="Right Arm" or n=="Left Leg" or n=="Right Leg"
-            or n=="LeftUpperArm" or n=="RightUpperArm"
-            or n=="LeftLowerArm" or n=="RightLowerArm"
-            or n=="LeftHand" or n=="RightHand"
-            or n=="LeftUpperLeg" or n=="RightUpperLeg"
-            or n=="LeftLowerLeg" or n=="RightLowerLeg"
-            or n=="LeftFoot" or n=="RightFoot" then
-            return "body"
-        end
-        return nil
-    end
-    local accessory=part.Parent
-    if not accessory or not accessory:IsA("Accessory")
-        or accessory.Parent~=model or part.Name~="Handle" then return nil end
-    -- Never coat hair, hats, face items, eyebrows, eyelashes or unknown items.
-    local kind=accessory.AccessoryType.Name
-    if kind~="Back" and kind~="Front" and kind~="Waist"
-        and kind~="Shoulder" and kind~="Neck" then return nil end
-    -- AccessoryType alone is not trustworthy for custom or late-loaded assets.
-    local weld=part:FindFirstChild("AccessoryWeld")
-    if not weld or not (weld:IsA("JointInstance") or weld:IsA("WeldConstraint")) then
-        return nil
-    end
-    local other=if weld.Part0==part then weld.Part1
-        elseif weld.Part1==part then weld.Part0 else nil
-    if not other or other.Parent~=model or glossTarget(other,model)~="body" then
-        return nil
-    end
-    return "accessory"
-end
--- Phase 04: classify authored materials without mutating native Material,
--- MaterialVariant, texture maps, color, geometry or physical properties.
+-- Map material classification is independent of character gloss.
 local MaterialEngine={
     service=game:GetService("MaterialService"),
     classes={
@@ -1231,165 +1177,53 @@ function MaterialEngine.protectedSurface(part,allowClassicTexture,baseMaterial)
     end
     return false
 end
-function MaterialEngine.classicClothing(part,model)
-    local name=part.Name
-    local torso=name=="Torso" or name=="UpperTorso" or name=="LowerTorso"
-    local arm=string.find(name,"Arm",1,true)~=nil or string.find(name,"Hand",1,true)~=nil
-    local leg=string.find(name,"Leg",1,true)~=nil or string.find(name,"Foot",1,true)~=nil
-    local shirt=model:FindFirstChildOfClass("Shirt")
-    local pants=model:FindFirstChildOfClass("Pants")
-    local graphic=model:FindFirstChildOfClass("ShirtGraphic")
-    return (shirt~=nil and (torso or arm)) or (pants~=nil and (torso or leg))
-        or (graphic~=nil and torso)
-end
-function MaterialEngine.classify(part,model,target,allowClassicTexture)
-    if MaterialEngine.protectedSurface(part,allowClassicTexture) then return "protected" end
-    if target=="body" and model and MaterialEngine.classicClothing(part,model) then
-        return "fabric"
-    end
-    local class=MaterialEngine.classes[part.Material.Name]
-    if target=="body" and class=="plastic" then return "body" end
-    return class or "protected"
-end
-function MaterialEngine.cap(class)
-    if class=="fabric" then return S.fabricSheen end
-    if class=="leather" then return S.leatherSheen end
-    if class=="metal" then return S.metalSheen end
-    if class=="plastic" then return S.plasticSheen end
-    if class=="body" then return math.min(S.plasticSheen,.045) end
-    if class=="corroded" then return math.min(S.metalSheen,.055) end
-    if class=="wood" then return .045 end
-    if class=="stone" then return .04 end
-    if class=="polished" then return .15 end
-    return 0
-end
-function MaterialEngine.glossValue(raw,bias,boost,cap,original,mode)
-    raw=clamp(raw,0,1)
-    local result=1-(1-raw)^1.6
-    result=clamp(result+result*(1-result)*clamp(bias,0,1),0,1)
-    result=clamp(result*(1+boost),0,1)
-    if mode=="Legacy" then return math.max(original,result) end
-    return if cap>original then original+(cap-original)*result else original
-end
--- Phase 13: optional material-aware highlight restraint. No normal-map or
--- roughness-map reconstruction; never write material, color or texture assets.
-function MaterialEngine.fidelityCap(cap,class,mode,luminance,detail,balance)
-    if mode=="Legacy" or cap<=0 then return cap end
-    local sensitive=if class=="fabric" then .85 elseif class=="body" then 1
-        elseif class=="plastic" then .75 elseif class=="leather" then .45
-        elseif class=="metal" or class=="polished" then .10 else .30
-    local bright=clamp(luminance,0,1)
-    -- Small restraint only: at most 24% of the prior cap, not a new hard ceiling.
-    return cap*(1-.24*sensitive*clamp(detail,0,1)*clamp(balance,0,1)*(.45+.55*bright))
-end
-function MaterialEngine.luminance(color)
-    return .2126*color.R+.7152*color.G+.0722*color.B
-end
--- Original v1.7.1 coating: the original curve AND native material selection.
--- Keep the v1.7.1 head/accessory allowlist and later authored-PBR/variant opt-outs.
-function MaterialEngine.originalGlossValue(requested,bias,boost,target)
-    local raw=clamp(requested,0,1)
-    local result=1-(1-raw)^1.6
-    -- Extra coating bias, monotonic with exact 0 and 1 endpoints.
-    -- This does not measure ambient light or create reflections in total darkness.
-    result=clamp(result+result*(1-result)*clamp(bias,0,1),0,1)
-    if target=="accessory" then
-        result=clamp(result*(1+boost),0,1)
-    end
-    return result
-end
-function MaterialEngine.originalEligible(part,model,material,shiny)
-    local target=glossTarget(part,model)
-    if target==nil or (target=="accessory" and not shiny) then return nil end
-    local base=managedBase(part,"Material")
-    if not base or MaterialEngine.protectedSurface(part,true,base)
-        or MaterialEngine.protectedSurface(part,true,material) then return nil end
-    return target
-end
--- Direct mode follows the supplied makeCharacterShiny implementation.
--- The only exceptions are root/head protection and an explicit authored opt-out.
-function MaterialEngine.directTarget(part,model,shiny)
+-- Original character coating: direct material and reflectance.
+function MaterialEngine.directTarget(part,model,shiny,headEnabled)
     if not part:IsA("BasePart") or not part:IsDescendantOf(model) then return nil end
     if part:GetAttribute("XWM_PreserveMaterial")==true then return nil end
     local node=part
     local accessory=nil
+    local onHead=false
     while node and node~=model do
-        if node.Name=="Head" or node.Name=="HumanoidRootPart" then return nil end
+        if node.Name=="HumanoidRootPart" then return nil end
+        if node.Name=="Head" then onHead=true end
         if node:IsA("Accessory") then accessory=node end
         node=node.Parent
     end
-    if not accessory then return "body" end
+    if not accessory then return if onHead and not headEnabled then nil else "body" end
     if not shiny then return nil end
     local kind=accessory.AccessoryType.Name
-    if kind=="Hat" or kind=="Hair" or kind=="Face" or kind=="Eyebrow" or kind=="Eyelash" then return nil end
+    if kind=="Hat" or kind=="Hair" or kind=="Face" or kind=="Eyebrow" or kind=="Eyelash" then onHead=true end
     -- Protect head-mounted accessories even when AccessoryType is incorrect.
     local handle=accessory:FindFirstChild("Handle")
     if handle then
         for _,joint in ipairs(handle:GetChildren()) do
             if joint:IsA("JointInstance") or joint:IsA("WeldConstraint") then
                 local other=if joint.Part0==handle then joint.Part1 elseif joint.Part1==handle then joint.Part0 else nil
-                if other and other.Name=="Head" then return nil end
+                if other and other.Name=="Head" then onHead=true end
             end
         end
         local head=model:FindFirstChild("Head")
         if head then
             for _,attachment in ipairs(handle:GetChildren()) do
-                if attachment:IsA("Attachment") and head:FindFirstChild(attachment.Name) then return nil end
+                if attachment:IsA("Attachment") and head:FindFirstChild(attachment.Name) then onHead=true end
             end
         end
     end
+    if onHead and not headEnabled then return nil end
     return "accessory"
 end
-function MaterialEngine.directGlossValue(requested)
-    return clamp(requested,0,1)
-end
-function MaterialEngine.applyOriginal(part,model,material,requested,bias,boost,shiny,direct)
-    local target=if direct then MaterialEngine.directTarget(part,model,shiny)
-        else MaterialEngine.originalEligible(part,model,material,shiny)
-    if not target then restorePart(part);return false end
-    if not managedSet(part,"Material",material) then restorePart(part);return false end
-    local reflectance=if direct then MaterialEngine.directGlossValue(requested)
-        else MaterialEngine.originalGlossValue(requested,bias,boost,target)
-    if not managedSet(part,"Reflectance",reflectance) then
-        restorePart(part);return false
-    end
+function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled)
+    if not MaterialEngine.directTarget(part,model,shiny,headEnabled) then restorePart(part);return false end
+    -- Same property writes as makeCharacterShiny; managed for restoration.
+    if not managedSet(part,"Material",Enum.Material.SmoothPlastic) then restorePart(part);return false end
+    if not managedSet(part,"Reflectance",clamp(requested,0,1)) then restorePart(part);return false end
     partOriginals[part]=true
     return true
 end
 local function applyCharacterPart(part,model)
     if not Suite.Alive or not S.enabled or not S.charEnabled then restorePart(part);return end
-    if S.glossMode=="Original" or S.glossMode=="Direct" then
-        MaterialEngine.applyOriginal(part,model,S.charMaterial,S.charReflectance,S.charGlossBias,S.charAccessoryBoost,S.shinyAccessories,S.glossMode=="Direct")
-        return
-    end
-    local target=glossTarget(part,model)
-    if target==nil or (target=="accessory" and not S.shinyAccessories) then
-        restorePart(part)
-        return
-    end
-    -- Keep face/head allowlist, PBR, layered clothes and original material.
-    restoreManaged(part,"Material")
-    local mode=S.glossMode
-    local class=MaterialEngine.classify(part,model,target,mode~="Natural")
-    if class=="protected" or class=="matte" then restorePart(part);return end
-    local cap=MaterialEngine.cap(class)
-    if mode=="Enhanced" then
-        local caps={fabric=.32,leather=.48,metal=.75,plastic=.60,body=.55,
-            corroded=.20,wood=.16,stone=.20,polished=.65}
-        cap=math.max(cap,caps[class] or 0)
-    elseif mode=="Legacy" then
-        cap=1
-    end
-    if S.visualFidelity and mode~="Legacy" then
-        cap=MaterialEngine.fidelityCap(cap,class,mode,MaterialEngine.luminance(part.Color),S.textureDetail,S.specularBalance)
-    end
-    if cap<=0 then restorePart(part);return end
-    local originalReflectance=managedBase(part,"Reflectance")
-    if originalReflectance==nil then restorePart(part);return end
-    partOriginals[part]=true
-    local reflectance=MaterialEngine.glossValue(S.charReflectance,S.charGlossBias,
-        if target=="accessory" then S.charAccessoryBoost else 0,cap,originalReflectance,mode)
-    managedSet(part,"Reflectance",reflectance)
+    MaterialEngine.applyDirect(part,model,S.charReflectance,S.shinyAccessories,S.shinyHead)
 end
 local function applyCharacter(model)
     if not Suite.Alive or not model or not model:IsDescendantOf(Workspace) then return end
@@ -1803,7 +1637,8 @@ local function applyQuality(name)
     -- All quality presets start from one complete baseline. Session/UI
     -- preferences and user-selected time mode are kept unless overridden.
     local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
-        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,glossMode=true,wetMode=true}
+        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,wetMode=true,
+        charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true}
     restoreParts()
     restoreLighting()
     clearLayers()
@@ -1812,7 +1647,7 @@ local function applyQuality(name)
         if not keep[key] then S[key]=PresetUI.defaults[key] end
     end
     for key,value in pairs(preset)do
-        if key~="glossMode" or (S.glossMode~="Legacy" and S.glossMode~="Original" and S.glossMode~="Direct") then S[key]=value end
+        if not keep[key] then S[key]=value end
     end
     -- Keep original Glass tuning when changing global quality profiles.
     if S.wetMode~="Adaptive" then
@@ -1902,7 +1737,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.5",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.6",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -2285,64 +2120,27 @@ toggle(PresetUI.quick,"Depth of Field","dofEnabled","camera")
 slider(PresetUI.quick,"Character Gloss","charReflectance",0,1,"char")
 slider(PresetUI.quick,"Brightness","brightness",.5,4,"lighting")
 
-local a=section(pages.characters,"CHARACTER GLOSS")
-toggle(a,"Aktifkan player dan NPC","charEnabled","char")
-toggle(a,"Smart Map Materials","smartMaterials","materials")
-optionGrid(a,{"Direct","Original","Legacy","Natural","Enhanced"},"glossMode",function(mode)
-    S.glossMode=mode;changed("char");status="Gloss mode: "..mode;syncControls()
-end,2)
-toggle(a,"Aksesori tubuh ikut mengilap","shinyAccessories","char")
-slider(a,"Character Gloss / Direct Reflectance","charReflectance",0,1,"char")
-slider(a,"Gloss Boost (curve modes)","charGlossBias",0,1,"char")
-slider(a,"Accessory Boost (curve modes)","charAccessoryBoost",0,.6,"char")
-slider(a,"Specular Retention (global)","specularRetention",0,1,"lighting")
-rowButton(a,"Gloss Boost • Strong",function()
-    if S.glossMode=="Direct" then S.charReflectance=.5 else S.charGlossBias=.85 end
-    S.specularRetention=1
-    changed("char")
-    changed("lighting")
-    status="Gloss boost aktif";syncControls()
-end,Color3.fromRGB(60,88,124))
-rowButton(a,"Natural Material Profile",function()
-    S.smartMaterials=true;S.glossMode="Natural"
-    S.fabricSheen=.035;S.leatherSheen=.09;S.metalSheen=.30;S.plasticSheen=.11
-    changed("materials")
-    status="Material asli dipertahankan";syncControls()
+local a=section(pages.characters,"ORIGINAL CHARACTER GLOSS")
+toggle(a,"Character Glossy (Player & NPC)","charEnabled","char")
+slider(a,"Gloss Strength / Reflectance","charReflectance",0,1,"char")
+toggle(a,"Glossy Accessories","shinyAccessories","char")
+toggle(a,"Glossy Head / Head Accessories","shinyHead","char")
+rowButton(a,"Reset Original 0.3",function()
+    S.charReflectance=.3
+    changed("char");status="Original gloss 0.3";syncControls()
 end)
-rowButton(a,"My Original Glossy 0.3",function()
-    S.glossMode="Direct";S.charMaterial=Enum.Material.SmoothPlastic
-    S.charReflectance=.3;S.shinyAccessories=true
-    changed("char");status="Direct reflectance aktif";syncControls()
+rowButton(a,"Strong Gloss 0.5",function()
+    S.charReflectance=.5
+    changed("char");status="Gloss 0.5";syncControls()
 end,Color3.fromRGB(60,88,124))
-rowButton(a,"Original Glossy v1.7.1",function()
-    S.glossMode="Original";S.charMaterial=Enum.Material.SmoothPlastic
-    S.charReflectance=.45;S.charGlossBias=.45;S.charAccessoryBoost=.12;S.shinyAccessories=true
-    changed("char");status="Original v1.7.1 gloss aktif";syncControls()
-end,Color3.fromRGB(60,88,124))
-rowButton(a,"Material SmoothPlastic (Original)",function()
-    S.charMaterial=Enum.Material.SmoothPlastic; if S.glossMode~="Direct" then S.glossMode="Original" end;changed("char")
-end)
-rowButton(a,"Material Plastic (Original)",function()
-    S.charMaterial=Enum.Material.Plastic; if S.glossMode~="Direct" then S.glossMode="Original" end;changed("char")
-end)
-rowButton(a,"Legacy Character Gloss",function()
-    S.glossMode="Legacy";S.charReflectance=.45;S.charGlossBias=.45
-    changed("materials")
-    status="Legacy reflectance-only aktif";syncControls()
-end,Color3.fromRGB(60,88,124))
-local materialSection=section(pages.characters,"ADVANCED MATERIAL & TEXTURE")
-toggle(materialSection,"Visual Fidelity Refinement","visualFidelity","materials")
-slider(materialSection,"Texture Detail Preservation","textureDetail",0,1,"materials")
-slider(materialSection,"Natural Specular Balance","specularBalance",0,1,"materials")
-slider(materialSection,"Fabric Sheen Cap","fabricSheen",0,.08,"char")
-slider(materialSection,"Leather Sheen Cap","leatherSheen",0,.18,"char")
-slider(materialSection,"Metal Reflection Cap","metalSheen",0,.45,"char")
-slider(materialSection,"Plastic Reflection Cap","plasticSheen",0,.20,"char")
 rowButton(a,"Terapkan ke seluruh karakter",function()
     scanCharacters();status="Karakter diperbarui";syncControls()
-end,Color3.fromRGB(60,88,124))
+end)
 
 local b=section(pages.varnish,"ADVANCED REFLECTION ENGINE")
+toggle(b,"Smart Map Materials","smartMaterials","wetValues")
+toggle(b,"Map Visual Fidelity","visualFidelity","wetValues")
+slider(b,"Natural Specular Balance (Adaptive Map)","specularBalance",0,1,"wetValues")
 toggle(b,"Aktifkan lapisan basah","varnishEnabled","wet")
 toggle(b,"Wet Overlay (off = native only)","wetFilmEnabled","wet")
 optionGrid(b,{"Original V9","Original V10","Adaptive"},"wetMode",function(mode)
@@ -2726,8 +2524,8 @@ rowButton(PresetUI.transfer,"Import & apply configuration",function()
     status="Konfigurasi berhasil diimpor";syncControls()
 end)
 PresetUI.categories={
-    {"Character & Materials",{"charEnabled","smartMaterials","glossMode","visualFidelity","textureDetail","specularBalance","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
-    {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
+    {"Character & Materials",{"charEnabled","shinyAccessories","shinyHead","charReflectance"}},
+    {"Reflection",{"smartMaterials","visualFidelity","textureDetail","specularBalance","varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
@@ -2739,7 +2537,6 @@ for _,category in ipairs(PresetUI.categories) do
     local label,keys=category[1],category[2]
     rowButton(PresetUI.resetSection,"Reset "..label,function()
         for _,key in ipairs(keys) do S[key]=PresetUI.defaults[key] end
-        if label=="Character & Materials" then S.charMaterial=Enum.Material.SmoothPlastic end
         S.quality=if S.enabled then "Custom" else "Off"
         if S.enabled then
             if label=="Character & Materials" then changed("materials")
@@ -2788,9 +2585,10 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.8.5",Studio=RunService:IsStudio(),Enabled=S.enabled,
-        Preset=S.quality,GlossMode=S.glossMode,GlossRequested=S.charReflectance,
-        OriginalMaterial=S.charMaterial.Name,WetMode=S.wetMode,
+    local report={Version="2.8.6",Studio=RunService:IsStudio(),Enabled=S.enabled,
+        Preset=S.quality,GlossMode="Direct",GlossRequested=S.charReflectance,
+        GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
+        OriginalMaterial="SmoothPlastic",WetMode=S.wetMode,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
@@ -2803,23 +2601,14 @@ function Suite:GetVisualReport()
     if char then
         for _,part in ipairs(char:GetDescendants()) do
             if part:IsA("BasePart") then
-                local target=if S.glossMode=="Direct" then MaterialEngine.directTarget(part,char,S.shinyAccessories) else glossTarget(part,char)
-                if not target or (target=="accessory" and not S.shinyAccessories) then
-                    report.Character.Excluded+=1
+                local target=MaterialEngine.directTarget(part,char,S.shinyAccessories,S.shinyHead)
+                if not target then report.Character.Excluded+=1
                 else
-                    local class=MaterialEngine.classify(part,char,target,S.glossMode~="Natural")
-                    report.Character.Classes[class]=(report.Character.Classes[class] or 0)+1
-                    local eligible=if S.glossMode=="Direct" then true
-                        elseif S.glossMode=="Original" then MaterialEngine.originalEligible(part,char,S.charMaterial,S.shinyAccessories)~=nil
-                        else class~="protected" and class~="matte" and MaterialEngine.cap(class)>0
-                    if not eligible then
-                        report.Character.Protected+=1
-                    else
-                        report.Character.Eligible+=1
-                        if part.Reflectance>.01 then report.Character.VisibleReflectance+=1 end
-                    end
-                    if partOriginals[part] then report.Character.Managed+=1 end
+                    report.Character.Eligible+=1
+                    report.Character.Classes[target]=(report.Character.Classes[target] or 0)+1
+                    if part.Reflectance>.01 then report.Character.VisibleReflectance+=1 end
                 end
+                if partOriginals[part] then report.Character.Managed+=1 end
             end
         end
     end
@@ -2852,70 +2641,29 @@ function Suite:RunStudioChecks()
     local r15=makeFixture("Part",model,"UpperTorso")
     local root=makeFixture("Part",model,"HumanoidRootPart")
     check("R6 and R15 body eligibility",function()
-        assert(glossTarget(torso,model)=="body")
-        assert(glossTarget(r15,model)=="body")
+        assert(MaterialEngine.directTarget(torso,model,true,false)=="body")
+        assert(MaterialEngine.directTarget(r15,model,true,false)=="body")
     end)
-    check("Head and root exclusion",function()
-        assert(glossTarget(head,model)==nil)
-        assert(glossTarget(root,model)==nil)
+    check("Head toggle and permanent root exclusion",function()
+        assert(MaterialEngine.directTarget(head,model,true,false)==nil)
+        assert(MaterialEngine.directTarget(head,model,true,true)=="body")
+        assert(MaterialEngine.directTarget(root,model,true,true)==nil)
+        head.Material=Enum.Material.Plastic
+        head.Reflectance=.1
+        assert(MaterialEngine.applyDirect(head,model,.5,true,true))
+        assert(head.Material==Enum.Material.SmoothPlastic and near(head.Reflectance,.5))
+        assert(not MaterialEngine.applyDirect(head,model,.5,true,false))
+        assert(head.Material==Enum.Material.Plastic and near(head.Reflectance,.1))
     end)
     check("Explicit material opt-out",function()
         torso:SetAttribute("XWM_PreserveMaterial",true)
-        assert(MaterialEngine.protectedSurface(torso,true))
+        assert(not MaterialEngine.applyDirect(torso,model,.3,true,true))
         torso:SetAttribute("XWM_PreserveMaterial",nil)
     end)
-    check("PBR protection in Legacy mode",function()
+    check("Adaptive map PBR protection",function()
         local mesh=makeFixture("MeshPart",model,"LeftUpperArm")
         makeFixture("SurfaceAppearance",mesh)
-        assert(MaterialEngine.protectedSurface(mesh,true))
-    end)
-    check("Original v1.7.1 formula and material round trip",function()
-        local body=makeFixture("Part",model,"Left Arm")
-        body.Material=Enum.Material.Fabric
-        body.Reflectance=.15
-        local expected=MaterialEngine.originalGlossValue(.45,.45,.12,"body")
-        assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,.45,.45,.12,true))
-        assert(body.Material==Enum.Material.SmoothPlastic)
-        assert(near(body.Reflectance,expected))
-        assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,0,.45,.12,true))
-        assert(near(body.Reflectance,0))
-        restorePart(body)
-        assert(body.Material==Enum.Material.Fabric and near(body.Reflectance,.15))
-    end)
-    check("Original coating keeps head and authored opt-out unchanged",function()
-        local original=head.Material
-        assert(not MaterialEngine.applyOriginal(head,model,Enum.Material.SmoothPlastic,1,1,.6,true))
-        assert(head.Material==original and near(head.Reflectance,0))
-        torso:SetAttribute("XWM_PreserveMaterial",true)
-        assert(not MaterialEngine.applyOriginal(torso,model,Enum.Material.SmoothPlastic,1,1,.6,true))
-        torso:SetAttribute("XWM_PreserveMaterial",nil)
-    end)
-    check("Original preset material validation",function()
-        local clean=PresetUI.validate({glossMode="Original",charMaterial="Plastic"})
-        assert(clean and clean.glossMode=="Original" and clean.charMaterial=="Plastic")
-        assert(PresetUI.validate({glossMode="Original",charMaterial="Neon"})==nil)
-    end)
-    check("Legacy gloss endpoints",function()
-        assert(near(MaterialEngine.glossValue(0,.45,0,1,0,"Legacy"),0))
-        assert(near(MaterialEngine.glossValue(1,.45,0,1,0,"Legacy"),1))
-    end)
-    check("Enhanced gloss cap and monotonic response",function()
-        local last=0
-        for i=0,10 do
-            local value=MaterialEngine.glossValue(i/10,.45,0,.32,0,"Enhanced")
-            assert(value>=last and value<=.3201);last=value
-        end
-        assert(near(last,.32))
-    end)
-    check("Legacy fidelity cap is unchanged",function()
-        assert(near(MaterialEngine.fidelityCap(1,"body","Legacy",1,1,1),1))
-    end)
-    check("Fidelity cap is bounded and material-specific",function()
-        local body=MaterialEngine.fidelityCap(.55,"body","Enhanced",1,1,1)
-        local metal=MaterialEngine.fidelityCap(.75,"metal","Enhanced",1,1,1)
-        assert(body>=.55*.76-.0001 and body<=.55)
-        assert(metal/.75>body/.55)
-        assert(near(MaterialEngine.fidelityCap(.55,"body","Enhanced",1,0,1),.55))
+        assert(MaterialEngine.protectedSurface(mesh))
     end)
     check("Shadow lift does not darken authored ambient",function()
         local base=Color3.new(.8,.3,.1)
@@ -2926,9 +2674,6 @@ function Suite:RunStudioChecks()
     check("Manual exposure has no hidden subtraction",function()
         assert(near(lightState.exposureBase(.02,0),.02))
         assert(near(lightState.exposureBase(.5,.3),.45))
-    end)
-    check("Authored reflectance floor",function()
-        assert(near(MaterialEngine.glossValue(0,0,0,.1,.4,"Natural"),.4))
     end)
     check("Managed restore",function()
         local part=makeFixture("Part")
@@ -2947,38 +2692,33 @@ function Suite:RunStudioChecks()
         assert(near(part.Reflectance,.25))
     end)
     check("Reject invalid configuration",function()
-        assert(PresetUI.validate({glossMode="Invalid"})==nil)
+        assert(PresetUI.validate({shinyHead="true"})==nil)
         assert(PresetUI.validate({targetFPS=999})==nil)
         assert(PresetUI.validate({charReflectance="1"})==nil)
     end)
-    check("Accept valid partial configuration",function()
-        local clean=PresetUI.validate({glossMode="Legacy",charReflectance=1,targetFPS=60})
-        assert(clean and clean.glossMode=="Legacy" and clean.charReflectance==1)
+    check("Accept valid partial configuration and ignore retired modes",function()
+        local clean=PresetUI.validate({glossMode="Legacy",charReflectance=.3,shinyHead=true,targetFPS=60})
+        assert(clean and clean.glossMode==nil and clean.charReflectance==.3 and clean.shinyHead==true)
     end)
-    check("Direct gloss uses requested reflectance exactly",function()
-        local body=makeFixture("Part",model,"Right Arm")
-        assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,.3,.9,.6,true,true))
-        assert(near(body.Reflectance,.3) and body.Material==Enum.Material.SmoothPlastic)
-        restorePart(body)
-    end)
-    check("Direct mode coats arbitrary named character descendants",function()
+    check("Direct character gloss and restore",function()
         local folder=makeFixture("Folder",model,"CustomBody")
         local body=makeFixture("Part",folder,"CustomMesh")
         body.Material=Enum.Material.Fabric
         body.Reflectance=.1
-        assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,.3,.9,.6,true,true))
+        assert(MaterialEngine.applyDirect(body,model,.3,true,false))
         assert(body.Material==Enum.Material.SmoothPlastic and near(body.Reflectance,.3))
+        assert(MaterialEngine.applyDirect(body,model,1,true,false))
+        assert(near(body.Reflectance,1))
         restorePart(body)
         assert(body.Material==Enum.Material.Fabric and near(body.Reflectance,.1))
-        assert(not MaterialEngine.applyOriginal(head,model,Enum.Material.SmoothPlastic,.3,0,0,true,true))
-        assert(not MaterialEngine.applyOriginal(root,model,Enum.Material.SmoothPlastic,.3,0,0,true,true))
         local acc=makeFixture("Accessory",model,"CustomAccessory")
         local handle=makeFixture("Part",acc,"Handle")
-        assert(MaterialEngine.directTarget(handle,model,true)=="accessory")
-        assert(MaterialEngine.directTarget(handle,model,false)==nil)
+        assert(MaterialEngine.directTarget(handle,model,true,false)=="accessory")
+        assert(MaterialEngine.directTarget(handle,model,false,true)==nil)
         local weld=makeFixture("WeldConstraint",handle,"AccessoryWeld")
         weld.Part0=handle;weld.Part1=head
-        assert(MaterialEngine.directTarget(handle,model,true)==nil)
+        assert(MaterialEngine.directTarget(handle,model,true,false)==nil)
+        assert(MaterialEngine.directTarget(handle,model,true,true)=="accessory")
     end)
     check("Original clone keeps shape and removes children",function()
         local source=makeFixture("Part")
@@ -3440,4 +3180,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.8.5] Original Character Gloss ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.8.6] Original Character Gloss ready. Press F3 or V.")
