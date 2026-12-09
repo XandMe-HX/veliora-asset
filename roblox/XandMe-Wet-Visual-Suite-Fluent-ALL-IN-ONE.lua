@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.8.4 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.8.5 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -1306,11 +1306,46 @@ function MaterialEngine.originalEligible(part,model,material,shiny)
         or MaterialEngine.protectedSurface(part,true,material) then return nil end
     return target
 end
+-- Direct mode follows the supplied makeCharacterShiny implementation.
+-- The only exceptions are root/head protection and an explicit authored opt-out.
+function MaterialEngine.directTarget(part,model,shiny)
+    if not part:IsA("BasePart") or not part:IsDescendantOf(model) then return nil end
+    if part:GetAttribute("XWM_PreserveMaterial")==true then return nil end
+    local node=part
+    local accessory=nil
+    while node and node~=model do
+        if node.Name=="Head" or node.Name=="HumanoidRootPart" then return nil end
+        if node:IsA("Accessory") then accessory=node end
+        node=node.Parent
+    end
+    if not accessory then return "body" end
+    if not shiny then return nil end
+    local kind=accessory.AccessoryType.Name
+    if kind=="Hat" or kind=="Hair" or kind=="Face" or kind=="Eyebrow" or kind=="Eyelash" then return nil end
+    -- Protect head-mounted accessories even when AccessoryType is incorrect.
+    local handle=accessory:FindFirstChild("Handle")
+    if handle then
+        for _,joint in ipairs(handle:GetChildren()) do
+            if joint:IsA("JointInstance") or joint:IsA("WeldConstraint") then
+                local other=if joint.Part0==handle then joint.Part1 elseif joint.Part1==handle then joint.Part0 else nil
+                if other and other.Name=="Head" then return nil end
+            end
+        end
+        local head=model:FindFirstChild("Head")
+        if head then
+            for _,attachment in ipairs(handle:GetChildren()) do
+                if attachment:IsA("Attachment") and head:FindFirstChild(attachment.Name) then return nil end
+            end
+        end
+    end
+    return "accessory"
+end
 function MaterialEngine.directGlossValue(requested)
     return clamp(requested,0,1)
 end
 function MaterialEngine.applyOriginal(part,model,material,requested,bias,boost,shiny,direct)
-    local target=MaterialEngine.originalEligible(part,model,material,shiny)
+    local target=if direct then MaterialEngine.directTarget(part,model,shiny)
+        else MaterialEngine.originalEligible(part,model,material,shiny)
     if not target then restorePart(part);return false end
     if not managedSet(part,"Material",material) then restorePart(part);return false end
     local reflectance=if direct then MaterialEngine.directGlossValue(requested)
@@ -1867,7 +1902,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.4",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.5",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -2274,7 +2309,7 @@ rowButton(a,"Natural Material Profile",function()
     changed("materials")
     status="Material asli dipertahankan";syncControls()
 end)
-rowButton(a,"Original Direct Gloss 0.3",function()
+rowButton(a,"My Original Glossy 0.3",function()
     S.glossMode="Direct";S.charMaterial=Enum.Material.SmoothPlastic
     S.charReflectance=.3;S.shinyAccessories=true
     changed("char");status="Direct reflectance aktif";syncControls()
@@ -2753,7 +2788,7 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.8.4",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="2.8.5",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode=S.glossMode,GlossRequested=S.charReflectance,
         OriginalMaterial=S.charMaterial.Name,WetMode=S.wetMode,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
@@ -2768,13 +2803,14 @@ function Suite:GetVisualReport()
     if char then
         for _,part in ipairs(char:GetDescendants()) do
             if part:IsA("BasePart") then
-                local target=glossTarget(part,char)
+                local target=if S.glossMode=="Direct" then MaterialEngine.directTarget(part,char,S.shinyAccessories) else glossTarget(part,char)
                 if not target or (target=="accessory" and not S.shinyAccessories) then
                     report.Character.Excluded+=1
                 else
                     local class=MaterialEngine.classify(part,char,target,S.glossMode~="Natural")
                     report.Character.Classes[class]=(report.Character.Classes[class] or 0)+1
-                    local eligible=if S.glossMode=="Original" or S.glossMode=="Direct" then MaterialEngine.originalEligible(part,char,S.charMaterial,S.shinyAccessories)~=nil
+                    local eligible=if S.glossMode=="Direct" then true
+                        elseif S.glossMode=="Original" then MaterialEngine.originalEligible(part,char,S.charMaterial,S.shinyAccessories)~=nil
                         else class~="protected" and class~="matte" and MaterialEngine.cap(class)>0
                     if not eligible then
                         report.Character.Protected+=1
@@ -2924,6 +2960,25 @@ function Suite:RunStudioChecks()
         assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,.3,.9,.6,true,true))
         assert(near(body.Reflectance,.3) and body.Material==Enum.Material.SmoothPlastic)
         restorePart(body)
+    end)
+    check("Direct mode coats arbitrary named character descendants",function()
+        local folder=makeFixture("Folder",model,"CustomBody")
+        local body=makeFixture("Part",folder,"CustomMesh")
+        body.Material=Enum.Material.Fabric
+        body.Reflectance=.1
+        assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,.3,.9,.6,true,true))
+        assert(body.Material==Enum.Material.SmoothPlastic and near(body.Reflectance,.3))
+        restorePart(body)
+        assert(body.Material==Enum.Material.Fabric and near(body.Reflectance,.1))
+        assert(not MaterialEngine.applyOriginal(head,model,Enum.Material.SmoothPlastic,.3,0,0,true,true))
+        assert(not MaterialEngine.applyOriginal(root,model,Enum.Material.SmoothPlastic,.3,0,0,true,true))
+        local acc=makeFixture("Accessory",model,"CustomAccessory")
+        local handle=makeFixture("Part",acc,"Handle")
+        assert(MaterialEngine.directTarget(handle,model,true)=="accessory")
+        assert(MaterialEngine.directTarget(handle,model,false)==nil)
+        local weld=makeFixture("WeldConstraint",handle,"AccessoryWeld")
+        weld.Part0=handle;weld.Part1=head
+        assert(MaterialEngine.directTarget(handle,model,true)==nil)
     end)
     check("Original clone keeps shape and removes children",function()
         local source=makeFixture("Part")
@@ -3385,4 +3440,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.8.4] Direct Gloss & Glass Clone ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.8.5] Original Character Gloss ready. Press F3 or V.")
