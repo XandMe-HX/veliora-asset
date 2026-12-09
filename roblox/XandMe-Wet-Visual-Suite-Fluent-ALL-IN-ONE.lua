@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.8.1 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.8.2 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -40,7 +40,7 @@ wetRoot.Parent=Workspace
 local S={
     enabled=true,autoApply=true,
     adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=false,
-    adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,glossMode="Enhanced",
+    adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,glossMode="Original",
     visualFidelity=false,textureDetail=.55,specularBalance=.45,
     colorCorrectionEnabled=true,respectSceneColor=true,
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
@@ -271,11 +271,15 @@ function PresetUI.validate(data)
                 local bounds=FIELD_RANGES[key]
                 if not bounds or value~=value or math.abs(value)==math.huge
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
-            elseif key=="glossMode" and value~="Natural" and value~="Enhanced" and value~="Legacy" then return nil,"Gloss mode tidak dikenal"
+            elseif key=="glossMode" and value~="Natural" and value~="Enhanced" and value~="Legacy" and value~="Original" then return nil,"Gloss mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
             elseif key=="quality" and not (QUALITY_PRESETS[value] or value=="Custom") then return nil,"Preset tidak dikenal" end
             clean[key]=value;count+=1
         end
+    end
+    if data.charMaterial~=nil then
+        if data.charMaterial~="SmoothPlastic" and data.charMaterial~="Plastic" then return nil,"Material glossy tidak dikenal" end
+        clean.charMaterial=data.charMaterial;count+=1
     end
     if count==0 then return nil,"Tidak ada pengaturan yang dikenali" end
     return clean
@@ -301,7 +305,7 @@ local function applySnapshot(data)
             end
         elseif type(current)=="boolean" and type(value)=="boolean" then
             S[key]=value
-        elseif key=="glossMode" and (value=="Natural" or value=="Enhanced" or value=="Legacy") then
+        elseif key=="glossMode" and (value=="Natural" or value=="Enhanced" or value=="Legacy" or value=="Original") then
             S[key]=value
         elseif key=="mode" and type(value)=="string" and MODE_PROFILES[value] then
             S[key]=value
@@ -1200,14 +1204,14 @@ local MaterialEngine={
         Plaster="matte",Salt="matte",Pebble="matte",
     },
 }
-function MaterialEngine.protectedSurface(part,allowClassicTexture)
+function MaterialEngine.protectedSurface(part,allowClassicTexture,baseMaterial)
     if part:GetAttribute("XWM_PreserveMaterial")==true then return true end
     if part.MaterialVariant~="" or part:FindFirstChildOfClass("SurfaceAppearance")
         or part:FindFirstChildOfClass("WrapLayer") then return true end
     -- MaterialService can override the base material without an explicit
     -- MaterialVariant on the instance. Preserve that authored variant too.
     local ok,variant=pcall(function()
-        return MaterialEngine.service:GetBaseMaterialOverride(part.Material)
+        return MaterialEngine.service:GetBaseMaterialOverride(baseMaterial or part.Material)
     end)
     if ok and type(variant)=="string" and variant~="" then return true end
     -- Only allowlisted avatar parts may opt into classic texture reflectance.
@@ -1276,8 +1280,43 @@ end
 function MaterialEngine.luminance(color)
     return .2126*color.R+.7152*color.G+.0722*color.B
 end
+-- Original v1.7.1 coating: the original curve AND native material selection.
+-- Keep the v1.7.1 head/accessory allowlist and later authored-PBR/variant opt-outs.
+function MaterialEngine.originalGlossValue(requested,bias,boost,target)
+    local raw=clamp(requested,0,1)
+    local result=1-(1-raw)^1.6
+    -- Extra coating bias, monotonic with exact 0 and 1 endpoints.
+    -- This does not measure ambient light or create reflections in total darkness.
+    result=clamp(result+result*(1-result)*clamp(bias,0,1),0,1)
+    if target=="accessory" then
+        result=clamp(result*(1+boost),0,1)
+    end
+    return result
+end
+function MaterialEngine.originalEligible(part,model,material,shiny)
+    local target=glossTarget(part,model)
+    if target==nil or (target=="accessory" and not shiny) then return nil end
+    local base=managedBase(part,"Material")
+    if not base or MaterialEngine.protectedSurface(part,true,base)
+        or MaterialEngine.protectedSurface(part,true,material) then return nil end
+    return target
+end
+function MaterialEngine.applyOriginal(part,model,material,requested,bias,boost,shiny)
+    local target=MaterialEngine.originalEligible(part,model,material,shiny)
+    if not target then restorePart(part);return false end
+    if not managedSet(part,"Material",material) then restorePart(part);return false end
+    if not managedSet(part,"Reflectance",MaterialEngine.originalGlossValue(requested,bias,boost,target)) then
+        restorePart(part);return false
+    end
+    partOriginals[part]=true
+    return true
+end
 local function applyCharacterPart(part,model)
     if not Suite.Alive or not S.enabled or not S.charEnabled then restorePart(part);return end
+    if S.glossMode=="Original" then
+        MaterialEngine.applyOriginal(part,model,S.charMaterial,S.charReflectance,S.charGlossBias,S.charAccessoryBoost,S.shinyAccessories)
+        return
+    end
     local target=glossTarget(part,model)
     if target==nil or (target=="accessory" and not S.shinyAccessories) then
         restorePart(part)
@@ -1661,7 +1700,7 @@ local function applyQuality(name)
         if not keep[key] then S[key]=PresetUI.defaults[key] end
     end
     for key,value in pairs(preset)do
-        if key~="glossMode" or S.glossMode~="Legacy" then S[key]=value end
+        if key~="glossMode" or (S.glossMode~="Legacy" and S.glossMode~="Original") then S[key]=value end
     end
     S.enabled=true
     fullApply()
@@ -1746,7 +1785,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.1",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.2",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -2122,16 +2161,16 @@ slider(PresetUI.quick,"Brightness","brightness",.5,4,"lighting")
 local a=section(pages.characters,"CHARACTER GLOSS")
 toggle(a,"Aktifkan player dan NPC","charEnabled","char")
 toggle(a,"Smart Map Materials","smartMaterials","materials")
-optionGrid(a,{"Natural","Enhanced","Legacy"},"glossMode",function(mode)
-    S.glossMode=mode;changed("char");changed("lighting");status="Gloss mode: "..mode;syncControls()
-end,3)
+optionGrid(a,{"Original","Legacy","Natural","Enhanced"},"glossMode",function(mode)
+    S.glossMode=mode;changed("char");status="Gloss mode: "..mode;syncControls()
+end,2)
 toggle(a,"Aksesori tubuh ikut mengilap","shinyAccessories","char")
 slider(a,"Character Gloss","charReflectance",0,1,"char")
 slider(a,"Gloss Boost","charGlossBias",0,1,"char")
 slider(a,"Accessory Boost","charAccessoryBoost",0,.6,"char")
 slider(a,"Specular Retention (global)","specularRetention",0,1,"lighting")
 rowButton(a,"Gloss Boost • Strong",function()
-    S.glossMode="Enhanced";S.charReflectance=.80;S.charGlossBias=.85
+    S.charGlossBias=.85
     S.specularRetention=1
     changed("char")
     changed("lighting")
@@ -2143,10 +2182,21 @@ rowButton(a,"Natural Material Profile",function()
     changed("materials")
     status="Material asli dipertahankan";syncControls()
 end)
+rowButton(a,"Original Glossy v1.7.1",function()
+    S.glossMode="Original";S.charMaterial=Enum.Material.SmoothPlastic
+    S.charReflectance=.45;S.charGlossBias=.45;S.charAccessoryBoost=.12;S.shinyAccessories=true
+    changed("char");status="Original v1.7.1 gloss aktif";syncControls()
+end,Color3.fromRGB(60,88,124))
+rowButton(a,"Material SmoothPlastic (Original)",function()
+    S.charMaterial=Enum.Material.SmoothPlastic;S.glossMode="Original";changed("char")
+end)
+rowButton(a,"Material Plastic (Original)",function()
+    S.charMaterial=Enum.Material.Plastic;S.glossMode="Original";changed("char")
+end)
 rowButton(a,"Legacy Character Gloss",function()
     S.glossMode="Legacy";S.charReflectance=.45;S.charGlossBias=.45
     changed("materials")
-    status="Legacy gloss range aktif";syncControls()
+    status="Legacy reflectance-only aktif";syncControls()
 end,Color3.fromRGB(60,88,124))
 local materialSection=section(pages.characters,"ADVANCED MATERIAL & TEXTURE")
 toggle(materialSection,"Visual Fidelity Refinement","visualFidelity","materials")
@@ -2543,6 +2593,7 @@ for _,category in ipairs(PresetUI.categories) do
     local label,keys=category[1],category[2]
     rowButton(PresetUI.resetSection,"Reset "..label,function()
         for _,key in ipairs(keys) do S[key]=PresetUI.defaults[key] end
+        if label=="Character & Materials" then S.charMaterial=Enum.Material.SmoothPlastic end
         S.quality=if S.enabled then "Custom" else "Off"
         if S.enabled then
             if label=="Character & Materials" then changed("materials")
@@ -2591,8 +2642,9 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.8.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="2.8.2",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode=S.glossMode,GlossRequested=S.charReflectance,
+        OriginalMaterial=S.charMaterial.Name,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
@@ -2611,7 +2663,9 @@ function Suite:GetVisualReport()
                 else
                     local class=MaterialEngine.classify(part,char,target,S.glossMode~="Natural")
                     report.Character.Classes[class]=(report.Character.Classes[class] or 0)+1
-                    if class=="protected" or class=="matte" then
+                    local eligible=if S.glossMode=="Original" then MaterialEngine.originalEligible(part,char,S.charMaterial,S.shinyAccessories)~=nil
+                        else class~="protected" and class~="matte" and MaterialEngine.cap(class)>0
+                    if not eligible then
                         report.Character.Protected+=1
                     else
                         report.Character.Eligible+=1
@@ -2667,6 +2721,32 @@ function Suite:RunStudioChecks()
         local mesh=makeFixture("MeshPart",model,"LeftUpperArm")
         makeFixture("SurfaceAppearance",mesh)
         assert(MaterialEngine.protectedSurface(mesh,true))
+    end)
+    check("Original v1.7.1 formula and material round trip",function()
+        local body=makeFixture("Part",model,"Left Arm")
+        body.Material=Enum.Material.Fabric
+        body.Reflectance=.15
+        local expected=MaterialEngine.originalGlossValue(.45,.45,.12,"body")
+        assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,.45,.45,.12,true))
+        assert(body.Material==Enum.Material.SmoothPlastic)
+        assert(near(body.Reflectance,expected))
+        assert(MaterialEngine.applyOriginal(body,model,Enum.Material.SmoothPlastic,0,.45,.12,true))
+        assert(near(body.Reflectance,0))
+        restorePart(body)
+        assert(body.Material==Enum.Material.Fabric and near(body.Reflectance,.15))
+    end)
+    check("Original coating keeps head and authored opt-out unchanged",function()
+        local original=head.Material
+        assert(not MaterialEngine.applyOriginal(head,model,Enum.Material.SmoothPlastic,1,1,.6,true))
+        assert(head.Material==original and near(head.Reflectance,0))
+        torso:SetAttribute("XWM_PreserveMaterial",true)
+        assert(not MaterialEngine.applyOriginal(torso,model,Enum.Material.SmoothPlastic,1,1,.6,true))
+        torso:SetAttribute("XWM_PreserveMaterial",nil)
+    end)
+    check("Original preset material validation",function()
+        local clean=PresetUI.validate({glossMode="Original",charMaterial="Plastic"})
+        assert(clean and clean.glossMode=="Original" and clean.charMaterial=="Plastic")
+        assert(PresetUI.validate({glossMode="Original",charMaterial="Neon"})==nil)
     end)
     check("Legacy gloss endpoints",function()
         assert(near(MaterialEngine.glossValue(0,.45,0,1,0,"Legacy"),0))
@@ -3159,4 +3239,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.8.1] Visual Recovery ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.8.2] Original Gloss Recovery ready. Press F3 or V.")
