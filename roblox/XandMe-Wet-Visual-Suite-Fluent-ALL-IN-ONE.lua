@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.8.2 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.8.3 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -44,7 +44,7 @@ local S={
     visualFidelity=false,textureDetail=.55,specularBalance=.45,
     colorCorrectionEnabled=true,respectSceneColor=true,
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
-    wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,manualWet=false,
+    wetFilmEnabled=true,wetStrength=1,reflectionBalance=.80,manualWet=false,wetMode="Original V10",
     adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
@@ -52,8 +52,8 @@ local S={
     charEnabled=true,charReflectance=.45,charAccessoryBoost=.12,charGlossBias=.45,
     charMaterial=Enum.Material.SmoothPlastic,shinyAccessories=true,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
-    applyToNamedObjects=true,overlayReflectance=.08,
-    overlayTransparency=.83,overlayDarkness=.12,overlayExpand=.045,
+    applyToNamedObjects=true,overlayReflectance=.01,
+    overlayTransparency=.85,overlayDarkness=.12,overlayExpand=.04,
     maxLayers=800,
     lightingEnabled=true,brightness=1.95,envSpecular=1,envDiffuse=.87,
     exposure=-.04,shadowSoftness=.22,shadowLift=.57,highlightProtection=.60,
@@ -189,7 +189,7 @@ local SAVE_FIELDS={
     "adaptiveGrade","adaptiveStrength","smartMaterials","glossMode",
     "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
-    "wetFilmEnabled","wetStrength","reflectionBalance","manualWet",
+    "wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode",
     "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
@@ -271,6 +271,7 @@ function PresetUI.validate(data)
                 local bounds=FIELD_RANGES[key]
                 if not bounds or value~=value or math.abs(value)==math.huge
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
+            elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
             elseif key=="glossMode" and value~="Natural" and value~="Enhanced" and value~="Legacy" and value~="Original" then return nil,"Gloss mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
             elseif key=="quality" and not (QUALITY_PRESETS[value] or value=="Custom") then return nil,"Preset tidak dikenal" end
@@ -295,6 +296,8 @@ local function applySnapshot(data)
     if type(data)~="table" then return false end
     for _,key in ipairs(SAVE_FIELDS) do S[key]=PresetUI.defaults[key] end
     S.charMaterial=Enum.Material.SmoothPlastic
+    -- Older saved wet configurations were authored for the thin film engine.
+    if data.wetMode==nil then S.wetMode="Adaptive" end
     for _,key in ipairs(SAVE_FIELDS)do
         local value=data[key]
         local current=S[key]
@@ -304,6 +307,8 @@ local function applySnapshot(data)
                 S[key]=math.clamp(value,bounds[1],bounds[2])
             end
         elseif type(current)=="boolean" and type(value)=="boolean" then
+            S[key]=value
+        elseif key=="wetMode" and (value=="Original V9" or value=="Original V10" or value=="Adaptive") then
             S[key]=value
         elseif key=="glossMode" and (value=="Natural" or value=="Enhanced" or value=="Legacy" or value=="Original") then
             S[key]=value
@@ -1415,6 +1420,7 @@ local ReflectionEngine={
     weights={stone=.85,polished=1,metal=.85,plastic=.45},
 }
 function ReflectionEngine.face(part)
+    if S.wetMode~="Adaptive" then return ReflectionEngine.originalGeometry(part,S.wetMode,S.applyToFloors,S.applyToWalls,S.applyToNamedObjects) end
     local size=part.Size
     local cf=part.CFrame
     local up=cf.UpVector:Dot(Vector3.yAxis)
@@ -1444,7 +1450,44 @@ function ReflectionEngine.face(part)
     end
     return nil
 end
+-- V9/V10 are separate native Glass profiles, not adaptive material caps.
+-- Only owned, anchored, rectangular map decoration is supported.
+function ReflectionEngine.originalGeometry(part,mode,floors,walls,named)
+    local size,cf=part.Size,part.CFrame
+    local up=math.abs(cf.UpVector:Dot(Vector3.yAxis))
+    local namedFloor=hasName(part.Name,floorNames)
+    local namedWall=hasName(part.Name,wallNames)
+    local floor=up>.85 and ((size.X>4 and size.Z>4) or (named and namedFloor))
+        and (floors or (named and namedFloor))
+    if floor then
+        -- V9 and V10 original centered, expanded Glass shell geometry.
+        local expand=if mode=="Original V9" then Vector3.new(.1,.05,.1) else Vector3.new(.05,.05,.05)
+        return size+expand,cf
+    end
+    if mode~="Original V10" then return nil end
+    local upright=up>.85 and size.Y>4 and
+        (size.X<=math.min(size.Y,size.Z)*.25 or size.Z<=math.min(size.Y,size.X)*.25)
+    local rotated=up<.5 and size.Y>4
+    if (walls and (upright or rotated)) or (named and namedWall) then
+        return size+Vector3.new(.04,.04,.04),cf
+    end
+    return nil
+end
+function ReflectionEngine.originalValues(color,mode,transparency,reflectance,strength)
+    local _,saturation,value=color:ToHSV()
+    local base=clamp(transparency,0,1)
+    if mode=="Original V9" and saturation>.2 then
+        base=math.max(base,.95)
+    elseif mode=="Original V10" and (value>.7 or saturation>.3) then
+        base=math.max(base,.92)
+    end
+    strength=clamp(strength,0,1)
+    return 1-(1-base)*strength,clamp(reflectance,0,1)*strength,Color3.new(0,0,0)
+end
 function ReflectionEngine.filmValues(source,class)
+    if S.wetMode~="Adaptive" then
+        return ReflectionEngine.originalValues(source.Color,S.wetMode,S.overlayTransparency,S.overlayReflectance,S.wetStrength)
+    end
     local cap=if S.manualWet then .40 else ReflectionEngine.caps[class] or 0
     local weight=if S.manualWet then 1 else ReflectionEngine.weights[class] or 0
     local strength=clamp(S.wetStrength,0,1)
@@ -1471,6 +1514,12 @@ local function wetCandidate(part)
     if not part:IsA("Part") or part.Shape~=Enum.PartType.Block then return false end
     if not part.Anchored or part.Transparency>.02 then return false end
     if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
+    if S.wetMode~="Adaptive" then
+        if part:GetAttribute("XWM_PreserveMaterial")==true or part.Material==Enum.Material.Glass then return false end
+        local ok,variant=pcall(function() return MaterialEngine.service:GetBaseMaterialOverride(Enum.Material.Glass) end)
+        if ok and type(variant)=="string" and variant~="" then return false end
+        return ReflectionEngine.face(part)~=nil
+    end
     if MaterialEngine.protectedSurface(part) then return false end
     -- A custom SmoothPlastic override would texture the film unpredictably.
     local ok,variant=pcall(function()
@@ -1490,6 +1539,8 @@ local function updateLayer(source,layer)
     local class=MaterialEngine.classes[source.Material.Name]
     local transparency,reflectance,color=ReflectionEngine.filmValues(source,class)
     -- Avoid redundant property writes during maintenance.
+    local material=if S.wetMode=="Adaptive" then Enum.Material.SmoothPlastic else Enum.Material.Glass
+    if layer.Material~=material then layer.Material=material end
     if layer.Size~=size then layer.Size=size end
     if layer.CFrame~=cf then layer.CFrame=cf end
     if math.abs(layer.Transparency-transparency)>.001 then layer.Transparency=transparency end
@@ -1514,7 +1565,7 @@ local function applyWetPart(part)
         layer.CanTouch=false
         layer.CanQuery=false
         layer.CastShadow=false
-        layer.Material=Enum.Material.SmoothPlastic
+        layer.Material=if S.wetMode=="Adaptive" then Enum.Material.SmoothPlastic else Enum.Material.Glass
         layer.Transparency=1
         layer.Locked=true
         layer.Parent=wetRoot
@@ -1691,7 +1742,7 @@ local function applyQuality(name)
     -- All quality presets start from one complete baseline. Session/UI
     -- preferences and user-selected time mode are kept unless overridden.
     local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
-        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,glossMode=true}
+        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,glossMode=true,wetMode=true}
     restoreParts()
     restoreLighting()
     clearLayers()
@@ -1701,6 +1752,11 @@ local function applyQuality(name)
     end
     for key,value in pairs(preset)do
         if key~="glossMode" or (S.glossMode~="Legacy" and S.glossMode~="Original") then S[key]=value end
+    end
+    -- Keep original Glass tuning when changing global quality profiles.
+    if S.wetMode~="Adaptive" then
+        S.overlayReflectance=.01;S.overlayTransparency=.85;S.wetStrength=1
+        S.applyToFloors=true;S.applyToWalls=S.wetMode=="Original V10";S.applyToNamedObjects=true
     end
     S.enabled=true
     fullApply()
@@ -1785,7 +1841,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.2",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.3",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1803,7 +1859,7 @@ local topbar=make("TextButton",content,{
     AutoButtonColor=false
 })
 local title=make("TextLabel",topbar,{
-    Position=UDim2.fromOffset(18,5),Size=UDim2.new(1,-180,0,27),
+    Position=UDim2.fromOffset(18,5),Size=UDim2.new(1,-218,0,27),
     BackgroundTransparency=1,Text="Characters",TextSize=21,
     Font=Enum.Font.GothamBold,TextColor3=fg,
     TextXAlignment=Enum.TextXAlignment.Left
@@ -1815,17 +1871,27 @@ local closeButton=make("TextButton",topbar,{
     TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true
 })
 corner(closeButton,6)
+PresetUI.minimize=make("TextButton",topbar,{
+    Size=UDim2.fromOffset(34,32),AnchorPoint=Vector2.new(1,0),
+    Position=UDim2.new(1,-54,0,12),Text="−",TextSize=22,
+    BackgroundColor3=Color3.fromRGB(53,53,53),BackgroundTransparency=.25,
+    TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true
+})
+corner(PresetUI.minimize,6)
 PresetUI.switch=make("TextButton",topbar,{Size=UDim2.fromOffset(92,30),AnchorPoint=Vector2.new(1,0),
-    Position=UDim2.new(1,-54,0,12),BackgroundColor3=muted,Text="Basic",TextSize=12,
+    Position=UDim2.new(1,-94,0,12),BackgroundColor3=muted,Text="Basic",TextSize=12,
     TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 corner(PresetUI.switch,6)
 Performance.header=make("TextLabel",topbar,{Position=UDim2.fromOffset(18,32),
-    Size=UDim2.new(1,-180,0,17),BackgroundTransparency=1,Text="FPS -- | -- ms",
+    Size=UDim2.new(1,-218,0,17),BackgroundTransparency=1,Text="FPS -- | -- ms",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
     TextTruncate=Enum.TextTruncate.AtEnd})
-track(closeButton.Activated:Connect(function()
+track(PresetUI.minimize.Activated:Connect(function()
     S.menuOpen=false
     main.Visible=false
+end))
+track(closeButton.Activated:Connect(function()
+    Suite:Destroy()
 end))
 local statusLabel=make("TextLabel",content,{
     Size=UDim2.new(1,-36,0,20),
@@ -2212,7 +2278,21 @@ end,Color3.fromRGB(60,88,124))
 
 local b=section(pages.varnish,"ADVANCED REFLECTION ENGINE")
 toggle(b,"Aktifkan lapisan basah","varnishEnabled","wet")
-toggle(b,"Thin Wet Film (off = native only)","wetFilmEnabled","wet")
+toggle(b,"Wet Overlay (off = native only)","wetFilmEnabled","wet")
+optionGrid(b,{"Original V9","Original V10","Adaptive"},"wetMode",function(mode)
+    S.wetMode=mode
+    S.varnishEnabled=true;S.wetFilmEnabled=true
+    if mode~="Adaptive" then
+        S.overlayReflectance=.01;S.overlayTransparency=.85;S.wetStrength=1
+        S.applyToFloors=true;S.applyToWalls=mode=="Original V10";S.applyToNamedObjects=true
+    else
+        S.overlayReflectance=.045;S.overlayTransparency=.94;S.wetStrength=.70
+        S.overlayDarkness=.025;S.overlayExpand=.015
+        S.applyToFloors=true;S.applyToWalls=false;S.applyToNamedObjects=false
+    end
+    clearLayers();changed("wet")
+    status="Wet mode: "..mode;syncControls()
+end,3)
 slider(b,"Wet Strength","wetStrength",0,1,"wet")
 toggle(b,"Manual Wet Intensity","manualWet","wetValues")
 slider(b,"Reflection Balance","reflectionBalance",0,1,"wetValues")
@@ -2231,7 +2311,7 @@ rowButton(b,"Native Reflections Only",function()
     status="Native environment reflections";syncControls()
 end)
 rowButton(b,"Natural Wet Film",function()
-    S.varnishEnabled=true;S.wetFilmEnabled=true
+    S.wetMode="Adaptive";S.varnishEnabled=true;S.wetFilmEnabled=true
     S.smartMaterials=true;S.manualWet=false;S.wetStrength=.70;S.reflectionBalance=.80
     S.overlayReflectance=.045;S.overlayTransparency=.94
     S.overlayDarkness=.025;S.overlayExpand=.015
@@ -2581,7 +2661,7 @@ rowButton(PresetUI.transfer,"Import & apply configuration",function()
 end)
 PresetUI.categories={
     {"Character & Materials",{"charEnabled","smartMaterials","glossMode","visualFidelity","textureDetail","specularBalance","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
-    {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
+    {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
@@ -2642,9 +2722,9 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.8.2",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="2.8.3",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode=S.glossMode,GlossRequested=S.charReflectance,
-        OriginalMaterial=S.charMaterial.Name,
+        OriginalMaterial=S.charMaterial.Name,WetMode=S.wetMode,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
@@ -2807,6 +2887,21 @@ function Suite:RunStudioChecks()
     check("Accept valid partial configuration",function()
         local clean=PresetUI.validate({glossMode="Legacy",charReflectance=1,targetFPS=60})
         assert(clean and clean.glossMode=="Legacy" and clean.charReflectance==1)
+    end)
+    check("V9 and V10 Glass geometry and color protection",function()
+        local floor=makeFixture("Part",nil,"road")
+        floor.Size=Vector3.new(10,1,10)
+        local v9=ReflectionEngine.originalGeometry(floor,"Original V9",true,false,true)
+        assert(v9 and near(v9.X,10.1) and near(v9.Y,1.05))
+        local wall=makeFixture("Part",nil,"wall")
+        wall.Size=Vector3.new(10,8,1)
+        assert(ReflectionEngine.originalGeometry(wall,"Original V9",true,true,true)==nil)
+        local v10=ReflectionEngine.originalGeometry(wall,"Original V10",true,true,true)
+        assert(v10 and near(v10.Z,1.04))
+        local t,r,c=ReflectionEngine.originalValues(Color3.new(.3,.3,.3),"Original V10",.85,.01,1)
+        assert(near(t,.85) and near(r,.01) and c==Color3.new(0,0,0))
+        assert(near(ReflectionEngine.originalValues(Color3.new(1,0,0),"Original V9",.85,.01,1),.95))
+        assert(near(ReflectionEngine.originalValues(Color3.new(1,1,1),"Original V10",.85,.01,1),.92))
     end)
     check("Overlay count within current budget",function()
         assert(layerCount>=0 and layerCount<=Performance.budget())
@@ -3222,6 +3317,8 @@ end
 function Suite:Destroy()
     if not self.Alive then return end
     self.Alive=false
+    S.enabled=false;S.menuOpen=false
+    scanRequested=false
     table.clear(pendingMapParts)
     for _,conn in pairs(characterConnections) do conn:Disconnect() end
     table.clear(characterConnections)
@@ -3239,4 +3336,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.8.2] Original Gloss Recovery ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.8.3] Original Glass & Gloss ready. Press F3 or V.")
