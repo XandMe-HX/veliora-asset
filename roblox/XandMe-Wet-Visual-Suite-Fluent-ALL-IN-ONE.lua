@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.8 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.8.1 | Adaptive Realism
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -41,7 +41,8 @@ local S={
     enabled=true,autoApply=true,
     adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=false,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,glossMode="Enhanced",
-    visualFidelity=true,textureDetail=.55,specularBalance=.45,
+    visualFidelity=false,textureDetail=.55,specularBalance=.45,
+    colorCorrectionEnabled=true,respectSceneColor=true,
     fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
     wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,manualWet=false,
     adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
@@ -81,7 +82,7 @@ local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
 local QUALITY_ORDER={"Performance","Balanced","Adaptive Realism","Realistic","Cinematic","Photorealism","Ultra Realism","Wet Cinematic","Night Realism","Photography","Ultra","High Ultra","Max","Off"}
 local QUALITY_PRESETS={
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
-        visualFidelity=true,textureDetail=.55,specularBalance=.45,
+        visualFidelity=false,textureDetail=.55,specularBalance=.45,
         fabricSheen=.035,leatherSheen=.09,metalSheen=.30,plasticSheen=.11,
         wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
         adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
@@ -186,7 +187,7 @@ local MODE_PROFILES={
 local SAVE_FIELDS={
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","performanceScaleOptics",
     "adaptiveGrade","adaptiveStrength","smartMaterials","glossMode",
-    "visualFidelity","textureDetail","specularBalance",
+    "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
     "fabricSheen","leatherSheen","metalSheen","plasticSheen",
     "wetFilmEnabled","wetStrength","reflectionBalance","manualWet",
     "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
@@ -573,10 +574,6 @@ local function computeColorTarget(profile)
     -- recover clipped pixels or independently address tonal ranges.
     brightness=clamp(brightness+.055*shadow-.045*highlight,-.1,.1)
     contrast=clamp(contrast-.075*shadow-.045*highlight,-.10,.4)
-    if S.visualFidelity and S.glossMode~="Legacy" and S.adaptiveGrade then
-        -- Gentle global contrast restraint; no claim of recovering clipped pixels.
-        contrast=clamp(contrast-.025*S.textureDetail*strength*math.max(highlight,shadow),-.10,.4)
-    end
     local natural=clamp(S.naturalSaturation,0,1)*strength
     saturation=clamp(saturation*(1-.55*natural)-.025*natural*(1-daylight),-.4,.4)
     tint=tint:Lerp(Color3.new(1,1,1),strength*.45)
@@ -602,6 +599,36 @@ local function queueColorGrade(color,profile)
         gradeState.effect=color
     end
     gradeState.target=computeColorTarget(profile)
+end
+-- Independent grade lifecycle: do not stack against authored color correction
+-- unless the developer explicitly opts in. Never modify external effects.
+function gradeState.sync(profile)
+    local owned=findOwnedEffect("XWM_Color")
+    if not Suite.Alive or not S.enabled or not S.lightingEnabled or not S.colorCorrectionEnabled then
+        resetColorGrade()
+        destroyOwnedEffect("XWM_Color")
+        gradeState.status="Off"
+        return
+    end
+    if S.respectSceneColor then
+        local function hasExternal(parent)
+            if not parent then return false end
+            for _,fx in ipairs(parent:GetChildren()) do
+                if fx~=owned and fx:IsA("ColorCorrectionEffect") and fx.Enabled then return true end
+            end
+            return false
+        end
+        if hasExternal(Lighting) or hasExternal(Workspace.CurrentCamera) then
+            resetColorGrade()
+            destroyOwnedEffect("XWM_Color")
+            gradeState.status="Authored color correction"
+            return
+        end
+    end
+    local color=owned or getEffect("ColorCorrectionEffect","XWM_Color")
+    color.Enabled=true
+    queueColorGrade(color,profile)
+    gradeState.status="Suite color correction"
 end
 local function stepColorGrade(dt)
     if not (Suite.Alive and S.enabled and S.lightingEnabled) then return end
@@ -666,6 +693,14 @@ local function sampleRoofCoverage()
     if valid<3 then return nil end
     return coverage/valid
 end
+-- A shadow-lift operation must not darken authored ambient channels.
+function lightState.liftAmbient(base,target,amount)
+    local raised=Color3.new(math.max(base.R,target.R),math.max(base.G,target.G),math.max(base.B,target.B))
+    return base:Lerp(raised,clamp(amount,0,1))
+end
+function lightState.exposureBase(exposure,modeExposure)
+    return clamp(exposure+modeExposure,-.55,.45)
+end
 local function lightingTargets(base,coverage,daylight,strength,indoorLift,protection)
     -- Relative to the user's current manual profile, with bounded adjustments.
     -- Preserve night darkness and authored colored light; compensate softly.
@@ -673,18 +708,19 @@ local function lightingTargets(base,coverage,daylight,strength,indoorLift,protec
     local outdoor=1-indoor
     local amount=strength
     local lift=amount*indoorLift*indoor*(.45+.55*daylight)
-    local ambientTarget=base.Ambient:Lerp(Color3.fromRGB(145,145,145),.22*lift)
-    local outdoorTarget=base.OutdoorAmbient:Lerp(Color3.fromRGB(145,149,155),
+    local ambientTarget=lightState.liftAmbient(base.Ambient,Color3.fromRGB(145,145,145),.22*lift)
+    local outdoorTarget=lightState.liftAmbient(base.OutdoorAmbient,Color3.fromRGB(145,149,155),
         .10*amount*outdoor*daylight)
-    local exposureDelta=amount*(.16*indoor*indoorLift*(.45+.55*daylight)
-        -.16*outdoor*daylight*protection-.035*(1-daylight))
+    local positiveExposure=clamp(math.max(0,base.ExposureCompensation)/.45,0,1)
+    local exposureDelta=amount*(.10*indoor*indoorLift*(.45+.55*daylight)
+        -.08*outdoor*daylight*protection*positiveExposure)
     return {
         Ambient=ambientTarget,
         OutdoorAmbient=outdoorTarget,
         ExposureCompensation=clamp(base.ExposureCompensation+exposureDelta,-.55,.45),
-        EnvironmentDiffuseScale=clamp(base.EnvironmentDiffuseScale*(1-.18*amount*indoor),0,1),
+        EnvironmentDiffuseScale=base.EnvironmentDiffuseScale,
         ShadowSoftness=clamp(base.ShadowSoftness+.22*amount*indoor,0,1),
-        Brightness=clamp(base.Brightness*(1-.10*amount*outdoor*daylight*protection),.5,4),
+        Brightness=base.Brightness,
     }
 end
 local function captureDynamicBaseline()
@@ -1013,8 +1049,8 @@ local function applyLighting()
     -- highlight protection reduces overexposure; shadow lift raises ambient
     -- only, leaving unlit places darker than sunlit ones.
     local protection=S.highlightProtection
-    local brightness=clamp(S.brightness-.36*protection,.5,4)
-    local exposure=clamp(S.exposure+profile.exposure-.20*protection,-.55,.45)
+    local brightness=clamp(S.brightness,.5,4)
+    local exposure=lightState.exposureBase(S.exposure,profile.exposure)
     managedSet(Lighting,"Brightness",brightness)
     managedSet(Lighting,"EnvironmentDiffuseScale",S.envDiffuse)
     -- Reduce environmental highlight strength without changing materials or maps.
@@ -1023,10 +1059,6 @@ local function applyLighting()
     -- Global environment specular only; no new illumination or local light sources.
     local retention=clamp(S.specularRetention,0,1)
     local specular=clamp(S.envSpecular*(1-.35*soft*(1-retention)),0,1)
-    -- Legacy keeps its existing global specular formula unchanged.
-    if S.visualFidelity and S.glossMode~="Legacy" then
-        specular=clamp(specular*(1-.08*S.specularBalance*(1-retention)),0,1)
-    end
     managedSet(Lighting,"EnvironmentSpecularScale",specular)
     managedSet(Lighting,"ExposureCompensation",exposure)
     managedSet(Lighting,"GlobalShadows",true)
@@ -1034,12 +1066,13 @@ local function applyLighting()
     local baseAmbient=managedBase(Lighting,"Ambient") or Color3.fromRGB(75,75,75)
     local baseOutdoor=managedBase(Lighting,"OutdoorAmbient") or Color3.fromRGB(110,110,110)
     local lift=clamp(.12+.72*S.shadowLift,0,.84)
-    -- Balance only suite-added ambient with native environment diffuse light.
-    if S.visualFidelity and S.glossMode~="Legacy" then
-        lift=lift*(1-.16*S.textureDetail*S.envDiffuse)
+    if S.mode=="Auto" or S.mode=="Realistic" then
+        managedSet(Lighting,"Ambient",lightState.liftAmbient(baseAmbient,profile.ambient,lift))
+        managedSet(Lighting,"OutdoorAmbient",lightState.liftAmbient(baseOutdoor,profile.outdoor,lift*.66))
+    else
+        managedSet(Lighting,"Ambient",baseAmbient:Lerp(profile.ambient,lift))
+        managedSet(Lighting,"OutdoorAmbient",baseOutdoor:Lerp(profile.outdoor,lift*.66))
     end
-    managedSet(Lighting,"Ambient",baseAmbient:Lerp(profile.ambient,lift))
-    managedSet(Lighting,"OutdoorAmbient",baseOutdoor:Lerp(profile.outdoor,lift*.66))
     -- Preserve authored global light shifts instead of stacking another tint.
     restoreManaged(Lighting,"ColorShift_Top")
     restoreManaged(Lighting,"ColorShift_Bottom")
@@ -1047,13 +1080,7 @@ local function applyLighting()
 
     getEffect("BloomEffect","XWM_Bloom")
     Performance.applyBloom()
-    local color=getEffect("ColorCorrectionEffect","XWM_Color")
-    color.Enabled=true
-    -- Limit contrast-driven loss of dark texture detail. Keep the original
-    -- map lighting, shadow geometry and local lights intact.
-    -- Gentle global color grading, not a light sensor or a shadow-only HDR curve.
-    -- Preserve authored local lights; do not add light sources or disable shadows.
-    queueColorGrade(color,profile)
+    gradeState.sync(profile)
 
     CameraEngine.sync()
 
@@ -1625,7 +1652,7 @@ local function applyQuality(name)
     -- All quality presets start from one complete baseline. Session/UI
     -- preferences and user-selected time mode are kept unless overridden.
     local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
-        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true}
+        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,glossMode=true}
     restoreParts()
     restoreLighting()
     clearLayers()
@@ -1633,7 +1660,9 @@ local function applyQuality(name)
     for _,key in ipairs(SAVE_FIELDS) do
         if not keep[key] then S[key]=PresetUI.defaults[key] end
     end
-    for key,value in pairs(preset)do S[key]=value end
+    for key,value in pairs(preset)do
+        if key~="glossMode" or S.glossMode~="Legacy" then S[key]=value end
+    end
     S.enabled=true
     fullApply()
     status="Quality "..name
@@ -1717,7 +1746,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.1",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1902,10 +1931,7 @@ local function changed(kind)
         CameraEngine.sync()
         if CameraEngine.drawGuide then CameraEngine.drawGuide() end
     elseif kind=="color" then
-        if S.enabled and S.lightingEnabled then
-            local color=findOwnedEffect("XWM_Color")
-            if color then queueColorGrade(color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto) end
-        end
+        gradeState.sync(MODE_PROFILES[S.mode] or MODE_PROFILES.Auto)
     elseif kind=="lighting" or kind=="fog" then
         if S.enabled and S.lightingEnabled then applyLighting()
         else restoreLighting() end
@@ -2205,6 +2231,8 @@ rowButton(c,"Terapkan pencahayaan",function()
 end)
 
 local colorSection=section(pages.lighting,"INTELLIGENT COLOR CORRECTION")
+toggle(colorSection,"Suite Color Correction","colorCorrectionEnabled","color")
+toggle(colorSection,"Respect Map Color Effects","respectSceneColor","color")
 toggle(colorSection,"Adaptive Color Grading","adaptiveGrade","color")
 slider(colorSection,"Adaptive Strength","adaptiveStrength",0,1,"color")
 toggle(colorSection,"Estimated White Balance","autoWhiteBalance","color")
@@ -2219,6 +2247,7 @@ slider(colorSection,"Color Brightness","ccBrightness",-.1,.1,"color")
 slider(colorSection,"Contrast","contrast",0,.4,"color")
 slider(colorSection,"Saturation","saturation",-.4,.4,"color")
 rowButton(colorSection,"Reset Color Grading",function()
+    S.colorCorrectionEnabled=true;S.respectSceneColor=true
     S.adaptiveGrade=true;S.adaptiveStrength=.75
     S.autoWhiteBalance=true;S.whiteBalanceStrength=.45
     S.colorTemperature=6500;S.colorTint=0
@@ -2504,7 +2533,7 @@ PresetUI.categories={
     {"Character & Materials",{"charEnabled","smartMaterials","glossMode","visualFidelity","textureDetail","specularBalance","shinyAccessories","charReflectance","charAccessoryBoost","charGlossBias","fabricSheen","leatherSheen","metalSheen","plasticSheen"}},
     {"Reflection",{"varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
-    {"Color Correction",{"adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
+    {"Color Correction",{"colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
     {"Camera",{"dofEnabled","cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
     {"Performance",{"adaptivePerformance","targetFPS","performanceMonitor","performanceScaleOptics"}},
@@ -2562,10 +2591,12 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.8",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="2.8.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode=S.glossMode,GlossRequested=S.charReflectance,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
+        ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
+        ColorCorrectionStatus=if S.enabled and S.lightingEnabled then gradeState.status or "Not evaluated" else "Off",
         OverlayCount=layerCount,OverlayBudget=Performance.budget(),
         PerformanceTier=Performance.names[Performance.level()+1],
         LastVisualError=Suite.LastVisualError and "A visual update reported an error; inspect local Output" or nil,
@@ -2658,6 +2689,16 @@ function Suite:RunStudioChecks()
         assert(body>=.55*.76-.0001 and body<=.55)
         assert(metal/.75>body/.55)
         assert(near(MaterialEngine.fidelityCap(.55,"body","Enhanced",1,0,1),.55))
+    end)
+    check("Shadow lift does not darken authored ambient",function()
+        local base=Color3.new(.8,.3,.1)
+        local value=lightState.liftAmbient(base,Color3.new(.4,.5,.2),1)
+        assert(near(value.R,base.R) and value.G>=base.G and value.B>=base.B)
+        assert(lightState.liftAmbient(base,Color3.new(1,1,1),0)==base)
+    end)
+    check("Manual exposure has no hidden subtraction",function()
+        assert(near(lightState.exposureBase(.02,0),.02))
+        assert(near(lightState.exposureBase(.5,.3),.45))
     end)
     check("Authored reflectance floor",function()
         assert(near(MaterialEngine.glossValue(0,0,0,.1,.4,"Natural"),.4))
@@ -2954,7 +2995,6 @@ local function scheduleMapRecovery()
         -- repeatedly overwrite lighting values that the game changes.
         if S.lightingEnabled and (
             not findOwnedEffect("XWM_Bloom")
-            or not findOwnedEffect("XWM_Color")
             or (S.fogEnabled and not Lighting:FindFirstChildOfClass("Atmosphere"))
             or (S.sunRaysEnabled and not Lighting:FindFirstChildOfClass("SunRaysEffect"))
         ) then
@@ -3056,11 +3096,8 @@ task.spawn(function()
                 local ok,err=pcall(AtmosphereEngine.update,false)
                 if not ok then Suite.LastVisualError=tostring(err) end
             end
-            local color=findOwnedEffect("XWM_Color")
-            if color and color:IsA("ColorCorrectionEffect") and color.Enabled then
-                local ok,err=pcall(queueColorGrade,color,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto)
-                if not ok then Suite.LastVisualError=tostring(err) end
-            end
+            local ok,err=pcall(gradeState.sync,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto)
+            if not ok then Suite.LastVisualError=tostring(err) end
         end
     end
 end)
@@ -3122,4 +3159,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.8] Advanced Visual Fidelity ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.8.1] Visual Recovery ready. Press F3 or V.")
