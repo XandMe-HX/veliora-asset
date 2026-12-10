@@ -1,4 +1,4 @@
--- VELION RIVER HUB V1.0
+-- VELION RIVER HUB V1.1
 -- Native UI port from Velion District V5.4.9.
 -- Local tool activation / authorized testing. No remote discovery or server bypass.
 -- Game-specific object names, animation and success of actions are unverified.
@@ -17,7 +17,7 @@ local environment=(type(getgenv)=="function" and getgenv()) or _G
 if type(environment.VelionRiverCleanup)=="function" then pcall(environment.VelionRiverCleanup) end
 local old=playerGui:FindFirstChild("VelionRiverHubV1")
 if old then old:Destroy() end
-local state={alive=true,tree=false,paddle=false,instant=false,walk=false,swim=false,players=false,trees=false,items=false,bright=false,manualCursor=false,treeRange=14,chopDelay=.35,paddleDelay=.30,walkSpeed=24,swimSpeed=24,espDistance=180,brightness=1}
+local state={alive=true,tree=false,paddle=false,instant=false,walk=false,swim=false,players=false,trees=false,items=false,bright=false,manualCursor=false,treeRange=14,chopDelay=.35,paddleDelay=.30,walkSpeed=24,swimSpeed=24,espDistance=180,brightness=1,fastTree=false,manualSwim=false}
 local connections={}
 local logs={}
 local function log(kind,message)
@@ -119,7 +119,7 @@ local Native,Window=(function()
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION RIVER  /  NATIVE V1.0",10,false,C.muted)
+    local subtitle=text(header,"VELION RIVER  /  NATIVE V1.1",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -544,13 +544,30 @@ local function named(name,words)
     for _,word in ipairs(words) do if name:find(word,1,true) then return true end end
     return false
 end
-local function toolFor(c,words)
+local selectedTool={Tree=nil,Paddle=nil}
+local mouse=player:GetMouse()
+local learnedTree=nil
+local learnNext=false
+local function equipped(c)
+    for _,obj in ipairs(c:GetChildren()) do
+        if obj:IsA("Tool") then return obj end
+    end
+end
+local function toolFor(c,words,kind)
+    local selected=selectedTool[kind]
+    if selected then
+        local t=c:FindFirstChild(selected)
+        if t and t:IsA("Tool") then return t end
+    end
     for _,obj in ipairs(c:GetChildren()) do
         if obj:IsA("Tool") and named(obj.Name,words) then return obj end
     end
 end
 local function classify(part)
     local obj=part
+    if learnedTree and learnedTree.Parent and (part==learnedTree or part:IsDescendantOf(learnedTree)) then
+        return learnedTree,"Tree"
+    end
     for _=1,5 do
         if not obj or obj==Workspace then break end
         if named(obj.Name,{"tree","trunk","pohon"}) then return obj,"Tree" end
@@ -576,27 +593,44 @@ local function scan(c,root,range)
 end
 local treeStatus,paddleStatus,promptStatus="OFF","OFF","OFF"
 local chops,paddles,promptsChanged=0,0,0
+local pendingTool=nil
+local pendingUntil=0
+local function releaseTool()
+    local t=pendingTool
+    pendingTool=nil;pendingUntil=0
+    if t and t.Parent then pcall(function() t:Deactivate() end) end
+end
 local function activate(tool)
-    if not tool.Enabled then return false end
+    if pendingTool or not tool.Enabled then return false end
     tool:Activate()
-    tool:Deactivate()
+    pendingTool=tool
+    pendingUntil=os.clock()+.10
     return true
 end
 -- Retain game-owned animation and tool activation. Do not fabricate animation IDs.
 local lastChop,lastPaddle=0,0
 local function actions()
     local c,h,root=character()
-    if not c then return end
     local t=os.clock()
-    if state.tree and t-lastChop>=state.chopDelay then
+    if pendingTool and (t>=pendingUntil or not c or pendingTool.Parent~=c or not (state.tree or state.fastTree or state.paddle)) then releaseTool() end
+    if not c then return end
+    if Window.Root.Visible or UserInputService:GetFocusedTextBox() then return end
+    local chopInterval=state.fastTree and .20 or state.chopDelay
+    if (state.tree or state.fastTree) and t-lastChop>=chopInterval then
         lastChop=t
-        local axe=toolFor(c,{"axe","hatchet","kapak"})
+        local axe=toolFor(c,{"axe","hatchet","kapak"},"Tree")
         if not axe then treeStatus="Equip axe first" else
             local best,dist=nil,math.huge
-            for obj,rec in pairs(scan(c,root,state.treeRange)) do
-                if rec.kind=="Tree" and rec.distance<dist then best,dist=obj,rec.distance end
+            local target=mouse.Target
+            if target then
+                local obj,kind=classify(target)
+                local localHit=target.CFrame:PointToObjectSpace(root.Position)
+                local half=target.Size/2
+                local edge=Vector3.new(math.clamp(localHit.X,-half.X,half.X),math.clamp(localHit.Y,-half.Y,half.Y),math.clamp(localHit.Z,-half.Z,half.Z))
+                local d=(target.CFrame:PointToWorldSpace(edge)-root.Position).Magnitude
+                if kind=="Tree" and d<=state.treeRange then best,dist=obj,d end
             end
-            if not best then treeStatus="No named tree in range"
+            if not best then treeStatus="Aim at a nearby tree or use Learn Tree"
             else
                 if activate(axe) then chops+=1;treeStatus="Tool activated near "..best.Name.." | "..math.floor(dist).." studs"
                 else treeStatus="Native cooldown / tool disabled" end
@@ -605,7 +639,7 @@ local function actions()
     end
     if state.paddle and t-lastPaddle>=state.paddleDelay then
         lastPaddle=t
-        local paddle=toolFor(c,{"paddle","oar","dayung"})
+        local paddle=toolFor(c,{"paddle","oar","dayung"},"Paddle")
         if not paddle then paddleStatus="Equip paddle first"
         elseif activate(paddle) then paddles+=1;paddleStatus="Tool activation requested"
         else paddleStatus="Native cooldown / tool disabled" end
@@ -637,7 +671,10 @@ local function updateSpeed()
     if not h then restoreSpeed();return end
     if speedHum and speedHum~=h then restoreSpeed() end
     local swimming=h:GetState()==Enum.HumanoidStateType.Swimming
-    local desired=swimming and state.swim and state.swimSpeed or (not swimming and state.walk and state.walkSpeed or nil)
+    local desired=nil
+    if swimming and state.swim then desired=state.swimSpeed/.875
+    elseif state.swim and state.manualSwim then desired=state.swimSpeed
+    elseif not swimming and state.walk then desired=state.walkSpeed end
     if not desired or h.Sit then restoreSpeed();return end
     if not speedHum then speedHum=h;speedOriginal=h.WalkSpeed end
     if speedWritten and h.WalkSpeed~=speedWritten then speedOriginal=h.WalkSpeed end
@@ -705,14 +742,42 @@ local function updateESP()
     end
     for obj in pairs(visuals) do if not keep[obj] then removeVisual(obj) end end
 end
-Tabs.Home:AddParagraph({Title="VELION RIVER V1.0",Content="Native UI from VD. All gameplay features default OFF. Tool requests are not confirmed harvests or paddle strokes."})
+Tabs.Home:AddParagraph({Title="VELION RIVER V1.1",Content="Native UI from VD. All gameplay features default OFF. Tool requests are not confirmed harvests or paddle strokes."})
 local dashboard=Tabs.Home:AddParagraph({Title="Session",Content="Waiting for character"})
 toggle(Tabs.Tree,"Tree","Auto Tree","Nearby tree name detection; equip axe and aim normally. Native animation if tool supports it.","tree")
 slider(Tabs.Tree,"TreeRange","Tree Range","Detection radius in studs; not increased hit range.","treeRange",5,30,0)
 slider(Tabs.Tree,"ChopDelay","Chop Interval","Native cooldown still applies.","chopDelay",.20,1.5,2)
+toggle(Tabs.Tree,"FastTree","Fast Tree Attack","Shorter tool request interval; native cooldown still applies. Aim at tree.","fastTree")
+Tabs.Tree:AddButton({Title="Use equipped axe",Description="Select the exact equipped Tool name if auto-detection fails.",ButtonText="SELECT",Callback=function()
+    local c=character()
+    local t=c and equipped(c)
+    if not t then log("TREE","No native Tool equipped");return end
+    selectedTool.Tree=t.Name
+    log("TREE","Selected "..t.Name)
+    Native:Notify({Title="Tree Tool",Content=t.Name})
+end})
+Tabs.Tree:AddButton({Title="Learn Tree",Description="Close menu and click a trunk once. Learns only that replicated object.",ButtonText="LEARN",Callback=function()
+    learnNext=true;Window:Minimize()
+end})
+connect(UserInputService.InputBegan,function(input,processed)
+    if not learnNext or processed or Window.Root.Visible or input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    learnNext=false
+    local p=mouse.Target
+    if not p then log("TREE","No target");return end
+    local obj,kind=classify(p)
+    learnedTree=kind=="Tree" and obj or p
+    log("TREE","Learned "..learnedTree:GetFullName())
+end)
 local treeBox=Tabs.Tree:AddParagraph({Title="Tree status",Content="OFF"})
 toggle(Tabs.Paddle,"Paddle","Auto Paddle","Repeated equipped paddle activation; native boat physics.","paddle")
 slider(Tabs.Paddle,"PaddleDelay","Paddle Interval","Requests per interval; native cooldown still applies.","paddleDelay",.20,1.5,2)
+Tabs.Paddle:AddButton({Title="Use equipped paddle",Description="Select exact equipped Tool name.",ButtonText="SELECT",Callback=function()
+    local c=character()
+    local t=c and equipped(c)
+    if not t then log("PADDLE","No native Tool equipped");return end
+    selectedTool.Paddle=t.Name
+    Native:Notify({Title="Paddle Tool",Content=t.Name})
+end})
 local paddleBox=Tabs.Paddle:AddParagraph({Title="Paddle status",Content="OFF"})
 toggle(Tabs.Prompt,"Prompt","Instant Proximity","Local HoldDuration only; no forced prompt trigger.","instant",function(v)
     if v then for p in pairs(shown) do adjustPrompt(p) end else restorePrompts();promptStatus="OFF" end
@@ -720,7 +785,9 @@ end)
 local promptBox=Tabs.Prompt:AddParagraph({Title="Prompt status",Content="OFF"})
 toggle(Tabs.Movement,"Walk","WalkSpeed","Local Humanoid speed; independent from swimming.","walk",updateSpeed)
 slider(Tabs.Movement,"WalkValue","WalkSpeed value","Studs per second.","walkSpeed",8,50,0)
-toggle(Tabs.Movement,"Swim","SwimSpeed","Only when native Humanoid state is Swimming.","swim",updateSpeed)
+toggle(Tabs.Movement,"Swim","SwimSpeed","Native swimming or manual fallback below.","swim",updateSpeed)
+toggle(Tabs.Movement,"ManualSwim","Manual Swim Fallback","If game uses custom water, apply local WalkSpeed while enabled. Turn off on land.","manualSwim",updateSpeed)
+local swimBox=Tabs.Movement:AddParagraph({Title="Swim diagnostics",Content="Waiting for character"})
 slider(Tabs.Movement,"SwimValue","Swim WalkSpeed","Native swim rate is engine dependent.","swimSpeed",8,50,0)
 toggle(Tabs.ESP,"Players","Player ESP","Visible player labels and outlines.","players")
 toggle(Tabs.ESP,"Trees","Tree ESP","Nearby objects matched by tree / trunk / pohon.","trees")
@@ -784,9 +851,28 @@ Tabs.Settings:AddButton({Title="Disable all features",ButtonText="OFF",Callback=
     clearVisuals()
 end})
 local diag=Tabs.Diagnostics:AddParagraph({Title="Runtime diagnostics",Content="Ready"})
+local observedHum=nil
+local observedConnections={}
+local function observeCharacter()
+    local c,h=character()
+    if h==observedHum then return end
+    for _,conn in ipairs(observedConnections) do conn:Disconnect() end
+    table.clear(observedConnections)
+    observedHum=h
+    if not h then return end
+    observedConnections[#observedConnections+1]=h.StateChanged:Connect(function(a,b) log("STATE",a.Name.." -> "..b.Name) end)
+    local animator=h:FindFirstChildOfClass("Animator")
+    if animator then
+        observedConnections[#observedConnections+1]=animator.AnimationPlayed:Connect(function(track)
+            if state.tree or state.fastTree or state.paddle or state.swim then
+                log("ANIMATION",track.Name.." | "..(track.Animation and track.Animation.AnimationId or "unknown").." | "..tostring(track.Speed))
+            end
+        end)
+    end
+end
 Tabs.Diagnostics:AddButton({Title="Copy diagnostics",Description="Includes equipped tool, native humanoid state, requests and recent errors.",ButtonText="COPY",Callback=function()
     local c,h=character()
-    local details={"VELION RIVER V1.0","PlaceId="..game.PlaceId,"ChopRequests="..chops,"PaddleRequests="..paddles,"PromptChanges="..promptsChanged,"Tree="..treeStatus,"Paddle="..paddleStatus,"Humanoid="..(h and h:GetState().Name or "none")}
+    local details={"VELION RIVER V1.1","PlaceId="..game.PlaceId,"ChopRequests="..chops,"PaddleRequests="..paddles,"PromptChanges="..promptsChanged,"Tree="..treeStatus,"Paddle="..paddleStatus,"Humanoid="..(h and h:GetState().Name or "none")}
     if c then for _,obj in ipairs(c:GetChildren()) do if obj:IsA("Tool") then details[#details+1]="EquippedTool="..obj.Name end end end
     for _,line in ipairs(logs) do details[#details+1]=line end
     local out=table.concat(details,"\n")
@@ -811,6 +897,7 @@ task.spawn(function()
     while state.alive and Window.Screen.Parent do
         task.wait(.12)
         if not state.alive then break end
+        guarded("observe",observeCharacter)
         guarded("actions",actions)
         guarded("movement",updateSpeed)
         if os.clock()-lastVisual>=.65 then
@@ -822,7 +909,10 @@ task.spawn(function()
             local count=0
             for _ in pairs(visuals) do count+=1 end
             dashboard:SetDesc("Character: "..(h and h:GetState().Name or "unavailable").." | WalkSpeed: "..(h and tostring(h.WalkSpeed) or "-"))
-            treeBox:SetDesc(state.tree and treeStatus or "OFF")
+            treeBox:SetDesc((state.tree or state.fastTree) and treeStatus or "OFF")
+            local c,hh,root=character()
+            local speed=root and root.AssemblyLinearVelocity or Vector3.zero
+            swimBox:SetDesc(string.format("State: %s | WalkSpeed: %.1f | Horizontal: %.1f studs/s | Fallback: %s",hh and hh:GetState().Name or "none",hh and hh.WalkSpeed or 0,Vector3.new(speed.X,0,speed.Z).Magnitude,tostring(state.manualSwim)))
             paddleBox:SetDesc(state.paddle and paddleStatus or "OFF")
             promptBox:SetDesc(state.instant and promptStatus or "OFF")
             diag:SetDesc(string.format("Chop requests: %d | Paddle requests: %d | Prompt changes: %d | ESP markers: %d",chops,paddles,promptsChanged,count))
@@ -831,8 +921,11 @@ task.spawn(function()
 end)
 local function cleanup()
     if not state.alive then return end
-    state.alive=false;state.bright=false;state.manualCursor=false
+    state.alive=false;state.bright=false;state.manualCursor=false;learnNext=false
     RunService:UnbindFromRenderStep(cursorBinding)
+    guarded("release tool",releaseTool)
+    for _,conn in ipairs(observedConnections) do conn:Disconnect() end
+    table.clear(observedConnections)
     guarded("restore cursor",syncCursor)
     guarded("restore speed",restoreSpeed)
     guarded("restore prompts",restorePrompts)
