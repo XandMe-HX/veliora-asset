@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.10.0 | Smart Correction & Celestial Sky
+-- XandMe Wet Visual Suite v3.0.0 | Adaptive Cinematic Engine
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -39,12 +39,17 @@ wetRoot.Parent=Workspace
 
 local S={
     enabled=true,autoApply=true,
-    adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=false,
+    adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=true,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     visualFidelity=false,textureDetail=.55,specularBalance=.45,
     colorCorrectionEnabled=true,respectSceneColor=true,
     smartCorrectionEnabled=true,smartLook="Natural",smartStrength=.70,
     smartTone=.60,smartColor=.55,smartPreserve=.78,
+    giEnabled=false,giMode="Balanced",giStrength=.55,giColorBleed=.65,giDistance=32,
+    giLocalLights=false,giLightRange=16,
+    lensFlareEnabled=false,lensFlareStrength=.42,lensFlareSize=.75,
+    motionBlurEnabled=false,motionBlurStrength=.48,motionBlurMax=5,motionBlurSmoothness=.65,
+    weatherEnabled=false,weatherMode="Fair",cloudCover=.42,cloudDensity=.55,cloudTint=0,
     wetFilmEnabled=true,wetStrength=1,reflectionBalance=.80,manualWet=false,wetMode="Original V10",
     adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
@@ -269,6 +274,17 @@ Suite.SmartLookOrder={"Natural","Clean HD","Filmic","Neutral","Vivid"}
 Suite.CelestialFields={"celestialEnabled","celestialOverrideOrbit","celestialTime","celestialLatitude",
     "celestialSun","celestialMoon","celestialSunSize","celestialMoonSize","celestialStars",
     "celestialRotateSky","celestialYaw","celestialPitch","celestialRoll","celestialBuiltinTextures","celestialSunTexture","celestialMoonTexture"}
+-- Original visual look data, independent of third-party shader code/assets.
+Suite.GIBudgets={Performance=4,Balanced=8,Ultra=16,Cinematic=24}
+Suite.GIOrder={"Performance","Balanced","Ultra","Cinematic"}
+Suite.GIFields={"giEnabled","giMode","giStrength","giColorBleed","giDistance","giLocalLights","giLightRange"}
+Suite.OpticsFields={"lensFlareEnabled","lensFlareStrength","lensFlareSize","motionBlurEnabled","motionBlurStrength","motionBlurMax","motionBlurSmoothness"}
+Suite.WeatherProfiles={Fair={cover=.42,density=.55,tint=0},Clear={cover=.10,density=.35,tint=.12},
+    Overcast={cover=.78,density=.70,tint=-.15},["Rainy Sky"]={cover=.88,density=.82,tint=-.30},
+    ["Storm Sky"]={cover=.97,density=.96,tint=-.60},["Snowy Sky"]={cover=.80,density=.62,tint=-.35},
+    ["Golden Clouds"]={cover=.58,density=.55,tint=.82},["Night Clouds"]={cover=.60,density=.75,tint=-.50}}
+Suite.WeatherOrder={"Fair","Clear","Overcast","Rainy Sky","Storm Sky","Snowy Sky","Golden Clouds","Night Clouds"}
+Suite.WeatherFields={"weatherEnabled","weatherMode","cloudCover","cloudDensity","cloudTint"}
 function Suite.IsCelestialTextureId(value)
     -- Store only a numeric Roblox asset ID or blank; never accept arbitrary URLs/code.
     return type(value)=="string" and (value=="" or (#value<=19 and string.match(value,"^[1-9]%d*$")~=nil))
@@ -280,6 +296,9 @@ local SAVE_FIELDS={
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
     "smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve",
+    "giEnabled","giMode","giStrength","giColorBleed","giDistance","giLocalLights","giLightRange",
+    "lensFlareEnabled","lensFlareStrength","lensFlareSize","motionBlurEnabled","motionBlurStrength","motionBlurMax","motionBlurSmoothness",
+    "weatherEnabled","weatherMode","cloudCover","cloudDensity","cloudTint",
     "wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode",
     "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
@@ -308,6 +327,9 @@ local SAVE_FIELDS={
 local FIELD_RANGES={
     textureDetail={0,1},specularBalance={0,1},
     smartStrength={0,1},smartTone={0,1},smartColor={0,1},smartPreserve={0,1},
+    giStrength={0,1},giColorBleed={0,1},giDistance={12,64},giLightRange={6,24},
+    lensFlareStrength={0,1},lensFlareSize={.25,1.5},motionBlurStrength={0,1},motionBlurMax={0,8},motionBlurSmoothness={0,1},
+    cloudCover={0,1},cloudDensity={0,1},cloudTint={-1,1},
     celestialTime={0,23.999},celestialLatitude={-90,90},celestialSunSize={1,60},celestialMoonSize={1,60},
     celestialStars={0,3000},celestialYaw={-180,180},celestialPitch={-90,90},celestialRoll={-180,180},
     targetFPS={30,120},
@@ -370,6 +392,8 @@ function PresetUI.validate(data)
             elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
             elseif key=="smartLook" and not Suite.SmartLooks[value] then return nil,"Smart correction look tidak dikenal"
+            elseif key=="giMode" and not Suite.GIBudgets[value] then return nil,"GI mode tidak dikenal"
+            elseif key=="weatherMode" and not (Suite.WeatherProfiles[value] or value=="Custom") then return nil,"Weather mode tidak dikenal"
             elseif (key=="celestialSunTexture" or key=="celestialMoonTexture") and not Suite.IsCelestialTextureId(value) then return nil,"ID tekstur tidak valid: "..key
             elseif key=="quality" and not (QUALITY_PRESETS[value] or value=="Custom") then return nil,"Preset tidak dikenal" end
             clean[key]=value;count+=1
@@ -405,6 +429,10 @@ local function applySnapshot(data)
         elseif key=="mode" and type(value)=="string" and MODE_PROFILES[value] then
             S[key]=value
         elseif key=="smartLook" and type(value)=="string" and Suite.SmartLooks[value] then
+            S[key]=value
+        elseif key=="giMode" and type(value)=="string" and Suite.GIBudgets[value] then
+            S[key]=value
+        elseif key=="weatherMode" and type(value)=="string" and (Suite.WeatherProfiles[value] or value=="Custom") then
             S[key]=value
         elseif (key=="celestialSunTexture" or key=="celestialMoonTexture") and Suite.IsCelestialTextureId(value) then
             S[key]=value
@@ -673,6 +701,163 @@ function Suite.SmartColor.evaluate(sceneColor,daylight,indoor,exposure,sceneBrig
         Neutral=neutral,NeutralWeight=neutralWeight,Luma=luma,HighlightRisk=highRisk,DarkRisk=darkRisk,
         SceneCast=cast,Strength=scale}
 end
+-- Scene-aware indirect color simulation. Bounded samples, no per-frame map
+-- scans, no renderer access. The general client mode changes tint only.
+-- Local bounce sources are allowed only in experiences owned by this user
+-- (or while developing in Studio); no third-party game visibility override.
+Suite.GI={samples={},lights={},cursor=0,anchor=nil,camera=nil,tint=Color3.new(1,1,1),root=nil}
+function Suite.GI.localAuthorized()
+    return RunService:IsStudio() or (game.CreatorType==Enum.CreatorType.User and game.CreatorId==LocalPlayer.UserId)
+end
+function Suite.GI.budget()
+    local limit=Suite.GIBudgets[S.giMode] or 8
+    return math.max(1,math.floor(limit*Performance.factors[Performance.level()+1]))
+end
+function Suite.GI.releaseLights()
+    local g=Suite.GI
+    if g.root then pcall(function() g.root:Destroy() end);g.root=nil end
+    table.clear(g.lights)
+end
+function Suite.GI.reset()
+    local g=Suite.GI
+    Suite.GI.releaseLights()
+    table.clear(g.samples);g.cursor=0;g.anchor=nil;g.camera=nil
+    g.count=nil;g.distance=nil;g.tint=Color3.new(1,1,1);Suite.GIDiagnostics=nil
+end
+function Suite.GI.params()
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.IgnoreWater=true
+    local excluded={wetRoot}
+    if LocalPlayer.Character then excluded[#excluded+1]=LocalPlayer.Character end
+    if Suite.GI.root then excluded[#excluded+1]=Suite.GI.root end
+    params.FilterDescendantsInstances=excluded
+    return params
+end
+function Suite.GI.direction(index,count)
+    -- Golden-angle sphere directions; deterministic, no external assets.
+    local y=1-2*((index-.5)/count)
+    local radial=math.sqrt(math.max(0,1-y*y))
+    local angle=index*2.399963229728653
+    return Vector3.new(math.cos(angle)*radial,y,math.sin(angle)*radial)
+end
+function Suite.GI.samplePart(part)
+    if not part or part==Terrain or not part:IsA("BasePart") or not part.Anchored or part.Transparency>.20 then return false end
+    if part.Material==Enum.Material.Glass or part.Material==Enum.Material.Neon or part.Material==Enum.Material.ForceField then return false end
+    -- Sample only static environment geometry, never avatar/NPC surfaces.
+    local node=part.Parent
+    while node and node~=Workspace do
+        if node:IsA("Model") and node:FindFirstChildOfClass("Humanoid") then return false end
+        node=node.Parent
+    end
+    return true
+end
+function Suite.GI.lightAt(index,sample)
+    local g=Suite.GI
+    local existing=g.lights[index]
+    if not sample or not sample.color or sample.energy<=.04 then
+        if existing and existing.light.Parent then existing.light.Enabled=false end
+        return
+    end
+    if not g.root or g.root.Parent~=Workspace then
+        Suite.GI.releaseLights()
+        g.root=Instance.new("Folder");g.root.Name="XWM_IndirectPreview";g.root.Parent=Workspace
+    end
+    existing=g.lights[index]
+    if not existing or existing.part.Parent~=g.root then
+        if existing then pcall(function()existing.part:Destroy()end) end
+        local p=Instance.new("Part")
+        p.Name="XWM_BounceSample";p.Size=Vector3.new(.2,.2,.2);p.Anchored=true
+        p.Transparency=1;p.CanCollide=false;p.CanTouch=false;p.CanQuery=false;p.CastShadow=false
+        p.Parent=g.root
+        local light=Instance.new("PointLight");light.Enabled=false;light.Shadows=true;light.Parent=p
+        existing={part=p,light=light};g.lights[index]=existing
+    end
+    existing.part.Position=sample.position
+    local light=existing.light
+    light.Color=Color3.new(1,1,1):Lerp(sample.color,clamp(S.giColorBleed,0,1)*.70)
+    light.Range=clamp(S.giLightRange,6,24)
+    light.Brightness=clamp(sample.energy*S.giStrength*.32,0,.32)
+    light.Enabled=light.Brightness>.004
+end
+function Suite.GI.tintFromColor(color,strength)
+    -- Multiplicative tint cannot brighten the scene. It only colors existing
+    -- light, preserving the selected mood instead of lifting shadows.
+    local peak=math.max(color.R,color.G,color.B)
+    if peak<.06 then return Color3.new(1,1,1) end
+    local tint=Color3.new(clamp(color.R/peak,.55,1),clamp(color.G/peak,.55,1),clamp(color.B/peak,.55,1))
+    return Color3.new(1,1,1):Lerp(tint,clamp(strength,0,.22))
+end
+function Suite.GI.update()
+    local g=Suite.GI
+    local camera=Workspace.CurrentCamera
+    if not (Suite.Alive and S.enabled and S.lightingEnabled and S.giEnabled) or not camera or S.giStrength<=0 then
+        if g.root or next(g.samples) then Suite.GI.reset() end
+        return
+    end
+    local count=Suite.GI.budget()
+    local owns=(S.giLocalLights and Suite.GI.localAuthorized() and Performance.level()<3)
+    if not owns and g.root then Suite.GI.releaseLights() end
+    for index in pairs(g.samples) do if index>count then g.samples[index]=nil end end
+    for index,item in pairs(g.lights) do
+        if index>count then pcall(function()item.part:Destroy()end);g.lights[index]=nil end
+    end
+    local origin=camera.CFrame.Position
+    local distance=clamp(S.giDistance,12,64)
+    if g.camera~=camera or not g.anchor or (origin-g.anchor).Magnitude>distance*1.25 or g.count~=count or g.distance~=distance then
+        table.clear(g.samples);g.cursor=0;g.anchor=origin;g.camera=camera;g.count=count;g.distance=distance
+        for _,item in pairs(g.lights) do if item.light.Parent then item.light.Enabled=false end end
+    end
+    -- Drop stale samples as the camera moves instead of resetting the entire
+    -- pool on every short movement. This retains useful adjacent samples.
+    for index,sample in pairs(g.samples) do
+        if (sample.position-origin).Magnitude>distance*1.25 then
+            g.samples[index]=nil
+            if g.lights[index] and g.lights[index].light.Parent then g.lights[index].light.Enabled=false end
+        end
+    end
+    local params=Suite.GI.params()
+    local sunlight=Lighting:GetSunDirection()
+    local ambient=managedBase(Lighting,"Ambient") or Color3.fromRGB(75,75,75)
+    local ambientLevel=.2126*ambient.R+.7152*ambient.G+.0722*ambient.B
+    -- Only four samples per half-second, no task per probe. A secondary sun
+    -- ray is permitted only for owner-only lighting and a sun-facing surface.
+    local samplesThisTick=math.min(4,count)
+    for _=1,samplesThisTick do
+        g.cursor=g.cursor%count+1
+        local index=g.cursor
+        local hit=Workspace:Raycast(origin,Suite.GI.direction(index,count)*distance,params)
+        local sample=nil
+        if hit and Suite.GI.samplePart(hit.Instance) then
+            local color=hit.Instance.Color
+            local energy=clamp(ambientLevel*.45,0,.30)
+            local facing=clamp(hit.Normal:Dot(sunlight),0,1)
+            if owns and facing>.1 and sunlight.Y>.02 then
+                local obstruction=Workspace:Raycast(hit.Position+hit.Normal*.18,sunlight*80,params)
+                if not obstruction then energy=clamp(energy+facing*sunlight.Y*.65,0,1) end
+            end
+            local proximity=1-.65*clamp(hit.Distance/distance,0,1)
+            local weight=math.max(.05,proximity*(.4+energy))
+            sample={color=color,energy=energy,weight=weight,position=hit.Position+hit.Normal*1.8}
+        end
+        g.samples[index]=sample
+        if owns then Suite.GI.lightAt(index,sample) end
+    end
+    local sumR,sumG,sumB,totalWeight,h=0,0,0,0,0
+    for _,sample in pairs(g.samples) do
+        if sample then
+            local w=sample.weight or 1
+            sumR+=sample.color.R*w;sumG+=sample.color.G*w;sumB+=sample.color.B*w;totalWeight+=w;h+=1
+        end
+    end
+    local confidence=math.min(1,h/4)
+    local target=if totalWeight>0 then Suite.GI.tintFromColor(Color3.new(sumR/totalWeight,sumG/totalWeight,sumB/totalWeight),S.giStrength*S.giColorBleed*.22*confidence) else Color3.new(1,1,1)
+    g.tint=g.tint:Lerp(target,.35)
+    local active=0
+    for _,item in pairs(g.lights) do if item.light.Parent and item.light.Enabled then active+=1 end end
+    Suite.GIDiagnostics={Budget=count,ValidSamples=h,ActiveLights=active,OwnerLighting=owns,
+        ColorOnly=not owns,Strength=S.giStrength}
+end
 local function computeColorTarget(profile)
     local protection=clamp(S.highlightProtection,0,1)
     local tone=clamp(S.shadowTone,0,1)
@@ -725,6 +910,10 @@ local function computeColorTarget(profile)
         saturation=clamp(saturation+smart.Saturation,-.4,.4)
         tint=tint:Lerp(Color3.new(tint.R*smart.Neutral.R,tint.G*smart.Neutral.G,
             tint.B*smart.Neutral.B),smart.NeutralWeight)
+    end
+    if S.giEnabled and Suite.GI.tint then
+        local bounce=Suite.GI.tint
+        tint=Color3.new(tint.R*bounce.R,tint.G*bounce.G,tint.B*bounce.B)
     end
     local manual=manualColorTint(clamp(S.colorTemperature,3500,9500),clamp(S.colorTint,-1,1))
     tint=Color3.new(clamp(tint.R*manual.R,.60,1),clamp(tint.G*manual.G,.60,1),
@@ -1255,10 +1444,210 @@ function Suite.CelestialSky.sync(profile)
     diag.MoonSize=safeGet(sky,"MoonAngularSize")
     Suite.CelestialDiagnostics=diag
 end
+-- Native terrain clouds. A weather look is an atmospheric mood, not actual
+-- precipitation, wind physics or server-time manipulation.
+Suite.Weather={owned=nil,authored=nil}
+function Suite.Weather.reset()
+    local state=Suite.Weather
+    if state.authored then restoreManaged(state.authored);state.authored=nil end
+    if state.owned then
+        managedOriginals[state.owned]=nil
+        pcall(function()state.owned:Destroy()end);state.owned=nil
+    end
+    Suite.WeatherDiagnostics=nil
+end
+function Suite.Weather.cloudColor(tint)
+    tint=clamp(tint,-1,1)
+    local neutral=Color3.fromRGB(245,247,250)
+    return if tint>=0 then neutral:Lerp(Color3.fromRGB(255,204,168),tint)
+        else neutral:Lerp(Color3.fromRGB(143,164,197),-tint)
+end
+function Suite.Weather.sync()
+    if not (Suite.Alive and S.enabled and S.lightingEnabled and S.weatherEnabled) then Suite.Weather.reset();return end
+    local state=Suite.Weather
+    local cloud=nil
+    for _,obj in ipairs(Terrain:GetChildren()) do
+        if obj:IsA("Clouds") and obj~=state.owned then
+            cloud=obj
+            if obj.Enabled then break end
+        end
+    end
+    if state.authored and state.authored~=cloud then restoreManaged(state.authored);state.authored=nil end
+    if cloud then
+        if state.owned then
+            managedOriginals[state.owned]=nil
+            pcall(function()state.owned:Destroy()end);state.owned=nil
+        end
+        state.authored=cloud
+    else
+        if state.owned and state.owned.Parent~=Terrain then
+            managedOriginals[state.owned]=nil
+            pcall(function()state.owned:Destroy()end);state.owned=nil
+        end
+        if not state.owned then state.owned=Instance.new("Clouds");state.owned.Name="XWM_Clouds";state.owned.Parent=Terrain end
+        cloud=state.owned
+    end
+    managedSet(cloud,"Enabled",true)
+    managedSet(cloud,"Cover",clamp(S.cloudCover,0,1))
+    managedSet(cloud,"Density",clamp(S.cloudDensity,0,1))
+    managedSet(cloud,"Color",Suite.Weather.cloudColor(S.cloudTint))
+    Suite.WeatherDiagnostics={Look=S.weatherMode,Cover=safeGet(cloud,"Cover"),Density=safeGet(cloud,"Density"),Owned=cloud==state.owned}
+end
+-- Original optical effects: a subtle screen glare and camera-speed blur.
+-- No downloaded overlays, camera writes, input interception or screen sampling.
+Suite.Optics={elapsed=0,occlusionElapsed=0,lastLook=nil,camera=nil,blurSize=0,visibility=0,clear=false,gui=nil,ghosts={}}
+function Suite.Optics.resetMotion()
+    local o=Suite.Optics
+    destroyOwnedEffect("XWM_MotionBlur")
+    o.lastLook=nil;o.blurSize=0
+end
+function Suite.Optics.resetFlare()
+    local o=Suite.Optics
+    if o.gui then pcall(function()o.gui:Destroy()end);o.gui=nil end
+    table.clear(o.ghosts);o.streak=nil;o.clear=false;o.visibility=0;o.occlusionElapsed=0
+end
+function Suite.Optics.reset()
+    Suite.Optics.resetMotion();Suite.Optics.resetFlare()
+    Suite.Optics.camera=nil;Suite.Optics.elapsed=0;Suite.OpticsDiagnostics=nil
+end
+function Suite.Optics.externalBlur(camera,owned)
+    for _,parent in ipairs({Lighting,camera}) do
+        if parent then for _,effect in ipairs(parent:GetChildren()) do
+            if effect~=owned and effect:IsA("BlurEffect") and effect.Enabled and effect.Size>0 then return true end
+        end end
+    end
+    return false
+end
+function Suite.Optics.createFlare()
+    local o=Suite.Optics
+    if o.gui and o.gui.Parent then return end
+    Suite.Optics.resetFlare()
+    local overlay=Instance.new("ScreenGui")
+    overlay.Name="XWM_OpticalGlare";overlay.ResetOnSpawn=false;overlay.IgnoreGuiInset=true;overlay.DisplayOrder=-5
+    overlay.Enabled=false
+    local parent=LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not parent then overlay:Destroy();return end
+    overlay.Parent=parent;o.gui=overlay
+    -- Procedural translucent shapes, not copied image assets.
+    local definitions={
+        {offset=0,size=100,color=Color3.fromRGB(255,219,170),opacity=.09,ring=false},
+        {offset=.45,size=30,color=Color3.fromRGB(180,214,242),opacity=.12,ring=true},
+        {offset=.88,size=54,color=Color3.fromRGB(165,213,199),opacity=.08,ring=true},
+        {offset=1.25,size=19,color=Color3.fromRGB(246,190,148),opacity=.10,ring=false},
+    }
+    for _,d in ipairs(definitions) do
+        local ghost=Instance.new("Frame")
+        ghost.Name="OpticalGhost";ghost.AnchorPoint=Vector2.new(.5,.5);ghost.Active=false;ghost.Selectable=false
+        ghost.BackgroundColor3=d.color;ghost.BackgroundTransparency=1;ghost.BorderSizePixel=0;ghost.Visible=false
+        ghost.Parent=overlay
+        local rounding=Instance.new("UICorner");rounding.CornerRadius=UDim.new(1,0);rounding.Parent=ghost
+        local stroke=nil
+        if d.ring then
+            stroke=Instance.new("UIStroke");stroke.Color=d.color;stroke.Thickness=1;stroke.Transparency=1;stroke.Parent=ghost
+        end
+        o.ghosts[#o.ghosts+1]={frame=ghost,stroke=stroke,data=d}
+    end
+    local streak=Instance.new("Frame")
+    streak.Name="OpticalStreak";streak.AnchorPoint=Vector2.new(.5,.5);streak.BackgroundColor3=Color3.fromRGB(255,225,185)
+    streak.BackgroundTransparency=1;streak.BorderSizePixel=0;streak.Active=false;streak.Selectable=false;streak.Visible=false
+    streak.Parent=overlay
+    local gradient=Instance.new("UIGradient")
+    gradient.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.5,0),NumberSequenceKeypoint.new(1,1)})
+    gradient.Parent=streak;o.streak=streak
+end
+function Suite.Optics.sync()
+    local o=Suite.Optics
+    if not (Suite.Alive and S.enabled and S.lightingEnabled) then Suite.Optics.reset();return end
+    local scale=Performance.opticalLevel()
+    local camera=Workspace.CurrentCamera
+    local owned=findOwnedEffect("XWM_MotionBlur")
+    if not S.motionBlurEnabled or S.motionBlurStrength<=0 or S.motionBlurMax<=0 or scale>=3 or not camera or Suite.Optics.externalBlur(camera,owned) then
+        Suite.Optics.resetMotion()
+    elseif not owned then
+        owned=getEffect("BlurEffect","XWM_MotionBlur")
+        owned.Size=0;owned.Enabled=false
+    end
+    if not S.lensFlareEnabled or S.lensFlareStrength<=0 or scale>=3 then Suite.Optics.resetFlare()
+    else
+        Suite.Optics.createFlare()
+        local clouds=Terrain:FindFirstChildOfClass("Clouds")
+        o.cloudAttenuation=if clouds and clouds.Enabled then 1-.65*clouds.Cover*clouds.Density else 1
+    end
+end
+function Suite.Optics.hasSunDisk()
+    local sky=Lighting:FindFirstChildOfClass("Sky")
+    if sky and (not sky.CelestialBodiesShown or sky.SunAngularSize<=0) then return false end
+    return not (S.celestialEnabled and not S.celestialSun)
+end
+function Suite.Optics.step(dt)
+    local o=Suite.Optics
+    if not (Suite.Alive and S.enabled and S.lightingEnabled) or not (S.motionBlurEnabled or S.lensFlareEnabled) then return end
+    local camera=Workspace.CurrentCamera
+    if not camera then return end
+    o.elapsed+=math.max(0,dt)
+    if o.elapsed<1/30 then return end
+    local elapsed=math.min(o.elapsed,.20);o.elapsed=0
+    if o.camera~=camera then
+        o.camera=camera;o.lastLook=nil;o.blurSize=0;o.clear=false;o.visibility=0;o.occlusionElapsed=.30
+    end
+    local tier=Performance.opticalLevel()
+    local factor=({1,.75,.4,0})[tier+1]
+    local blur=findOwnedEffect("XWM_MotionBlur")
+    if blur and S.motionBlurEnabled and factor>0 then
+        local look=camera.CFrame.LookVector
+        local speed=if o.lastLook then math.acos(clamp(look:Dot(o.lastLook),-1,1))/math.max(elapsed,1/120) else 0
+        o.lastLook=look
+        local target=clamp((speed-.16)/5,0,1)*clamp(S.motionBlurMax,0,8)*S.motionBlurStrength*factor
+        local alpha=1-math.exp(-elapsed/(.055+.20*S.motionBlurSmoothness))
+        o.blurSize+= (target-o.blurSize)*alpha
+        blur.Size=if o.blurSize<.05 then 0 else o.blurSize
+        blur.Enabled=blur.Size>.05
+    end
+    if o.gui and o.gui.Parent and S.lensFlareEnabled and factor>0 then
+        local sun=Lighting:GetSunDirection()
+        local projected,onScreen=camera:WorldToViewportPoint(camera.CFrame.Position+sun*1000)
+        local visible=onScreen and projected.Z>0 and sun.Y>.015 and Suite.Optics.hasSunDisk()
+        o.occlusionElapsed+=elapsed
+        if not visible then o.clear=false
+        elseif o.occlusionElapsed>=.25 then
+            o.occlusionElapsed=0
+            o.clear=Workspace:Raycast(camera.CFrame.Position,sun*800,Suite.GI.params())==nil
+        end
+        local target=if visible and o.clear then clamp(sun.Y*2,0,1)*S.lensFlareStrength*factor*(o.cloudAttenuation or 1) else 0
+        o.visibility+= (target-o.visibility)*(1-math.exp(-elapsed/.15))
+        o.gui.Enabled=o.visibility>.008
+        if o.gui.Enabled and visible then
+            local center=camera.ViewportSize*.5
+            local screen=Vector2.new(projected.X,projected.Y)
+            local extent=clamp(math.min(camera.ViewportSize.X,camera.ViewportSize.Y)/720,.6,1.7)*S.lensFlareSize
+            for _,item in ipairs(o.ghosts) do
+                local d=item.data
+                local pos=screen+(center-screen)*d.offset
+                item.frame.Position=UDim2.fromOffset(pos.X,pos.Y)
+                item.frame.Size=UDim2.fromOffset(d.size*extent,d.size*extent)
+                item.frame.BackgroundTransparency=if d.ring then 1 else 1-d.opacity*o.visibility
+                if item.stroke then item.stroke.Transparency=1-d.opacity*o.visibility end
+                item.frame.Visible=true
+            end
+            if o.streak then
+                o.streak.Position=UDim2.fromOffset(screen.X,screen.Y);o.streak.Size=UDim2.fromOffset(220*extent,2*extent)
+                o.streak.BackgroundTransparency=1-.22*o.visibility;o.streak.Visible=true
+            end
+        else
+            o.gui.Enabled=false
+        end
+    end
+    local diagnostics=Suite.OpticsDiagnostics
+    if not diagnostics then diagnostics={};Suite.OpticsDiagnostics=diagnostics end
+    diagnostics.MotionBlur=o.blurSize;diagnostics.Flare=o.visibility;diagnostics.Tier=tier
+end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
     local profile=Suite.GetModeProfile()
     Suite.CelestialSky.sync(profile)
+    Suite.Weather.sync()
+    Suite.Optics.sync()
+    if not S.giEnabled then Suite.GI.reset() end
     -- Gentle tone mapping of existing game lighting:
     -- highlight protection reduces overexposure; shadow lift raises ambient
     -- only, leaving unlit places darker than sunlit ones.
@@ -1352,6 +1741,9 @@ local function restoreLighting()
     resetColorGrade()
     resetDynamicLighting()
     Suite.CelestialSky.restore()
+    Suite.GI.reset()
+    Suite.Optics.reset()
+    Suite.Weather.reset()
     restoreManaged(Lighting)
     restoreManaged(Terrain)
     if oldAtmosphere then restoreManaged(oldAtmosphere);oldAtmosphere=nil end
@@ -1805,6 +2197,8 @@ function Performance.setTier(tier)
     if S.lightingEnabled then
         Performance.applyBloom()
         CameraEngine.sync()
+        Suite.Optics.sync()
+        if S.giEnabled then Suite.GI.update() end
         -- Atmosphere update preserves its ownership guards.
         AtmosphereEngine.update(false)
     end
@@ -1829,7 +2223,11 @@ function Performance.evaluate()
         Performance.bad=if bad then Performance.bad+1 else 0
         Performance.good=if good then Performance.good+1 else 0
         local elapsed=os.clock()-Performance.lastChange
-        if Performance.bad>=3 and elapsed>=6 and Performance.tier<3 then
+        -- Severe sustained drops get a faster resource reduction. Regular
+        -- changes still use hysteresis to avoid oscillation.
+        if fps<target*.50 and slowRatio>.5 and elapsed>=2 and Performance.tier<3 then
+            Performance.setTier(Performance.tier+1)
+        elseif Performance.bad>=3 and elapsed>=6 and Performance.tier<3 then
             Performance.setTier(Performance.tier+1)
         elseif Performance.good>=3 and elapsed>=6 and Performance.tier>0 then
             Performance.setTier(Performance.tier-1)
@@ -1874,7 +2272,9 @@ local function applyQuality(name)
         performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,wetMode=true,
         charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true,
         shinyHair=true,shinyHeadAccessories=true,cinematicStrength=true}
-    for _,key in ipairs(Suite.CelestialFields) do keep[key]=true end
+    for _,fields in ipairs({Suite.CelestialFields,Suite.GIFields,Suite.OpticsFields,Suite.WeatherFields}) do
+        for _,key in ipairs(fields) do keep[key]=true end
+    end
     for _,key in ipairs({"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve"}) do keep[key]=true end
     restoreParts()
     restoreLighting()
@@ -1971,7 +2371,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.10.0",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v3.0.0",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -2138,7 +2538,7 @@ local function syncControls()
     if Performance.draw then Performance.draw() end
 end
 local function changed(kind)
-    if kind=="camera" or kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" then
+    if kind=="camera" or kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" or kind=="gi" or kind=="optics" or kind=="weather" or kind=="weatherValues" then
         S.quality="Custom"
     end
     if kind=="materials" then
@@ -2165,6 +2565,14 @@ local function changed(kind)
     elseif kind=="camera" then
         CameraEngine.sync()
         if CameraEngine.drawGuide then CameraEngine.drawGuide() end
+    elseif kind=="gi" then
+        if S.giEnabled and S.enabled and S.lightingEnabled then Suite.GI.reset();Suite.GI.update() else Suite.GI.reset() end
+        gradeState.sync(Suite.GetModeProfile())
+    elseif kind=="optics" then
+        Suite.Optics.sync()
+    elseif kind=="weather" or kind=="weatherValues" then
+        if kind=="weatherValues" then S.weatherMode="Custom" end
+        Suite.Weather.sync()
     elseif kind=="color" then
         gradeState.sync(Suite.GetModeProfile())
     elseif kind=="lighting" or kind=="fog" then
@@ -2357,8 +2765,16 @@ make("TextLabel",PresetUI.cinematic,{Size=UDim2.new(1,0,0,48),BackgroundTranspar
 PresetUI.quick=section(pages.looks,"QUICK CONTROLS")
 toggle(PresetUI.quick,"Visual Suite","enabled","system")
 toggle(PresetUI.quick,"Smart Color Correction","smartCorrectionEnabled","color")
+rowButton(PresetUI.quick,"Cinematic Balanced FX",function()
+    if not S.enabled or not S.lightingEnabled then status="Aktifkan suite dan lighting dahulu";syncControls();return end
+    S.giEnabled=true;S.giMode="Balanced";S.giStrength=.55;S.giColorBleed=.65;S.giLocalLights=false
+    S.lensFlareEnabled=true;S.lensFlareStrength=.35;S.motionBlurEnabled=false
+    S.adaptivePerformance=true;S.performanceScaleOptics=true
+    changed("gi");changed("optics");status="Balanced FX applied";syncControls()
+end)
+rowButton(PresetUI.quick,"Open GI / Cinematic FX",function() S.advancedUI=true;showTab("lighting");syncControls() end)
 rowButton(PresetUI.quick,"Open Smart Correction",function() S.advancedUI=true;showTab("lighting");syncControls() end)
-rowButton(PresetUI.quick,"Open Sun / Moon Settings",function() S.advancedUI=true;showTab("fog");syncControls() end)
+rowButton(PresetUI.quick,"Open Weather / Sun & Moon",function() S.advancedUI=true;showTab("fog");syncControls() end)
 toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
 toggle(PresetUI.quick,"Wet Reflections","varnishEnabled","wet")
 toggle(PresetUI.quick,"Atmosphere","fogEnabled","fog")
@@ -2439,6 +2855,47 @@ rowButton(b,"Bersihkan lapisan basah",function()
     clearLayers();status="Lapisan dibersihkan";syncControls()
 end,Color3.fromRGB(120,65,79))
 
+PresetUI.gi=section(pages.lighting,"ADAPTIVE INDIRECT LIGHT / GI SIMULATION")
+toggle(PresetUI.gi,"Indirect Color / GI","giEnabled","gi")
+optionGrid(PresetUI.gi,Suite.GIOrder,"giMode",function(name) S.giMode=name;S.giEnabled=true;changed("gi") end,2)
+slider(PresetUI.gi,"Indirect Strength","giStrength",0,1,"gi")
+slider(PresetUI.gi,"Color Bleeding","giColorBleed",0,1,"gi")
+slider(PresetUI.gi,"Sample Distance","giDistance",12,64,"gi")
+toggle(PresetUI.gi,"Local Bounce Lights (owned places only)","giLocalLights","gi")
+slider(PresetUI.gi,"Bounce Light Range","giLightRange",6,24,"gi")
+rowButton(PresetUI.gi,"Reset GI",function()
+    for _,key in ipairs(Suite.GIFields) do S[key]=PresetUI.defaults[key] end
+    changed("gi");status="GI reset";syncControls()
+end)
+PresetUI.giStatus=make("TextLabel",PresetUI.gi,{Size=UDim2.new(1,0,0,52),BackgroundTransparency=1,TextWrapped=true,
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub})
+function Suite.GI.draw()
+    if not PresetUI.giStatus or not PresetUI.giStatus.Parent then return end
+    local mode=if Suite.GI.localAuthorized() then "Owner-local lights available" else "Color-only (no added world lights)"
+    local diag=Suite.GIDiagnostics
+    local counts=if diag then string.format(" | %d/%d samples | %d lights",diag.ValidSamples,diag.Budget,diag.ActiveLights) else " | budget "..Suite.GI.budget()
+    PresetUI.giStatus.Text=mode..counts.."\nColor grading must be active for color bounce. Simulated GI."
+end
+redraw[#redraw+1]=Suite.GI.draw
+PresetUI.fx=section(pages.lighting,"CINEMATIC OPTICAL EFFECTS")
+toggle(PresetUI.fx,"Sun Lens Flare","lensFlareEnabled","optics")
+slider(PresetUI.fx,"Flare Strength","lensFlareStrength",0,1,"optics")
+slider(PresetUI.fx,"Flare Size","lensFlareSize",.25,1.5,"optics")
+toggle(PresetUI.fx,"Camera Motion Blur","motionBlurEnabled","optics")
+slider(PresetUI.fx,"Motion Blur Strength","motionBlurStrength",0,1,"optics")
+slider(PresetUI.fx,"Maximum Blur (pixels)","motionBlurMax",0,8,"optics")
+slider(PresetUI.fx,"Blur Smoothness","motionBlurSmoothness",0,1,"optics")
+rowButton(PresetUI.fx,"Cinematic Optics (subtle)",function()
+    S.lensFlareEnabled=true;S.motionBlurEnabled=true;S.lensFlareStrength=.35;S.motionBlurStrength=.32;S.motionBlurMax=4
+    changed("optics");status="Subtle optics applied";syncControls()
+end)
+rowButton(PresetUI.fx,"Reset Optics",function()
+    for _,key in ipairs(Suite.OpticsFields) do S[key]=PresetUI.defaults[key] end
+    changed("optics");status="Optics reset";syncControls()
+end)
+make("TextLabel",PresetUI.fx,{Size=UDim2.new(1,0,0,42),BackgroundTransparency=1,TextWrapped=true,
+    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,
+    Text="Procedural glare and camera-speed Gaussian blur; no motion-vector access. Optics scale down with performance tier."})
 PresetUI.smart=section(pages.lighting,"SMART COLOR CORRECTION")
 toggle(PresetUI.smart,"Smart Correction (scene-aware)","smartCorrectionEnabled","color")
 optionGrid(PresetUI.smart,Suite.SmartLookOrder,"smartLook",function(name)
@@ -2587,6 +3044,22 @@ function CameraEngine.drawGuide()
     local size=UDim2.fromOffset(width,width/aspect)
     if guide.Size~=size then guide.Size=size end
 end
+PresetUI.weather=section(pages.fog,"WEATHER / CLOUD LOOKS")
+toggle(PresetUI.weather,"Custom Cloud Layer","weatherEnabled","weather")
+optionGrid(PresetUI.weather,Suite.WeatherOrder,"weatherMode",function(name)
+    local look=Suite.WeatherProfiles[name]
+    if look then S.weatherMode=name;S.weatherEnabled=true;S.cloudCover=look.cover;S.cloudDensity=look.density;S.cloudTint=look.tint;changed("weather") end
+end,2)
+slider(PresetUI.weather,"Cloud Cover","cloudCover",0,1,"weatherValues")
+slider(PresetUI.weather,"Cloud Density","cloudDensity",0,1,"weatherValues")
+slider(PresetUI.weather,"Cloud Tint (cool / warm)","cloudTint",-1,1,"weatherValues")
+rowButton(PresetUI.weather,"Reset Cloud / Weather Look",function()
+    for _,key in ipairs(Suite.WeatherFields) do S[key]=PresetUI.defaults[key] end
+    changed("weather");status="Original clouds restored";syncControls()
+end)
+make("TextLabel",PresetUI.weather,{Size=UDim2.new(1,0,0,40),BackgroundTransparency=1,TextWrapped=true,
+    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,
+    Text="Cloud palettes only; rainy/storm/snow looks do not add precipitation, thunder, or wind physics."})
 PresetUI.celestial=section(pages.fog,"CELESTIAL SKY / SUN & MOON")
 toggle(PresetUI.celestial,"Custom Celestial Sky","celestialEnabled","lighting")
 toggle(PresetUI.celestial,"Manual Sun / Moon Orbit","celestialOverrideOrbit","lighting")
@@ -2847,6 +3320,9 @@ PresetUI.categories={
     {"Reflection",{"smartMaterials","visualFidelity","textureDetail","specularBalance","varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"mode","cinematicStrength","lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve","colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
+    {"Indirect GI",Suite.GIFields},
+    {"Optics",Suite.OpticsFields},
+    {"Weather",Suite.WeatherFields},
     {"Celestial Sky",Suite.CelestialFields},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
     {"Camera",{"dofEnabled","cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
@@ -2862,6 +3338,9 @@ for _,category in ipairs(PresetUI.categories) do
             if label=="Character & Materials" then changed("materials")
             elseif label=="Reflection" then changed("wet")
             elseif label=="Color Correction" then changed("color")
+            elseif label=="Indirect GI" then changed("gi")
+            elseif label=="Optics" then changed("optics")
+            elseif label=="Weather" then changed("weather")
             elseif label=="Camera" then CameraEngine.setProfile(nil);changed("camera")
             elseif label=="Performance" then Performance.setTier(0);changed("performance")
             else changed("lighting") end
@@ -2880,6 +3359,7 @@ Performance.label=make("TextLabel",performanceSection,{
     TextColor3=fg,Font=Enum.Font.Gotham,TextSize=12,
     TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center})
 function Performance.draw()
+    if Suite.GI.draw then Suite.GI.draw() end
     local label=Performance.label
     if not label or not label.Parent then return end
     label.Visible=S.performanceMonitor
@@ -2905,7 +3385,7 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.10.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="3.0.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode="Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
         GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
@@ -2915,6 +3395,7 @@ function Suite:GetVisualReport()
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
         ColorCorrectionStatus=if S.enabled and S.lightingEnabled then gradeState.status or "Not evaluated" else "Off",
         SmartCorrection=Suite.ColorDiagnostics,CelestialSky=Suite.CelestialDiagnostics,
+        GlobalIllumination=Suite.GIDiagnostics,Optics=Suite.OpticsDiagnostics,Weather=Suite.WeatherDiagnostics,
         OverlayCount=layerCount,OverlayBudget=Performance.budget(),
         PerformanceTier=Performance.names[Performance.level()+1],
         LastVisualError=Suite.LastVisualError and "A visual update reported an error; inspect local Output" or nil,
@@ -3017,6 +3498,17 @@ function Suite:RunStudioChecks()
         assert(PresetUI.validate({shinyHead="true"})==nil)
         assert(PresetUI.validate({targetFPS=999})==nil)
         assert(PresetUI.validate({charReflectance="1"})==nil)
+    end)
+    check("GI / optical / weather validation and bounded tint",function()
+        assert(PresetUI.validate({giMode="Ultra",giStrength=.8,giDistance=32,motionBlurMax=5,weatherMode="Storm Sky",cloudDensity=.8}))
+        assert(PresetUI.validate({giMode="unsupported"})==nil)
+        assert(PresetUI.validate({giDistance=1000})==nil)
+        assert(PresetUI.validate({motionBlurMax=20})==nil)
+        assert(PresetUI.validate({weatherMode="invalid"})==nil)
+        assert(Suite.GIBudgets.Performance==4 and Suite.GIBudgets.Balanced==8 and Suite.GIBudgets.Ultra==16 and Suite.GIBudgets.Cinematic==24)
+        assert(near(Suite.GI.direction(3,8).Magnitude,1))
+        local tint=Suite.GI.tintFromColor(Color3.new(.9,.2,.1),.22)
+        assert(tint.R<=1 and tint.G<=1 and tint.B<=1 and tint.B>=.8)
     end)
     check("Smart and celestial settings validation",function()
         assert(PresetUI.validate({smartLook="Clean HD",smartStrength=.7,celestialTime=23.5,celestialLatitude=-23,celestialMoonSize=18,celestialSunTexture="1234567890"}))
@@ -3460,7 +3952,7 @@ track(Players.PlayerRemoving:Connect(function(player)
 end))
 for _,player in ipairs(Players:GetPlayers()) do watchPlayer(player) end
 
--- Bounded visual update: at most five upward rays per half second.
+-- Bounded visual updates: original roof sample plus up to four GI surface samples per half-second; extra sun probes only in owned places.
 -- No full-map scans; dynamic properties yield to authored changes.
 task.spawn(function()
     while Suite.Alive do
@@ -3474,6 +3966,12 @@ task.spawn(function()
                 local ok,err=pcall(AtmosphereEngine.update,false)
                 if not ok then Suite.LastVisualError=tostring(err) end
             end
+            local giOk,giErr=pcall(Suite.GI.update)
+            if not giOk then Suite.LastVisualError=tostring(giErr) end
+            if S.lensFlareEnabled or S.motionBlurEnabled then
+                local opticsOk,opticsErr=pcall(Suite.Optics.sync)
+                if not opticsOk then Suite.LastVisualError=tostring(opticsErr) end
+            end
             local ok,err=pcall(gradeState.sync,Suite.GetModeProfile())
             if not ok then Suite.LastVisualError=tostring(err) end
         end
@@ -3482,7 +3980,13 @@ end)
 
 -- Track this single connection so Destroy disconnects it with the other resources.
 track(RunService.Heartbeat:Connect(stepColorGrade))
-track(RunService.Heartbeat:Connect(CameraEngine.step))
+track(RunService.Heartbeat:Connect(function(dt)
+    CameraEngine.step(dt)
+    if S.lensFlareEnabled or S.motionBlurEnabled then
+        local ok,err=pcall(Suite.Optics.step,dt)
+        if not ok then Suite.LastVisualError=tostring(err) end
+    end
+end))
 track(RunService.RenderStepped:Connect(Performance.sample))
 task.spawn(function()
     while Suite.Alive do
@@ -3539,4 +4043,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.10.0] Smart Correction & Celestial Sky ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v3.0.0] Adaptive Cinematic Engine ready. Press F3 or V.")
