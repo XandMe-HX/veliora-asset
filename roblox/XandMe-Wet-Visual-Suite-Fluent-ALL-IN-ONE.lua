@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.8.6 | Adaptive Realism
+-- XandMe Wet Visual Suite v2.9.0 | Cinematic Lighting
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -49,6 +49,7 @@ local S={
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
     charEnabled=true,charReflectance=.30,shinyAccessories=true,shinyHead=false,
+    shinyHair=false,shinyHeadAccessories=false,cinematicStrength=1,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
     applyToNamedObjects=true,overlayReflectance=.01,
     overlayTransparency=.85,overlayDarkness=.12,overlayExpand=.04,
@@ -148,7 +149,7 @@ local QUALITY_PRESETS={
     Off={off=true},
 }
 for key,value in pairs(QUALITY_PRESETS["Adaptive Realism"]) do S[key]=value end
-local MODE_ORDER={"Auto","Day","Golden Hour","Sunset","Dusk",
+local MODE_ORDER={"Auto","Day","Sunset","Dusk",
     "Night","Neon Night","Cinematic","Realistic"}
 local MODE_PROFILES={
     Auto={clock=nil,ambient=Color3.fromRGB(90,96,108),
@@ -180,6 +181,78 @@ local MODE_PROFILES={
         exposure=0,bloom=.80,contrast=-.02,saturation=-.015},
 }
 
+-- Cinematic scene looks: use native environment/post-processing only.
+-- Portrait direction and practical/bounce/volumetric looks are global approximations,
+-- not a camera-relative light rig, per-light tracing, ray tracing or AI.
+Suite.CinematicOrder={"Low-key","High-key","Butterfly","Silhouette","Split light","Short light","Light-dark","Rim light","Hard light","Soft light","Bounce light","Top light","Golden Hour","Day for night","Moonlight","Window light","Practical light","Volumetric light","Teal and orange","Theatrical light"}
+Suite.CinematicProfiles={
+    ["Low-key"]={clock=nil,ambient=Color3.fromRGB(27,30,40),outdoor=Color3.fromRGB(58,61,78),tint=Color3.fromRGB(220,229,255),
+        exposure=-0.23,bloom=0.55,contrast=0.18,saturation=-0.04,brightnessFactor=0.61,shadowSoftness=0.17,diffuseFactor=0.38,ambientWeight=0.78,fogFactor=0.82,rayFactor=0.55,cc=-0.035},
+    ["High-key"]={clock=nil,ambient=Color3.fromRGB(150,151,156),outdoor=Color3.fromRGB(184,186,192),tint=Color3.fromRGB(255,251,244),
+        exposure=0.13,bloom=1.15,contrast=-0.09,saturation=-0.045,brightnessFactor=1.17,shadowSoftness=0.84,diffuseFactor=1,ambientWeight=0.95,fogFactor=0.7,rayFactor=0.65,cc=0.038},
+    ["Butterfly"]={clock=13.8,ambient=Color3.fromRGB(66,63,74),outdoor=Color3.fromRGB(151,147,142),tint=Color3.fromRGB(255,240,226),
+        exposure=0.02,bloom=0.82,contrast=0.09,saturation=0.015,brightnessFactor=0.93,shadowSoftness=0.43,diffuseFactor=0.62,ambientWeight=0.88,fogFactor=0.7,rayFactor=0.65,cc=0.012},
+    ["Silhouette"]={clock=17.85,ambient=Color3.fromRGB(11,12,22),outdoor=Color3.fromRGB(55,47,53),tint=Color3.fromRGB(255,208,175),
+        exposure=-0.16,bloom=1.28,contrast=0.22,saturation=-0.06,brightnessFactor=0.72,shadowSoftness=0.24,diffuseFactor=0.21,ambientWeight=0.77,fogFactor=1.08,rayFactor=1.12,cc=-0.045},
+    ["Split light"]={clock=7.7,ambient=Color3.fromRGB(23,29,43),outdoor=Color3.fromRGB(115,108,112),tint=Color3.fromRGB(236,241,255),
+        exposure=-0.08,bloom=0.69,contrast=0.17,saturation=-0.03,brightnessFactor=0.9,shadowSoftness=0.14,diffuseFactor=0.37,ambientWeight=0.8,fogFactor=0.8,rayFactor=0.75,cc=-0.025},
+    ["Short light"]={clock=15.7,ambient=Color3.fromRGB(43,38,48),outdoor=Color3.fromRGB(119,108,99),tint=Color3.fromRGB(255,229,215),
+        exposure=-0.075,bloom=0.78,contrast=0.13,saturation=0.015,brightnessFactor=0.87,shadowSoftness=0.33,diffuseFactor=0.48,ambientWeight=0.83,fogFactor=0.85,rayFactor=0.72,cc=-0.012},
+    ["Light-dark"]={clock=nil,ambient=Color3.fromRGB(35,32,42),outdoor=Color3.fromRGB(105,97,102),tint=Color3.fromRGB(248,235,225),
+        exposure=-0.1,bloom=0.68,contrast=0.21,saturation=-0.075,brightnessFactor=0.85,shadowSoftness=0.24,diffuseFactor=0.38,ambientWeight=0.87,fogFactor=0.78,rayFactor=0.54,cc=-0.025},
+    ["Rim light"]={clock=17.6,ambient=Color3.fromRGB(33,38,52),outdoor=Color3.fromRGB(125,110,104),tint=Color3.fromRGB(255,222,190),
+        exposure=-0.06,bloom=1.48,contrast=0.16,saturation=0.025,brightnessFactor=0.89,shadowSoftness=0.3,diffuseFactor=0.47,ambientWeight=0.84,fogFactor=1,rayFactor=1.25,cc=-0.02},
+    ["Hard light"]={clock=14,ambient=Color3.fromRGB(42,45,52),outdoor=Color3.fromRGB(123,126,132),tint=Color3.fromRGB(255,249,239),
+        exposure=-0.06,bloom=0.63,contrast=0.17,saturation=-0.02,brightnessFactor=1.2,shadowSoftness=0.04,diffuseFactor=0.48,ambientWeight=0.77,fogFactor=0.7,rayFactor=0.55,cc=-0.01},
+    ["Soft light"]={clock=11.5,ambient=Color3.fromRGB(126,132,141),outdoor=Color3.fromRGB(161,168,178),tint=Color3.fromRGB(249,250,255),
+        exposure=0.035,bloom=0.82,contrast=-0.055,saturation=-0.02,brightnessFactor=0.85,shadowSoftness=0.94,diffuseFactor=0.91,ambientWeight=0.88,fogFactor=0.8,rayFactor=0.6,cc=0.018},
+    ["Bounce light"]={clock=nil,ambient=Color3.fromRGB(112,107,107),outdoor=Color3.fromRGB(151,145,141),tint=Color3.fromRGB(255,239,225),
+        exposure=0.025,bloom=0.65,contrast=-0.025,saturation=0.01,brightnessFactor=0.78,shadowSoftness=0.72,diffuseFactor=1,ambientWeight=0.88,fogFactor=0.75,rayFactor=0.42,cc=0.013},
+    ["Top light"]={clock=12,ambient=Color3.fromRGB(38,41,50),outdoor=Color3.fromRGB(115,123,132),tint=Color3.fromRGB(245,248,255),
+        exposure=-0.05,bloom=0.6,contrast=0.14,saturation=-0.025,brightnessFactor=1.08,shadowSoftness=0.22,diffuseFactor=0.47,ambientWeight=0.82,fogFactor=0.82,rayFactor=0.7,cc=-0.025},
+    ["Golden Hour"]={clock=17,ambient=Color3.fromRGB(93,70,58),outdoor=Color3.fromRGB(161,124,96),tint=Color3.fromRGB(255,219,174),
+        exposure=0.035,bloom=1.18,contrast=0.06,saturation=0.055,brightnessFactor=1.04,shadowSoftness=0.46,diffuseFactor=0.79,ambientWeight=0.9,fogFactor=1.12,rayFactor=1.16,cc=0.008},
+    ["Day for night"]={clock=15,ambient=Color3.fromRGB(26,37,65),outdoor=Color3.fromRGB(70,93,145),tint=Color3.fromRGB(178,210,255),
+        exposure=-0.29,bloom=0.5,contrast=0.13,saturation=-0.13,brightnessFactor=0.68,shadowSoftness=0.28,diffuseFactor=0.55,ambientWeight=0.92,fogFactor=0.85,rayFactor=0.15,cc=-0.045},
+    ["Moonlight"]={clock=0.5,ambient=Color3.fromRGB(37,49,78),outdoor=Color3.fromRGB(74,94,133),tint=Color3.fromRGB(196,217,255),
+        exposure=-0.1,bloom=0.78,contrast=0.07,saturation=-0.07,brightnessFactor=0.79,shadowSoftness=0.56,diffuseFactor=0.7,ambientWeight=0.88,fogFactor=0.98,rayFactor=0.1,cc=-0.017},
+    ["Window light"]={clock=8.4,ambient=Color3.fromRGB(51,53,67),outdoor=Color3.fromRGB(130,133,145),tint=Color3.fromRGB(255,244,230),
+        exposure=0.005,bloom=0.93,contrast=0.075,saturation=0.01,brightnessFactor=0.96,shadowSoftness=0.42,diffuseFactor=0.65,ambientWeight=0.85,fogFactor=0.88,rayFactor=1.18,cc=-0.005},
+    ["Practical light"]={clock=19.6,ambient=Color3.fromRGB(54,42,45),outdoor=Color3.fromRGB(87,75,82),tint=Color3.fromRGB(255,224,193),
+        exposure=-0.1,bloom=1.45,contrast=0.1,saturation=0.045,brightnessFactor=0.76,shadowSoftness=0.48,diffuseFactor=0.65,ambientWeight=0.85,fogFactor=0.9,rayFactor=0.14,cc=-0.01},
+    ["Volumetric light"]={clock=16.3,ambient=Color3.fromRGB(78,85,100),outdoor=Color3.fromRGB(148,154,162),tint=Color3.fromRGB(248,235,217),
+        exposure=0.01,bloom=1.25,contrast=0.045,saturation=-0.01,brightnessFactor=0.98,shadowSoftness=0.61,diffuseFactor=0.78,ambientWeight=0.82,fogFactor=1.65,rayFactor=1.75,cc=0},
+    ["Teal and orange"]={clock=17.2,ambient=Color3.fromRGB(39,76,88),outdoor=Color3.fromRGB(137,113,86),tint=Color3.fromRGB(255,222,191),
+        exposure=0.015,bloom=1.13,contrast=0.11,saturation=0.065,brightnessFactor=0.98,shadowSoftness=0.43,diffuseFactor=0.72,ambientWeight=0.86,fogFactor=1.02,rayFactor=1,cc=0.008},
+    ["Theatrical light"]={clock=19,ambient=Color3.fromRGB(46,28,66),outdoor=Color3.fromRGB(104,66,125),tint=Color3.fromRGB(246,209,255),
+        exposure=-0.12,bloom=1.52,contrast=0.18,saturation=0.07,brightnessFactor=0.87,shadowSoftness=0.15,diffuseFactor=0.5,ambientWeight=0.86,fogFactor=1.1,rayFactor=0.45,cc=-0.025},
+}
+for name,profile in pairs(Suite.CinematicProfiles) do MODE_PROFILES[name]=profile end
+function Suite.GetModeProfile()
+    local authored=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
+    if not Suite.CinematicProfiles[S.mode] then return authored end
+    local strength=math.clamp(S.cinematicStrength,0,1)
+    local base=MODE_PROFILES.Auto
+    if strength<=0 then return base end
+    -- A cinematic clock time is discrete; the other values blend with the
+    -- Auto look. No additional frame loop or lighting instances.
+    local result={cinematic=true,clock=authored.clock,strength=strength}
+    for _,key in ipairs({"ambient","outdoor","tint"}) do
+        result[key]=(if key=="tint" then Color3.new(1,1,1) else base[key]):Lerp(authored[key],strength)
+    end
+    for _,key in ipairs({"exposure","bloom","contrast","saturation"}) do
+        result[key]=base[key]+(authored[key]-base[key])*strength
+    end
+    result.brightnessFactor=1+(authored.brightnessFactor-1)*strength
+    result.shadowSoftness=S.shadowSoftness+(authored.shadowSoftness-S.shadowSoftness)*strength
+    result.diffuseFactor=1+(authored.diffuseFactor-1)*strength
+    result.ambientWeight=authored.ambientWeight
+    result.fogFactor=1+(authored.fogFactor-1)*strength
+    result.rayFactor=1+(authored.rayFactor-1)*strength
+    result.cc=authored.cc*strength
+    return result
+end
+
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","performanceScaleOptics",
@@ -191,6 +264,7 @@ local SAVE_FIELDS={
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
     "enabled","autoApply","charEnabled","charReflectance","shinyHead",
+    "shinyHair","shinyHeadAccessories","cinematicStrength",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
     "overlayDarkness","overlayExpand","maxLayers","lightingEnabled",
@@ -214,7 +288,7 @@ local FIELD_RANGES={
     adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
     whiteBalanceStrength={0,1},colorTemperature={3500,9500},colorTint={-1,1},
     naturalSaturation={0,1},gradeHighlight={0,1},gradeShadow={0,1},colorSmoothness={0,1},
-    charReflectance={0,1},
+    charReflectance={0,1},cinematicStrength={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
     overlayDarkness={0,.35},overlayExpand={.012,.05},
     maxLayers={100,1200},brightness={.5,4},envSpecular={0,1},
@@ -541,7 +615,7 @@ local function computeColorTarget(profile)
     local brightness=clamp(S.ccBrightness-.008*protection+.035*tone,-.1,.1)
     local contrast=clamp(S.contrast+profile.contrast-.18*S.shadowDetail-.10*tone,-.07,.4)
     local saturation=clamp(S.saturation+profile.saturation,-.4,.4)
-    local tint=if S.mode=="Auto" or S.mode=="Realistic" then Color3.new(1,1,1) else profile.tint
+    local tint=if S.mode=="Auto" or S.mode=="Realistic" or profile==MODE_PROFILES.Auto then Color3.new(1,1,1) else profile.tint
     local clock=Lighting.ClockTime
     local daylight=clamp(math.sin((clock-6)*math.pi/12),0,1)
     local indoor=if S.dynamicLighting and Suite.LightingDiagnostics
@@ -566,15 +640,18 @@ local function computeColorTarget(profile)
     contrast=clamp(contrast-.075*shadow-.045*highlight,-.10,.4)
     local natural=clamp(S.naturalSaturation,0,1)*strength
     saturation=clamp(saturation*(1-.55*natural)-.025*natural*(1-daylight),-.4,.4)
-    tint=tint:Lerp(Color3.new(1,1,1),strength*.45)
+    tint=tint:Lerp(Color3.new(1,1,1),strength*(if profile.cinematic then .12 else .45))
     if S.autoWhiteBalance then
         tint=tint:Lerp(Color3.new(tint.R*correction.R,tint.G*correction.G,
             tint.B*correction.B),strength*clamp(S.whiteBalanceStrength,0,1)*confidence)
     end
     if not S.adaptiveGrade then
-        brightness=S.ccBrightness;contrast=S.contrast;saturation=S.saturation
-        tint=Color3.new(1,1,1)
+        brightness=S.ccBrightness
+        contrast=clamp(S.contrast+(if profile.cinematic then profile.contrast else 0),-.4,.4)
+        saturation=clamp(S.saturation+(if profile.cinematic then profile.saturation else 0),-.4,.4)
+        tint=if profile.cinematic then profile.tint else Color3.new(1,1,1)
     end
+    if profile.cinematic then brightness=clamp(brightness+profile.cc,-.1,.1) end
     local manual=manualColorTint(clamp(S.colorTemperature,3500,9500),clamp(S.colorTint,-1,1))
     tint=Color3.new(clamp(tint.R*manual.R,.60,1),clamp(tint.G*manual.G,.60,1),
         clamp(tint.B*manual.B,.60,1))
@@ -740,7 +817,7 @@ local function updateDynamicLighting()
     if state.coverage==nil then return end
     local daylight=clamp(math.sin((Lighting.ClockTime-6)*math.pi/12),0,1)
     local targets=lightingTargets(state.base,state.coverage,daylight,
-        clamp(S.lightingAdaptStrength,0,1),clamp(S.indoorLift,0,1),
+        clamp(S.lightingAdaptStrength,0,1)*(if Suite.GetModeProfile().cinematic then .35 else 1),clamp(S.indoorLift,0,1),
         clamp(S.highlightProtection,0,1))
     for key,target in pairs(targets) do
         local current=safeGet(Lighting,key)
@@ -800,19 +877,20 @@ function AtmosphereEngine.conditions()
 end
 function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
     local a=if S.adaptiveAtmosphere then clamp(S.atmosphereAdaptStrength,0,1) else 0
+    local activeMode=if profile==MODE_PROFILES.Auto then "Auto" else S.mode
     local detail=clamp(S.distanceDetail,0,1)
     local nightTone=clamp(S.nightAtmosphere,0,1)
     if state.kind=="rays" then
-        local modeStrength=if S.mode=="Golden Hour" or S.mode=="Sunset"
-            then 1.14 elseif S.mode=="Realistic" then .82 else 1
+        local modeStrength=if activeMode=="Golden Hour" or activeMode=="Sunset"
+            then 1.14 elseif activeMode=="Realistic" then .82 else 1
         local solar=clamp(day+.30*twilight*(1-night),0,1)
         local visibility=(1-a)+a*solar*(1-.30*coverage)
         local scale=if state.owned then ({1,.75,.40,0})[Performance.opticalLevel()+1] else 1
         return {Intensity=clamp(.78*(S.sunRaysIntensity^1.18)*modeStrength*scale
-            *(1-.18*S.highlightProtection)*visibility,0,.82),
+            *(1-.18*S.highlightProtection)*visibility*(profile.rayFactor or 1),0,.82),
             Spread=clamp(S.sunRaysSpread*(1-.18*a*coverage),0,1)}
     end
-    local multiplier=FOG_MODE_MULTIPLIER[S.mode] or 1
+    local multiplier=(FOG_MODE_MULTIPLIER[activeMode] or 1)*(profile.fogFactor or 1)
     local distanceFactor=1.42-.78*S.fogDistance
     -- Keep the extra suite fog restrained in covered areas and at night.
     local density=clamp(S.atmosphereDensity*multiplier*distanceFactor
@@ -823,8 +901,8 @@ function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
         density=density*(1-.28*detail*a)
         haze=haze*(1-.30*detail*a)
     else
-        density=clamp(S.atmosphereDensity,0,.6)
-        haze=clamp(S.atmosphereHaze,0,3.5)
+        density=clamp(S.atmosphereDensity*(profile.fogFactor or 1),0,.6)
+        haze=clamp(S.atmosphereHaze*(profile.fogFactor or 1),0,3.5)
     end
     -- Never lower fog density or haze authored by the experience itself.
     if not state.owned then
@@ -855,7 +933,7 @@ function AtmosphereEngine.update(force)
     local tau=.35+2.15*clamp(S.atmosphereSmoothness,0,1)
     local alpha=if force then 1 else 1-math.exp(-dt/tau)
     local day,twilight,night,coverage=AtmosphereEngine.conditions()
-    local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
+    local profile=Suite.GetModeProfile()
     for obj,state in pairs(AtmosphereEngine.states) do
         if obj.Parent~=Lighting then
             AtmosphereEngine.states[obj]=nil
@@ -1020,7 +1098,7 @@ function Performance.applyBloom()
     local bloom=findOwnedEffect("XWM_Bloom")
     if not bloom or not S.enabled or not S.lightingEnabled then return end
     local tier=Performance.opticalLevel()
-    local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
+    local profile=Suite.GetModeProfile()
     local glow=if S.sunRaysEnabled then S.sunlightGlow else 0
     local soft=S.highlightSoftness
     local protection=S.highlightProtection
@@ -1033,16 +1111,17 @@ function Performance.applyBloom()
 end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
-    local profile=MODE_PROFILES[S.mode] or MODE_PROFILES.Auto
-    if profile.clock~=nil then managedSet(Lighting,"ClockTime",profile.clock) end
+    local profile=Suite.GetModeProfile()
+    if profile.clock~=nil then managedSet(Lighting,"ClockTime",profile.clock)
+    else restoreManaged(Lighting,"ClockTime") end
     -- Gentle tone mapping of existing game lighting:
     -- highlight protection reduces overexposure; shadow lift raises ambient
     -- only, leaving unlit places darker than sunlit ones.
     local protection=S.highlightProtection
-    local brightness=clamp(S.brightness,.5,4)
+    local brightness=clamp(S.brightness*(profile.brightnessFactor or 1),.5,4)
     local exposure=lightState.exposureBase(S.exposure,profile.exposure)
     managedSet(Lighting,"Brightness",brightness)
-    managedSet(Lighting,"EnvironmentDiffuseScale",S.envDiffuse)
+    managedSet(Lighting,"EnvironmentDiffuseScale",clamp(S.envDiffuse*(profile.diffuseFactor or 1),0,1))
     -- Reduce environmental highlight strength without changing materials or maps.
     -- This is an approximation, not a specular anti-aliasing filter.
     local soft=S.highlightSoftness
@@ -1052,11 +1131,18 @@ local function applyLighting()
     managedSet(Lighting,"EnvironmentSpecularScale",specular)
     managedSet(Lighting,"ExposureCompensation",exposure)
     managedSet(Lighting,"GlobalShadows",true)
-    managedSet(Lighting,"ShadowSoftness",S.shadowSoftness)
+    managedSet(Lighting,"ShadowSoftness",profile.shadowSoftness or S.shadowSoftness)
     local baseAmbient=managedBase(Lighting,"Ambient") or Color3.fromRGB(75,75,75)
     local baseOutdoor=managedBase(Lighting,"OutdoorAmbient") or Color3.fromRGB(110,110,110)
     local lift=clamp(.12+.72*S.shadowLift,0,.84)
-    if S.mode=="Auto" or S.mode=="Realistic" then
+    if profile.cinematic then
+        local raw=Suite.CinematicProfiles[S.mode]
+        local auto=MODE_PROFILES.Auto
+        local autoAmbient=lightState.liftAmbient(baseAmbient,auto.ambient,lift)
+        local autoOutdoor=lightState.liftAmbient(baseOutdoor,auto.outdoor,lift*.66)
+        managedSet(Lighting,"Ambient",autoAmbient:Lerp(baseAmbient:Lerp(raw.ambient,profile.ambientWeight),profile.strength))
+        managedSet(Lighting,"OutdoorAmbient",autoOutdoor:Lerp(baseOutdoor:Lerp(raw.outdoor,profile.ambientWeight),profile.strength))
+    elseif S.mode=="Auto" or S.mode=="Realistic" or profile==MODE_PROFILES.Auto then
         managedSet(Lighting,"Ambient",lightState.liftAmbient(baseAmbient,profile.ambient,lift))
         managedSet(Lighting,"OutdoorAmbient",lightState.liftAmbient(baseOutdoor,profile.outdoor,lift*.66))
     else
@@ -1178,7 +1264,7 @@ function MaterialEngine.protectedSurface(part,allowClassicTexture,baseMaterial)
     return false
 end
 -- Original character coating: direct material and reflectance.
-function MaterialEngine.directTarget(part,model,shiny,headEnabled)
+function MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,headAccessoriesEnabled)
     if not part:IsA("BasePart") or not part:IsDescendantOf(model) then return nil end
     if part:GetAttribute("XWM_PreserveMaterial")==true then return nil end
     local node=part
@@ -1191,9 +1277,9 @@ function MaterialEngine.directTarget(part,model,shiny,headEnabled)
         node=node.Parent
     end
     if not accessory then return if onHead and not headEnabled then nil else "body" end
-    if not shiny then return nil end
     local kind=accessory.AccessoryType.Name
-    if kind=="Hat" or kind=="Hair" or kind=="Face" or kind=="Eyebrow" or kind=="Eyelash" then onHead=true end
+    local isHair=kind=="Hair"
+    if kind=="Hat" or isHair or kind=="Face" or kind=="Eyebrow" or kind=="Eyelash" then onHead=true end
     -- Protect head-mounted accessories even when AccessoryType is incorrect.
     local handle=accessory:FindFirstChild("Handle")
     if handle then
@@ -1204,17 +1290,19 @@ function MaterialEngine.directTarget(part,model,shiny,headEnabled)
             end
         end
         local head=model:FindFirstChild("Head")
-        if head then
-            for _,attachment in ipairs(handle:GetChildren()) do
-                if attachment:IsA("Attachment") and head:FindFirstChild(attachment.Name) then onHead=true end
+        for _,attachment in ipairs(handle:GetChildren()) do
+            if attachment:IsA("Attachment") then
+                if attachment.Name=="HairAttachment" and kind=="Unknown" then isHair=true;onHead=true end
+                if head and head:FindFirstChild(attachment.Name) then onHead=true end
             end
         end
     end
-    if onHead and not headEnabled then return nil end
-    return "accessory"
+    if isHair then return if hairEnabled then "hair" else nil end
+    if onHead then return if headAccessoriesEnabled then "headAccessory" else nil end
+    return if shiny then "accessory" else nil
 end
-function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled)
-    if not MaterialEngine.directTarget(part,model,shiny,headEnabled) then restorePart(part);return false end
+function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled,hairEnabled,headAccessoriesEnabled)
+    if not MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,headAccessoriesEnabled) then restorePart(part);return false end
     -- Same property writes as makeCharacterShiny; managed for restoration.
     if not managedSet(part,"Material",Enum.Material.SmoothPlastic) then restorePart(part);return false end
     if not managedSet(part,"Reflectance",clamp(requested,0,1)) then restorePart(part);return false end
@@ -1223,7 +1311,7 @@ function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled)
 end
 local function applyCharacterPart(part,model)
     if not Suite.Alive or not S.enabled or not S.charEnabled then restorePart(part);return end
-    MaterialEngine.applyDirect(part,model,S.charReflectance,S.shinyAccessories,S.shinyHead)
+    MaterialEngine.applyDirect(part,model,S.charReflectance,S.shinyAccessories,S.shinyHead,S.shinyHair,S.shinyHeadAccessories)
 end
 local function applyCharacter(model)
     if not Suite.Alive or not model or not model:IsDescendantOf(Workspace) then return end
@@ -1638,7 +1726,8 @@ local function applyQuality(name)
     -- preferences and user-selected time mode are kept unless overridden.
     local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
         performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,wetMode=true,
-        charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true}
+        charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true,
+        shinyHair=true,shinyHeadAccessories=true,cinematicStrength=true}
     restoreParts()
     restoreLighting()
     clearLayers()
@@ -1737,7 +1826,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.8.6",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.9.0",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1932,7 +2021,7 @@ local function changed(kind)
         CameraEngine.sync()
         if CameraEngine.drawGuide then CameraEngine.drawGuide() end
     elseif kind=="color" then
-        gradeState.sync(MODE_PROFILES[S.mode] or MODE_PROFILES.Auto)
+        gradeState.sync(Suite.GetModeProfile())
     elseif kind=="lighting" or kind=="fog" then
         if S.enabled and S.lightingEnabled then applyLighting()
         else restoreLighting() end
@@ -2109,8 +2198,17 @@ local function optionGrid(holder,values,field,callback,columns)
 end
 local looks=section(pages.looks,"QUALITY PROFILES")
 optionGrid(looks,QUALITY_ORDER,"quality",applyQuality,2)
-local timeOptions=section(pages.looks,"TIME & CINEMATIC MODES")
+local timeOptions=section(pages.looks,"TIME & SCENE MODES")
 optionGrid(timeOptions,MODE_ORDER,"mode",applyMode,3)
+PresetUI.cinematic=section(pages.looks,"CINEMATIC LIGHTING • 20 LOOKS")
+optionGrid(PresetUI.cinematic,Suite.CinematicOrder,"mode",applyMode,2)
+slider(PresetUI.cinematic,"Cinematic Strength","cinematicStrength",0,1,"lighting")
+rowButton(PresetUI.cinematic,"Reset cinematic look",function()
+    S.cinematicStrength=1;applyMode("Auto");syncControls()
+end)
+make("TextLabel",PresetUI.cinematic,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,TextWrapped=true,
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Gotham,
+    TextSize=11,TextColor3=sub,Text="Native scene looks; portrait direction, bounce, practical & volumetric are approximations. Strength 0 returns Auto grading."})
 PresetUI.quick=section(pages.looks,"QUICK CONTROLS")
 toggle(PresetUI.quick,"Visual Suite","enabled","system")
 toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
@@ -2124,7 +2222,9 @@ local a=section(pages.characters,"ORIGINAL CHARACTER GLOSS")
 toggle(a,"Character Glossy (Player & NPC)","charEnabled","char")
 slider(a,"Gloss Strength / Reflectance","charReflectance",0,1,"char")
 toggle(a,"Glossy Accessories","shinyAccessories","char")
-toggle(a,"Glossy Head / Head Accessories","shinyHead","char")
+toggle(a,"Glossy Head (skin / mesh)","shinyHead","char")
+toggle(a,"Glossy Hair","shinyHair","char")
+toggle(a,"Glossy Head Accessories (hats / face)","shinyHeadAccessories","char")
 rowButton(a,"Reset Original 0.3",function()
     S.charReflectance=.3
     changed("char");status="Original gloss 0.3";syncControls()
@@ -2524,9 +2624,9 @@ rowButton(PresetUI.transfer,"Import & apply configuration",function()
     status="Konfigurasi berhasil diimpor";syncControls()
 end)
 PresetUI.categories={
-    {"Character & Materials",{"charEnabled","shinyAccessories","shinyHead","charReflectance"}},
+    {"Character & Materials",{"charEnabled","shinyAccessories","shinyHead","shinyHair","shinyHeadAccessories","charReflectance"}},
     {"Reflection",{"smartMaterials","visualFidelity","textureDetail","specularBalance","varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
-    {"Lighting",{"lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
+    {"Lighting",{"mode","cinematicStrength","lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
     {"Camera",{"dofEnabled","cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
@@ -2585,9 +2685,10 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.8.6",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="2.9.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode="Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
+        GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
         OriginalMaterial="SmoothPlastic",WetMode=S.wetMode,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
@@ -2601,7 +2702,7 @@ function Suite:GetVisualReport()
     if char then
         for _,part in ipairs(char:GetDescendants()) do
             if part:IsA("BasePart") then
-                local target=MaterialEngine.directTarget(part,char,S.shinyAccessories,S.shinyHead)
+                local target=MaterialEngine.directTarget(part,char,S.shinyAccessories,S.shinyHead,S.shinyHair,S.shinyHeadAccessories)
                 if not target then report.Character.Excluded+=1
                 else
                     report.Character.Eligible+=1
@@ -2696,6 +2797,16 @@ function Suite:RunStudioChecks()
         assert(PresetUI.validate({targetFPS=999})==nil)
         assert(PresetUI.validate({charReflectance="1"})==nil)
     end)
+    check("20 cinematic modes and validated independent toggles",function()
+        assert(#Suite.CinematicOrder==20)
+        local seen={}
+        for _,name in ipairs(Suite.CinematicOrder) do
+            assert(not seen[name] and Suite.CinematicProfiles[name] and MODE_PROFILES[name])
+            seen[name]=true
+            assert(PresetUI.validate({mode=name,cinematicStrength=.5,shinyHair=true,shinyHeadAccessories=false}))
+        end
+        assert(PresetUI.validate({cinematicStrength=1.5})==nil)
+    end)
     check("Accept valid partial configuration and ignore retired modes",function()
         local clean=PresetUI.validate({glossMode="Legacy",charReflectance=.3,shinyHead=true,targetFPS=60})
         assert(clean and clean.glossMode==nil and clean.charReflectance==.3 and clean.shinyHead==true)
@@ -2718,7 +2829,13 @@ function Suite:RunStudioChecks()
         local weld=makeFixture("WeldConstraint",handle,"AccessoryWeld")
         weld.Part0=handle;weld.Part1=head
         assert(MaterialEngine.directTarget(handle,model,true,false)==nil)
-        assert(MaterialEngine.directTarget(handle,model,true,true)=="accessory")
+        assert(MaterialEngine.directTarget(handle,model,true,true)==nil)
+        assert(MaterialEngine.directTarget(handle,model,true,false,false,true)=="headAccessory")
+        -- A legacy/unknown hair accessory can be identified by its attachment.
+        makeFixture("Attachment",head,"HairAttachment")
+        makeFixture("Attachment",handle,"HairAttachment")
+        assert(MaterialEngine.directTarget(handle,model,true,true,false,true)==nil)
+        assert(MaterialEngine.directTarget(handle,model,false,false,true,false)=="hair")
     end)
     check("Original clone keeps shape and removes children",function()
         local source=makeFixture("Part")
@@ -3115,7 +3232,7 @@ task.spawn(function()
                 local ok,err=pcall(AtmosphereEngine.update,false)
                 if not ok then Suite.LastVisualError=tostring(err) end
             end
-            local ok,err=pcall(gradeState.sync,MODE_PROFILES[S.mode] or MODE_PROFILES.Auto)
+            local ok,err=pcall(gradeState.sync,Suite.GetModeProfile())
             if not ok then Suite.LastVisualError=tostring(err) end
         end
     end
@@ -3180,4 +3297,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.8.6] Original Character Gloss ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.9.0] Cinematic Lighting & Independent Gloss ready. Press F3 or V.")
