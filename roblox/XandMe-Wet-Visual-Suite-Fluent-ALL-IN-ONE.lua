@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v2.9.0 | Cinematic Lighting
+-- XandMe Wet Visual Suite v2.10.0 | Smart Correction & Celestial Sky
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -43,6 +43,8 @@ local S={
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     visualFidelity=false,textureDetail=.55,specularBalance=.45,
     colorCorrectionEnabled=true,respectSceneColor=true,
+    smartCorrectionEnabled=true,smartLook="Natural",smartStrength=.70,
+    smartTone=.60,smartColor=.55,smartPreserve=.78,
     wetFilmEnabled=true,wetStrength=1,reflectionBalance=.80,manualWet=false,wetMode="Original V10",
     adaptiveAtmosphere=true,atmosphereAdaptStrength=.65,distanceDetail=.70,nightAtmosphere=.55,atmosphereSmoothness=.65,
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
@@ -66,6 +68,10 @@ local S={
     atmosphereGlare=.13,atmosphereOffset=.04,fogDistance=.52,fogTint=.45,
     sunRaysEnabled=true,sunRaysIntensity=.55,sunRaysSpread=.89,
     sunlightGlow=.40,
+    celestialEnabled=false,celestialOverrideOrbit=false,celestialTime=17,celestialLatitude=23.5,
+    celestialSun=true,celestialMoon=true,celestialSunSize=21,celestialMoonSize=11,celestialStars=3000,
+    celestialRotateSky=false,celestialYaw=0,celestialPitch=0,celestialRoll=0,
+    celestialBuiltinTextures=true,celestialSunTexture="",celestialMoonTexture="",
     terrainWaterReflectance=.22,terrainWaterTransparency=.25,
     terrainWaterWaveSize=.16,terrainWaterWaveSpeed=14,
     quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",advancedUI=false,
@@ -253,11 +259,27 @@ function Suite.GetModeProfile()
     return result
 end
 
+-- Smart looks are artistic targets, not a model or neural image enhancement.
+Suite.SmartLooks={Natural={contrast=.015,saturation=0,brightness=0},
+    ["Clean HD"]={contrast=.045,saturation=.018,brightness=.005},
+    Filmic={contrast=.045,saturation=-.025,brightness=-.01},
+    Neutral={contrast=-.02,saturation=-.035,brightness=0},
+    Vivid={contrast=.025,saturation=.06,brightness=0}}
+Suite.SmartLookOrder={"Natural","Clean HD","Filmic","Neutral","Vivid"}
+Suite.CelestialFields={"celestialEnabled","celestialOverrideOrbit","celestialTime","celestialLatitude",
+    "celestialSun","celestialMoon","celestialSunSize","celestialMoonSize","celestialStars",
+    "celestialRotateSky","celestialYaw","celestialPitch","celestialRoll","celestialBuiltinTextures","celestialSunTexture","celestialMoonTexture"}
+function Suite.IsCelestialTextureId(value)
+    -- Store only a numeric Roblox asset ID or blank; never accept arbitrary URLs/code.
+    return type(value)=="string" and (value=="" or (#value<=19 and string.match(value,"^[1-9]%d*$")~=nil))
+end
+
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","performanceScaleOptics",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
+    "smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve",
     "wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode",
     "adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness",
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
@@ -277,11 +299,17 @@ local SAVE_FIELDS={
     "atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset",
     "fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread",
     "sunlightGlow",
+    "celestialEnabled","celestialOverrideOrbit","celestialTime","celestialLatitude",
+    "celestialSun","celestialMoon","celestialSunSize","celestialMoonSize","celestialStars",
+    "celestialRotateSky","celestialYaw","celestialPitch","celestialRoll","celestialBuiltinTextures","celestialSunTexture","celestialMoonTexture",
     "terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize",
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
     textureDetail={0,1},specularBalance={0,1},
+    smartStrength={0,1},smartTone={0,1},smartColor={0,1},smartPreserve={0,1},
+    celestialTime={0,23.999},celestialLatitude={-90,90},celestialSunSize={1,60},celestialMoonSize={1,60},
+    celestialStars={0,3000},celestialYaw={-180,180},celestialPitch={-90,90},celestialRoll={-180,180},
     targetFPS={30,120},
     atmosphereAdaptStrength={0,1},distanceDetail={0,1},nightAtmosphere={0,1},atmosphereSmoothness={0,1},
     wetStrength={0,1},reflectionBalance={0,1},
@@ -341,6 +369,8 @@ function PresetUI.validate(data)
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
             elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
+            elseif key=="smartLook" and not Suite.SmartLooks[value] then return nil,"Smart correction look tidak dikenal"
+            elseif (key=="celestialSunTexture" or key=="celestialMoonTexture") and not Suite.IsCelestialTextureId(value) then return nil,"ID tekstur tidak valid: "..key
             elseif key=="quality" and not (QUALITY_PRESETS[value] or value=="Custom") then return nil,"Preset tidak dikenal" end
             clean[key]=value;count+=1
         end
@@ -373,6 +403,10 @@ local function applySnapshot(data)
         elseif key=="wetMode" and (value=="Original V9" or value=="Original V10" or value=="Adaptive") then
             S[key]=value
         elseif key=="mode" and type(value)=="string" and MODE_PROFILES[value] then
+            S[key]=value
+        elseif key=="smartLook" and type(value)=="string" and Suite.SmartLooks[value] then
+            S[key]=value
+        elseif (key=="celestialSunTexture" or key=="celestialMoonTexture") and Suite.IsCelestialTextureId(value) then
             S[key]=value
         elseif key=="quality" and type(value)=="string"
             and (QUALITY_PRESETS[value] or value=="Custom") then
@@ -609,6 +643,36 @@ local function manualColorTint(temperature,tint)
     return Color3.new(1-.17*cool-.07*green,1-.05*(warm+cool)-.13*magenta,
         1-.23*warm-.07*green)
 end
+-- Low-cost metadata-based correction. No pixel sampling, ML inference, 
+-- network access, or artificial sharpening. All deltas are deliberately bounded.
+Suite.SmartColor={}
+function Suite.SmartColor.evaluate(sceneColor,daylight,indoor,exposure,sceneBrightness,profile)
+    local look=Suite.SmartLooks[S.smartLook] or Suite.SmartLooks.Natural
+    local strength=if S.smartCorrectionEnabled then clamp(S.smartStrength,0,1) else 0
+    local preserve=clamp(S.smartPreserve,0,1)
+    -- Reduce automatic corrections on cinematic looks and dark scenes so the
+    -- chosen mood survives automatic processing.
+    local cinematic=if profile.cinematic then 1-.82*preserve else 1
+    local scale=strength*cinematic
+    local luma=.2126*sceneColor.R+.7152*sceneColor.G+.0722*sceneColor.B
+    local cast=math.max(sceneColor.R,sceneColor.G,sceneColor.B)-math.min(sceneColor.R,sceneColor.G,sceneColor.B)
+    local daylightRisk=daylight*(1-indoor)
+    local lightRisk=clamp((sceneBrightness-1.3)/2.7,0,1)
+    local highRisk=clamp(.45*daylightRisk+.25*lightRisk+.20*clamp(exposure/.45,0,1)+.10*clamp((luma-.48)/.45,0,1),0,1)
+    local darkRisk=clamp((.36-luma)/.32,0,1)*(.55+.45*indoor)
+    local tone=clamp(S.smartTone,0,1)
+    local chroma=clamp(S.smartColor,0,1)
+    -- No visibility override: a dark scene is not made bright. Reduce excess
+    -- contrast instead of trying to recover genuinely clipped pixels.
+    local brightDelta=scale*(look.brightness-.045*tone*highRisk)
+    local contrastDelta=scale*(look.contrast-.055*tone*highRisk-.025*tone*darkRisk)
+    local saturationDelta=scale*(look.saturation-.09*chroma*clamp(cast/.36,0,1))
+    local neutral,confidence=estimateWhiteBalance(sceneColor)
+    local neutralWeight=scale*chroma*confidence*(1-.75*preserve)*.40
+    return {Brightness=brightDelta,Contrast=contrastDelta,Saturation=saturationDelta,
+        Neutral=neutral,NeutralWeight=neutralWeight,Luma=luma,HighlightRisk=highRisk,DarkRisk=darkRisk,
+        SceneCast=cast,Strength=scale}
+end
 local function computeColorTarget(profile)
     local protection=clamp(S.highlightProtection,0,1)
     local tone=clamp(S.shadowTone,0,1)
@@ -618,6 +682,8 @@ local function computeColorTarget(profile)
     local tint=if S.mode=="Auto" or S.mode=="Realistic" or profile==MODE_PROFILES.Auto then Color3.new(1,1,1) else profile.tint
     local clock=Lighting.ClockTime
     local daylight=clamp(math.sin((clock-6)*math.pi/12),0,1)
+    local ok,sun=pcall(function() return Lighting:GetSunDirection() end)
+    if ok and typeof(sun)=="Vector3" then daylight=clamp(sun.Y,0,1) end
     local indoor=if S.dynamicLighting and Suite.LightingDiagnostics
         then clamp(Suite.LightingDiagnostics.RoofCoverage,0,1) else 0
     local ambient=managedBase(Lighting,"Ambient") or Color3.fromRGB(90,90,90)
@@ -652,12 +718,22 @@ local function computeColorTarget(profile)
         tint=if profile.cinematic then profile.tint else Color3.new(1,1,1)
     end
     if profile.cinematic then brightness=clamp(brightness+profile.cc,-.1,.1) end
+    local smart=Suite.SmartColor.evaluate(sceneColor,daylight,indoor,exposure,safeGet(Lighting,"Brightness") or 1,profile)
+    if smart.Strength>0 then
+        brightness=clamp(brightness+smart.Brightness,-.1,.1)
+        contrast=clamp(contrast+smart.Contrast,-.10,.4)
+        saturation=clamp(saturation+smart.Saturation,-.4,.4)
+        tint=tint:Lerp(Color3.new(tint.R*smart.Neutral.R,tint.G*smart.Neutral.G,
+            tint.B*smart.Neutral.B),smart.NeutralWeight)
+    end
     local manual=manualColorTint(clamp(S.colorTemperature,3500,9500),clamp(S.colorTint,-1,1))
     tint=Color3.new(clamp(tint.R*manual.R,.60,1),clamp(tint.G*manual.G,.60,1),
         clamp(tint.B*manual.B,.60,1))
     Suite.ColorDiagnostics={WhiteBalanceConfidence=confidence,SceneColor=sceneColor,
         TemperatureSetting=S.colorTemperature,IndoorCoverage=indoor,
-        HighlightRisk=brightRisk,ShadowRisk=shadowRisk,TargetTint=tint}
+        HighlightRisk=brightRisk,ShadowRisk=shadowRisk,TargetTint=tint,
+        SmartLook=S.smartLook,SmartActive=smart.Strength>0,SmartStrength=smart.Strength,
+        MetadataLuma=smart.Luma,SmartHighlightRisk=smart.HighlightRisk,SmartDarkRisk=smart.DarkRisk}
     return {Brightness=brightness,Contrast=contrast,Saturation=saturation,TintColor=tint}
 end
 local function queueColorGrade(color,profile)
@@ -1109,11 +1185,80 @@ function Performance.applyBloom()
     bloom.Threshold=clamp(S.bloomThreshold+.14*protection-.07*glow+.04*soft,.65,2)
     bloom.Enabled=tier<3
 end
+-- Native Sky ownership. Preserve authored cube textures and restore only
+-- properties written by the suite; use a default Sky only if none exists.
+Suite.CelestialSky={authored=nil,builtin=nil}
+function Suite.CelestialSky.restore()
+    local state=Suite.CelestialSky
+    if state.authored then restoreManaged(state.authored);state.authored=nil end
+    destroyOwnedEffect("XWM_Sky")
+    restoreManaged(Lighting,"GeographicLatitude")
+    Suite.CelestialDiagnostics=nil
+end
+function Suite.CelestialSky.texture(sky,key,id)
+    if id~="" and Suite.IsCelestialTextureId(id) then
+        managedSet(sky,key,"rbxassetid://"..id)
+    elseif S.celestialBuiltinTextures then
+        local state=Suite.CelestialSky
+        if not state.builtin then
+            local template=Instance.new("Sky")
+            state.builtin={SunTextureId=safeGet(template,"SunTextureId"),MoonTextureId=safeGet(template,"MoonTextureId")}
+            template:Destroy()
+        end
+        local value=state.builtin[key]
+        if type(value)=="string" and value~="" then managedSet(sky,key,value)
+        else restoreManaged(sky,key) end
+    else restoreManaged(sky,key) end
+end
+function Suite.CelestialSky.altitude(direction)
+    return math.deg(math.asin(clamp(direction.Y,-1,1)))
+end
+function Suite.CelestialSky.readDirections()
+    local result={}
+    local ok,sun=pcall(function() return Lighting:GetSunDirection() end)
+    if ok and typeof(sun)=="Vector3" then result.SunAltitude=Suite.CelestialSky.altitude(sun) end
+    local moonOk,moon=pcall(function() return Lighting:GetMoonDirection() end)
+    if moonOk and typeof(moon)=="Vector3" then result.MoonAltitude=Suite.CelestialSky.altitude(moon) end
+    return result
+end
+function Suite.CelestialSky.sync(profile)
+    local state=Suite.CelestialSky
+    -- Manual orbit takes precedence over scene looks only when explicitly enabled.
+    if S.celestialEnabled and S.celestialOverrideOrbit then
+        managedSet(Lighting,"ClockTime",clamp(S.celestialTime,0,23.999))
+        managedSet(Lighting,"GeographicLatitude",clamp(S.celestialLatitude,-90,90))
+    else
+        restoreManaged(Lighting,"GeographicLatitude")
+        if profile.clock~=nil then managedSet(Lighting,"ClockTime",profile.clock)
+        else restoreManaged(Lighting,"ClockTime") end
+    end
+    if not S.celestialEnabled then Suite.CelestialSky.restore();return end
+    local sky=findSceneEffect("Sky","XWM_Sky")
+    if state.authored and state.authored~=sky then
+        restoreManaged(state.authored);state.authored=nil
+    end
+    if not sky then sky=getEffect("Sky","XWM_Sky") end
+    if sky~=findOwnedEffect("XWM_Sky") then state.authored=sky end
+    managedSet(sky,"CelestialBodiesShown",true)
+    managedSet(sky,"SunAngularSize",if S.celestialSun then clamp(S.celestialSunSize,1,60) else 0)
+    managedSet(sky,"MoonAngularSize",if S.celestialMoon then clamp(S.celestialMoonSize,1,60) else 0)
+    managedSet(sky,"StarCount",math.floor(clamp(S.celestialStars,0,3000)+.5))
+    if S.celestialRotateSky then
+        managedSet(sky,"SkyboxOrientation",Vector3.new(S.celestialPitch,S.celestialYaw,S.celestialRoll))
+    else restoreManaged(sky,"SkyboxOrientation") end
+    Suite.CelestialSky.texture(sky,"SunTextureId",S.celestialSunTexture)
+    Suite.CelestialSky.texture(sky,"MoonTextureId",S.celestialMoonTexture)
+    local diag=Suite.CelestialSky.readDirections()
+    diag.OwnSky=sky==findOwnedEffect("XWM_Sky")
+    diag.OverrideOrbit=S.celestialOverrideOrbit
+    diag.SunSize=safeGet(sky,"SunAngularSize")
+    diag.MoonSize=safeGet(sky,"MoonAngularSize")
+    Suite.CelestialDiagnostics=diag
+end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
     local profile=Suite.GetModeProfile()
-    if profile.clock~=nil then managedSet(Lighting,"ClockTime",profile.clock)
-    else restoreManaged(Lighting,"ClockTime") end
+    Suite.CelestialSky.sync(profile)
     -- Gentle tone mapping of existing game lighting:
     -- highlight protection reduces overexposure; shadow lift raises ambient
     -- only, leaving unlit places darker than sunlit ones.
@@ -1206,6 +1351,7 @@ local function restoreLighting()
     AtmosphereEngine.reset()
     resetColorGrade()
     resetDynamicLighting()
+    Suite.CelestialSky.restore()
     restoreManaged(Lighting)
     restoreManaged(Terrain)
     if oldAtmosphere then restoreManaged(oldAtmosphere);oldAtmosphere=nil end
@@ -1728,6 +1874,8 @@ local function applyQuality(name)
         performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,wetMode=true,
         charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true,
         shinyHair=true,shinyHeadAccessories=true,cinematicStrength=true}
+    for _,key in ipairs(Suite.CelestialFields) do keep[key]=true end
+    for _,key in ipairs({"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve"}) do keep[key]=true end
     restoreParts()
     restoreLighting()
     clearLayers()
@@ -1749,11 +1897,8 @@ local function applyQuality(name)
 end
 local function applyMode(name)
     if not MODE_PROFILES[name] then return end
-    local old=S.mode
     S.mode=name
-    if MODE_PROFILES[name].clock==nil and MODE_PROFILES[old] and MODE_PROFILES[old].clock~=nil then
-        restoreManaged(Lighting,"ClockTime")
-    end
+    -- CelestialSky.sync resolves clock ownership consistently during apply.
     if S.enabled and S.lightingEnabled then applyLighting() end
     status="Mode "..name
 end
@@ -1826,7 +1971,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.9.0",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v2.10.0",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -1892,7 +2037,7 @@ local names={
     {"characters","Characters"},
     {"varnish","Reflection"},
     {"lighting","Lighting"},
-    {"fog","Fog & Rays"},
+    {"fog","Sky & Atmosphere"},
     {"presets","My Presets"},
     {"system","System"}
 }
@@ -2211,6 +2356,9 @@ make("TextLabel",PresetUI.cinematic,{Size=UDim2.new(1,0,0,48),BackgroundTranspar
     TextSize=11,TextColor3=sub,Text="Native scene looks; portrait direction, bounce, practical & volumetric are approximations. Strength 0 returns Auto grading."})
 PresetUI.quick=section(pages.looks,"QUICK CONTROLS")
 toggle(PresetUI.quick,"Visual Suite","enabled","system")
+toggle(PresetUI.quick,"Smart Color Correction","smartCorrectionEnabled","color")
+rowButton(PresetUI.quick,"Open Smart Correction",function() S.advancedUI=true;showTab("lighting");syncControls() end)
+rowButton(PresetUI.quick,"Open Sun / Moon Settings",function() S.advancedUI=true;showTab("fog");syncControls() end)
 toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
 toggle(PresetUI.quick,"Wet Reflections","varnishEnabled","wet")
 toggle(PresetUI.quick,"Atmosphere","fogEnabled","fog")
@@ -2291,6 +2439,23 @@ rowButton(b,"Bersihkan lapisan basah",function()
     clearLayers();status="Lapisan dibersihkan";syncControls()
 end,Color3.fromRGB(120,65,79))
 
+PresetUI.smart=section(pages.lighting,"SMART COLOR CORRECTION")
+toggle(PresetUI.smart,"Smart Correction (scene-aware)","smartCorrectionEnabled","color")
+optionGrid(PresetUI.smart,Suite.SmartLookOrder,"smartLook",function(name)
+    S.smartLook=name;S.smartCorrectionEnabled=true;changed("color")
+end,2)
+slider(PresetUI.smart,"Correction Strength","smartStrength",0,1,"color")
+slider(PresetUI.smart,"Highlight / Tone Balance","smartTone",0,1,"color")
+slider(PresetUI.smart,"Color Cast Control","smartColor",0,1,"color")
+slider(PresetUI.smart,"Preserve Scene & Cinematic Mood","smartPreserve",0,1,"color")
+rowButton(PresetUI.smart,"Reset Smart Correction",function()
+    for _,key in ipairs({"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve"}) do S[key]=PresetUI.defaults[key] end
+    changed("color");status="Smart correction reset";syncControls()
+end)
+make("TextLabel",PresetUI.smart,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,TextWrapped=true,
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
+    Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,
+    Text="Scene-aware metadata correction, not AI inference or actual image upscaling. Respects existing map color effects by default."})
 local c=section(pages.lighting,"LIGHTING / POST-PROCESSING")
 toggle(c,"Aktifkan pencahayaan","lightingEnabled","lighting")
 toggle(c,"Dynamic Lighting","dynamicLighting","lighting")
@@ -2341,6 +2506,7 @@ slider(colorSection,"Color Brightness","ccBrightness",-.1,.1,"color")
 slider(colorSection,"Contrast","contrast",0,.4,"color")
 slider(colorSection,"Saturation","saturation",-.4,.4,"color")
 rowButton(colorSection,"Reset Color Grading",function()
+    for _,key in ipairs({"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve"}) do S[key]=PresetUI.defaults[key] end
     S.colorCorrectionEnabled=true;S.respectSceneColor=true
     S.adaptiveGrade=true;S.adaptiveStrength=.75
     S.autoWhiteBalance=true;S.whiteBalanceStrength=.45
@@ -2420,6 +2586,59 @@ function CameraEngine.drawGuide()
     local width=math.min(vp.X*.85,vp.Y*.80*aspect)
     local size=UDim2.fromOffset(width,width/aspect)
     if guide.Size~=size then guide.Size=size end
+end
+PresetUI.celestial=section(pages.fog,"CELESTIAL SKY / SUN & MOON")
+toggle(PresetUI.celestial,"Custom Celestial Sky","celestialEnabled","lighting")
+toggle(PresetUI.celestial,"Manual Sun / Moon Orbit","celestialOverrideOrbit","lighting")
+slider(PresetUI.celestial,"Orbit Time (0-24h)","celestialTime",0,23.999,"lighting")
+slider(PresetUI.celestial,"Orbit Latitude (degrees)","celestialLatitude",-90,90,"lighting")
+toggle(PresetUI.celestial,"Show Sun","celestialSun","lighting")
+slider(PresetUI.celestial,"Sun Disk Size (degrees)","celestialSunSize",1,60,"lighting")
+toggle(PresetUI.celestial,"Show Moon","celestialMoon","lighting")
+slider(PresetUI.celestial,"Moon Disk Size (degrees)","celestialMoonSize",1,60,"lighting")
+slider(PresetUI.celestial,"Star Count","celestialStars",0,3000,"lighting")
+toggle(PresetUI.celestial,"Use Default Celestial Textures","celestialBuiltinTextures","lighting")
+function PresetUI.celestialTextureField(label,key)
+    local row=make("Frame",PresetUI.celestial,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1})
+    make("TextLabel",row,{Size=UDim2.new(1,0,0,18),BackgroundTransparency=1,Text=label,
+        TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,TextSize=12,TextColor3=fg})
+    local inputBox=make("TextBox",row,{Position=UDim2.fromOffset(0,20),Size=UDim2.new(1,0,0,28),
+        BackgroundColor3=muted,Text=S[key],PlaceholderText="Roblox numeric asset ID (optional)",ClearTextOnFocus=false,
+        Font=Enum.Font.Gotham,TextSize=12,TextColor3=fg,PlaceholderColor3=sub})
+    corner(inputBox,5)
+    redraw[#redraw+1]=function() if not inputBox:IsFocused() then inputBox.Text=S[key] end end
+    track(inputBox.FocusLost:Connect(function()
+        local text=string.match(inputBox.Text,"^%s*(.-)%s*$") or ""
+        if not Suite.IsCelestialTextureId(text) then status="ID texture harus angka";inputBox.Text=S[key];syncControls();return end
+        S[key]=text;changed("lighting")
+    end))
+end
+PresetUI.celestialTextureField("Custom Sun Texture ID","celestialSunTexture")
+PresetUI.celestialTextureField("Custom Moon Texture ID","celestialMoonTexture")
+toggle(PresetUI.celestial,"Rotate Skybox Background","celestialRotateSky","lighting")
+slider(PresetUI.celestial,"Skybox Yaw","celestialYaw",-180,180,"lighting")
+slider(PresetUI.celestial,"Skybox Pitch","celestialPitch",-90,90,"lighting")
+slider(PresetUI.celestial,"Skybox Roll","celestialRoll",-180,180,"lighting")
+rowButton(PresetUI.celestial,"Golden Sunset",function()
+    S.celestialEnabled=true;S.celestialOverrideOrbit=true;S.celestialTime=17.6;S.celestialLatitude=23.5
+    S.celestialSun=true;S.celestialSunSize=28;changed("lighting");status="Sunset orbit applied";syncControls()
+end)
+rowButton(PresetUI.celestial,"Moonlit Night",function()
+    S.celestialEnabled=true;S.celestialOverrideOrbit=true;S.celestialTime=0.5;S.celestialLatitude=23.5
+    S.celestialMoon=true;S.celestialMoonSize=18;changed("lighting");status="Moonlight orbit applied";syncControls()
+end)
+rowButton(PresetUI.celestial,"Reapply Celestial Settings",function() changed("lighting");status="Celestial settings reapplied";syncControls() end)
+rowButton(PresetUI.celestial,"Restore Sky / Release Manual Orbit",function()
+    for _,key in ipairs(Suite.CelestialFields) do S[key]=PresetUI.defaults[key] end
+    changed("lighting");status="Sky restored; scene mode retained";syncControls()
+end)
+PresetUI.orbitLabel=make("TextLabel",PresetUI.celestial,{Size=UDim2.new(1,0,0,56),BackgroundTransparency=1,TextWrapped=true,
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub})
+redraw[#redraw+1]=function()
+    local directions=Suite.CelestialSky.readDirections()
+    local sun=if directions.SunAltitude then string.format("%.0f°",directions.SunAltitude) else "--"
+    local moon=if directions.MoonAltitude then string.format("%.0f°",directions.MoonAltitude) else "--"
+    PresetUI.orbitLabel.Text="Sun altitude: "..sun.." | Moon altitude: "..moon.."\nOrbit is linked; skybox rotation does not move the sun/moon. Below-horizon or obscured disks are not visible."
 end
 local fogSection=section(pages.fog,"ATMOSPHERE & ENVIRONMENT ENGINE")
 toggle(fogSection,"Adaptive Atmosphere","adaptiveAtmosphere","fog")
@@ -2627,7 +2846,8 @@ PresetUI.categories={
     {"Character & Materials",{"charEnabled","shinyAccessories","shinyHead","shinyHair","shinyHeadAccessories","charReflectance"}},
     {"Reflection",{"smartMaterials","visualFidelity","textureDetail","specularBalance","varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"mode","cinematicStrength","lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
-    {"Color Correction",{"colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
+    {"Color Correction",{"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve","colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
+    {"Celestial Sky",Suite.CelestialFields},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
     {"Camera",{"dofEnabled","cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
     {"Performance",{"adaptivePerformance","targetFPS","performanceMonitor","performanceScaleOptics"}},
@@ -2685,7 +2905,7 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="2.9.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="2.10.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Preset=S.quality,GlossMode="Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
         GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
@@ -2694,6 +2914,7 @@ function Suite:GetVisualReport()
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
         ColorCorrectionStatus=if S.enabled and S.lightingEnabled then gradeState.status or "Not evaluated" else "Off",
+        SmartCorrection=Suite.ColorDiagnostics,CelestialSky=Suite.CelestialDiagnostics,
         OverlayCount=layerCount,OverlayBudget=Performance.budget(),
         PerformanceTier=Performance.names[Performance.level()+1],
         LastVisualError=Suite.LastVisualError and "A visual update reported an error; inspect local Output" or nil,
@@ -2796,6 +3017,27 @@ function Suite:RunStudioChecks()
         assert(PresetUI.validate({shinyHead="true"})==nil)
         assert(PresetUI.validate({targetFPS=999})==nil)
         assert(PresetUI.validate({charReflectance="1"})==nil)
+    end)
+    check("Smart and celestial settings validation",function()
+        assert(PresetUI.validate({smartLook="Clean HD",smartStrength=.7,celestialTime=23.5,celestialLatitude=-23,celestialMoonSize=18,celestialSunTexture="1234567890"}))
+        assert(PresetUI.validate({smartLook="invalid"})==nil)
+        assert(PresetUI.validate({celestialTime=24})==nil)
+        assert(PresetUI.validate({celestialLatitude=91})==nil)
+        assert(PresetUI.validate({celestialSunTexture="https://example.com"})==nil)
+        assert(Suite.IsCelestialTextureId("") and Suite.IsCelestialTextureId("1234"))
+        assert(not Suite.IsCelestialTextureId("000") and not Suite.IsCelestialTextureId("1e4"))
+        assert(near(Suite.CelestialSky.altitude(Vector3.new(0,1,0)),90))
+        assert(near(Suite.CelestialSky.altitude(Vector3.new(0,-1,0)),-90))
+        local original=S.smartCorrectionEnabled
+        S.smartCorrectionEnabled=false
+        local disabled=Suite.SmartColor.evaluate(Color3.new(.8,.5,.2),1,0,.45,4,MODE_PROFILES.Auto)
+        S.smartCorrectionEnabled=original
+        assert(near(disabled.Brightness,0) and near(disabled.Contrast,0) and near(disabled.Saturation,0))
+        local fixture=makeFixture("Sky")
+        fixture.SunAngularSize=12
+        assert(managedSet(fixture,"SunAngularSize",25))
+        restoreManaged(fixture)
+        assert(near(fixture.SunAngularSize,12))
     end)
     check("20 cinematic modes and validated independent toggles",function()
         assert(#Suite.CinematicOrder==20)
@@ -3297,4 +3539,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v2.9.0] Cinematic Lighting & Independent Gloss ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v2.10.0] Smart Correction & Celestial Sky ready. Press F3 or V.")
