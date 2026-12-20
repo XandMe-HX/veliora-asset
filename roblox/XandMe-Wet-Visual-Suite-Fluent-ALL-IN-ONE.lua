@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.1.1 | Independent Menu Controls
+-- XandMe Wet Visual Suite v4.2.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -87,6 +87,9 @@ local S={
     menuKey="RightAlt",freeCursor=true,
 }
 Suite.Settings=S
+Suite.Creator={points={},samples={},sampleIndex=0,scenes={},playing=false,clean=false}
+S.shotRoll=0;S.segmentSeconds=3;S.rackSeconds=2;S.focusA=8;S.focusB=32
+S.verticalGuide=false;S.exposureLock=false
 -- Independent visual-menu shortcuts; never acquire VD's RightControl or the Shift+P chord.
 Suite.MenuKeys={"RightAlt","F3","F6","F7","F8","Insert","Home","End"}
 function Suite.MenuKeyAllowed(name)
@@ -326,6 +329,7 @@ end
 
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
+    "shotRoll","segmentSeconds","rackSeconds","focusA","focusB","verticalGuide","exposureLock",
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","uiScale","performanceScaleOptics",
     "menuKey","freeCursor",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
@@ -363,6 +367,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    shotRoll={-45,45},segmentSeconds={.5,15},rackSeconds={.25,10},focusA={1,200},focusB={1,200},
     textureDetail={0,1},specularBalance={0,1},
     v4ExposureStrength={0,1},v4WetResponse={0,1},v4GlossBody={0,1},
     v4GlossAccessory={0,1},v4GlossHair={0,1},v4BloomResponse={0,1},
@@ -489,6 +494,7 @@ local function applySnapshot(data)
             S[key]=value
         end
     end
+    Suite.Creator.lock=nil;Suite.Creator.rack=nil
     if S.quality==Suite.V4.name then S.cinematicV4=true end
     if Suite.V4.active() then S.wetMode="Adaptive";S.manualWet=false end
     if S.quality=="Off" then S.enabled=false end
@@ -564,6 +570,9 @@ function Performance.sample(dt)
     -- Render callback only records numeric counters, never changes instances.
     if not Suite.Alive or not S.enabled or dt<=0 or dt~=dt then return end
     dt=math.min(dt,1)
+    local c=Suite.Creator
+    c.sampleIndex=c.sampleIndex%240+1
+    c.samples[c.sampleIndex]=dt*1000
     Performance.frames+=1
     Performance.total+=dt
     Performance.peak=math.max(Performance.peak,dt)
@@ -1030,6 +1039,7 @@ function gradeState.sync(profile)
     end
     local color=owned or getEffect("ColorCorrectionEffect","XWM_Color")
     color.Enabled=true
+    if S.exposureLock and Suite.Creator.lock and Suite.Creator.lock.cc then color.Brightness=Suite.Creator.lock.cc end
     queueColorGrade(color,profile)
     gradeState.status="Suite color correction"
 end
@@ -1048,7 +1058,7 @@ local function stepColorGrade(dt)
     for _,key in ipairs({"Brightness","Contrast","Saturation"}) do
         local current=color[key]
         local difference=target[key]-current
-        if math.abs(difference)>.0001 then color[key]=current+difference*alpha end
+        if math.abs(difference)>.0001 and not (S.exposureLock and key=="Brightness") then color[key]=current+difference*alpha end
     end
     local current=color.TintColor
     if math.max(math.abs(current.R-target.TintColor.R),
@@ -1169,6 +1179,10 @@ local function updateDynamicLighting()
         targets.Ambient=state.base.Ambient:Lerp(targets.Ambient,.5+.35*daylight)
         targets.OutdoorAmbient=state.base.OutdoorAmbient:Lerp(targets.OutdoorAmbient,.75)
         Suite.V4.exposure={DeltaEV=delta,HighlightRisk=high,DarkRisk=dark,Daylight=daylight}
+    end
+    if S.exposureLock then
+        targets.ExposureCompensation=nil
+        targets.Brightness=nil
     end
     for key,target in pairs(targets) do
         local current=safeGet(Lighting,key)
@@ -1314,6 +1328,7 @@ end
 -- CameraType, field of view, movement, targeting, or an experience's own UI.
 local CameraEngine={profile=nil,camera=nil,effect=nil,target=nil,elapsed=0,writeElapsed=0}
 function CameraEngine.reset()
+    Suite.Creator.rack=nil
     CameraEngine.profile=nil
     CameraEngine.camera=nil
     CameraEngine.effect=nil
@@ -1348,7 +1363,7 @@ end
 function CameraEngine.computeTarget(camera)
     local profile=CameraEngine.profile
     local distance=clamp(S.dofFocusDistance,1,200)
-    local autofocus=S.cameraAutoFocus or profile~=nil
+    local autofocus=(S.cameraAutoFocus or profile~=nil) and not Suite.Creator.rack
     if autofocus then
         local sample=CameraEngine.sampleDistance(camera)
         distance=sample or (CameraEngine.target and CameraEngine.target.FocusDistance)
@@ -1422,7 +1437,7 @@ function CameraEngine.step(dt)
     if not Suite.Alive then return end
     if CameraEngine.drawGuide then CameraEngine.drawGuide() end
     if not S.enabled or not S.lightingEnabled then return end
-    if not S.dofEnabled and CameraEngine.profile==nil then return end
+    if not S.dofEnabled and CameraEngine.profile==nil then Suite.Creator.rack=nil;return end
     CameraEngine.elapsed+=math.max(0,dt)
     CameraEngine.writeElapsed+=math.max(0,dt)
     -- At most four optical samples per second in steady state.
@@ -1433,10 +1448,17 @@ function CameraEngine.step(dt)
         if not ok then Suite.LastVisualError=tostring(err);return end
     end
     local fx,target=CameraEngine.effect,CameraEngine.target
-    if not fx or fx.Parent~=Lighting or not fx.Enabled or not target then return end
+    if not fx or fx.Parent~=Lighting or not fx.Enabled or not target then Suite.Creator.rack=nil;return end
     if CameraEngine.writeElapsed<1/30 then return end
     local elapsed=math.min(CameraEngine.writeElapsed,.25)
     CameraEngine.writeElapsed=0
+    local rack=Suite.Creator.rack
+    if rack then
+        local t=clamp((os.clock()-rack.start)/rack.duration,0,1)
+        local distance=rack.a+(rack.b-rack.a)*t*t*(3-2*t)
+        fx.FocusDistance=distance;target.FocusDistance=distance
+        if t>=1 then S.dofFocusDistance=rack.b;Suite.Creator.rack=nil end
+    end
     local tau=1.55-1.30*clamp(S.focusSpeed,0,1)
     local alpha=1-math.exp(-elapsed/tau)
     for _,key in ipairs({"FocusDistance","InFocusRadius","NearIntensity","FarIntensity"}) do
@@ -1744,6 +1766,7 @@ function Suite.Optics.step(dt)
 end
 local function applyLighting()
     if not Suite.Alive or not S.enabled or not S.lightingEnabled then return end
+    if not S.exposureLock then Suite.Creator.lock=nil end
     local profile=Suite.GetModeProfile()
     Suite.CelestialSky.sync(profile)
     Suite.Weather.sync()
@@ -1755,6 +1778,10 @@ local function applyLighting()
     local protection=S.highlightProtection
     local brightness=clamp(S.brightness*(profile.brightnessFactor or 1),.5,4)
     local exposure=lightState.exposureBase(S.exposure,profile.exposure)
+    if S.exposureLock and Suite.Creator.lock then
+        brightness=Suite.Creator.lock.brightness
+        exposure=Suite.Creator.lock.ev
+    end
     managedSet(Lighting,"Brightness",brightness)
     managedSet(Lighting,"EnvironmentDiffuseScale",clamp(S.envDiffuse*(profile.diffuseFactor or 1),0,1))
     -- Reduce environmental highlight strength without changing materials or maps.
@@ -1765,6 +1792,7 @@ local function applyLighting()
     local specular=clamp(S.envSpecular*(1-.35*soft*(1-retention)),0,1)
     managedSet(Lighting,"EnvironmentSpecularScale",specular)
     managedSet(Lighting,"ExposureCompensation",exposure)
+    if S.exposureLock and not Suite.Creator.lock then Suite.Creator.lock={ev=exposure,brightness=brightness} end
     managedSet(Lighting,"GlobalShadows",true)
     managedSet(Lighting,"ShadowSoftness",profile.shadowSoftness or S.shadowSoftness)
     local baseAmbient=managedBase(Lighting,"Ambient") or Color3.fromRGB(75,75,75)
@@ -2340,6 +2368,17 @@ end
 function Performance.evaluate()
     local frames,total=Performance.frames,Performance.total
     if frames<1 or total<=0 then return end
+    local c=Suite.Creator
+    local ordered=table.clone(c.samples)
+    if #ordered>0 then
+        table.sort(ordered)
+        c.p95=ordered[math.ceil(#ordered*.95)]
+        c.worst=ordered[#ordered]
+        c.spikes=0
+        for _,ms in ipairs(ordered) do
+            if ms>1500/S.targetFPS then c.spikes+=1 end
+        end
+    end
     local fps=frames/total
     local slowRatio=Performance.slow/frames
     local peak=Performance.peak
@@ -2517,7 +2556,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.1.1",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.2.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -2575,6 +2614,8 @@ function PresetUI.syncCursor()
 end
 function PresetUI.setMenuOpen(open)
     open=open==true and Suite.Alive
+    if open and Suite.Creator.clean then Suite.Creator.capture(false) end
+    if open and PresetUI.redrawCreator then PresetUI.redrawCreator() end
     if open and Suite.Freecam and Suite.Freecam.active then
         Suite.Freecam.stop("Freecam stopped to open menu")
     end
@@ -2625,7 +2666,7 @@ end
 local pages={}
 local navButtons={}
 local names={
-    {"looks","Overview","GENERAL"},{"presets","My Presets","GENERAL"},
+    {"looks","Overview","GENERAL"},{"creator","Content Creator","GENERAL"},{"presets","My Presets","GENERAL"},
     {"lighting","Lighting","RENDERING"},{"gi","Global Illumination","RENDERING"},
     {"color","Color Correction","RENDERING"},{"varnish","Reflection","RENDERING"},
     {"optics","Camera & Optics","RENDERING"},{"fog","Sky & Weather","RENDERING"},
@@ -2666,7 +2707,7 @@ end
 PresetUI.noMatch=make("TextLabel",nav,{LayoutOrder=999,Size=UDim2.new(1,0,0,25),BackgroundTransparency=1,
     Text="No matching settings",TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11,Visible=false})
 function PresetUI.isBasicTab(name)
-    return name=="looks" or name=="presets" or name=="optics" or name=="system" or name=="keybinds"
+    return name=="looks" or name=="creator" or name=="presets" or name=="optics" or name=="system" or name=="keybinds"
 end
 function PresetUI.index(holder,label)
     local data=PresetUI.holderIndex[holder]
@@ -2763,7 +2804,10 @@ local function changed(kind)
     if kind=="camera" or kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" or kind=="gi" or kind=="optics" or kind=="weather" or kind=="weatherValues" then
         S.quality="Custom"
     end
-    if kind=="uiInput" then
+    if kind=="creatorLock" then
+        Suite.Creator.lock=if S.exposureLock then {ev=Lighting.ExposureCompensation,brightness=Lighting.Brightness,cc=gradeState.effect and gradeState.effect.Brightness} else nil
+        if not S.exposureLock and S.enabled and S.lightingEnabled then applyLighting() end
+    elseif kind=="uiInput" then
         PresetUI.syncCursor()
     elseif kind=="ui" then
         if PresetUI.resize then PresetUI.resize() end
@@ -3252,7 +3296,7 @@ rowButton(focusSection,"Portrait Mode (4:5 guide)",function()
     if not S.enabled or not S.lightingEnabled then
         status="Aktifkan suite dan lighting dahulu";syncControls();return
     end
-    CameraEngine.setProfile("Portrait")
+    S.verticalGuide=false;CameraEngine.setProfile("Portrait")
     PresetUI.setMenuOpen(false)
     status="Portrait mode aktif";syncControls()
 end)
@@ -3260,13 +3304,13 @@ rowButton(focusSection,"Photography Mode (2.39:1 guide)",function()
     if not S.enabled or not S.lightingEnabled then
         status="Aktifkan suite dan lighting dahulu";syncControls();return
     end
-    CameraEngine.setProfile("Photography")
+    S.verticalGuide=false;CameraEngine.setProfile("Photography")
     PresetUI.setMenuOpen(false)
     status="Photography mode aktif";syncControls()
 end)
 rowButton(focusSection,"Exit Photo Mode",function()
     CameraEngine.setProfile(nil)
-    status="Mode foto nonaktif";syncControls()
+    S.verticalGuide=false;status="Mode foto nonaktif";syncControls()
 end,PresetUI.theme.danger)
 rowButton(focusSection,"Reset DOF",function()
     S.dofEnabled=false;S.cameraAutoFocus=true;S.cameraAdaptiveDOF=true
@@ -3297,13 +3341,13 @@ function CameraEngine.drawGuide()
     local profile=CameraEngine.profile
     local camera=Workspace.CurrentCamera
     local visible=Suite.Alive and S.enabled and S.lightingEnabled and S.cameraGuides
-        and profile~=nil and camera~=nil and not S.menuOpen
+        and (profile~=nil or S.verticalGuide) and camera~=nil and not S.menuOpen and not Suite.Creator.clean
     if guide.Visible~=visible then guide.Visible=visible end
     if not visible then return end
-    local vp=camera.ViewportSize
+    local vp=gui.AbsoluteSize
     if vp.X<=0 or vp.Y<=0 then return end
-    local aspect=if profile=="Portrait" then 4/5 else 2.39
-    local width=math.min(vp.X*.85,vp.Y*.80*aspect)
+    local aspect=if S.verticalGuide then 9/16 elseif profile=="Portrait" then 4/5 else 2.39
+    local width=math.min(vp.X,vp.Y*aspect)*.98
     local size=UDim2.fromOffset(width,width/aspect)
     if guide.Size~=size then guide.Size=size end
 end
@@ -3618,7 +3662,7 @@ toggle(performanceSection,"Scale Cinematic Effects","performanceScaleOptics","pe
 toggle(performanceSection,"Performance Monitor","performanceMonitor","performance")
 slider(performanceSection,"Target FPS (match client limit)","targetFPS",30,120,"performance")
 Performance.label=make("TextLabel",performanceSection,{
-    Size=UDim2.new(1,0,0,64),BackgroundTransparency=1,
+    Size=UDim2.new(1,0,0,98),BackgroundTransparency=1,
     Text="Collecting frame-time samples...",TextWrapped=true,
     TextColor3=fg,Font=Enum.Font.BuilderSans,TextSize=12,
     TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center})
@@ -3640,6 +3684,10 @@ function Performance.draw()
     label.Text=string.format("%.1f FPS | %.2f ms | slow %.0f%%\nTier: %s | Films: %d / %d\nClient RAM: %s",
         Performance.lastFPS,Performance.lastMs,Performance.slowRatio*100,
         Performance.names[Performance.level()+1],layerCount,Performance.budget(),memory)
+    local c=Suite.Creator
+    if c.p95 then
+        label.Text..=string.format("\nP95 %.1f ms | Peak %.1f ms\n%d slow frames / %d samples",c.p95,c.worst,c.spikes,#c.samples)
+    end
 end
 rowButton(performanceSection,"Reset Adaptive Quality",function()
     Performance.setTier(0);Performance.bad=0;Performance.good=0
@@ -3649,7 +3697,9 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.1.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.2.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+        FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
+        PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
         FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamAuthorized=Suite.V4.allowed(),
         MenuKey=S.menuKey,FreeCursor=S.freeCursor,
@@ -3984,6 +4034,7 @@ Suite.Freecam={active=false,keys={},service=game:GetService("ContextActionServic
 function Suite.Freecam.stop(reason)
     local f=Suite.Freecam
     if not f.active then return end
+    Suite.Creator.playing=false
     f.active=false
     pcall(function() RunService:UnbindFromRenderStep(f.binding) end)
     pcall(function() f.service:UnbindAction(f.action) end)
@@ -4021,6 +4072,7 @@ function Suite.Freecam.step(dt)
         or UIS:GetFocusedTextBox() or S.menuOpen then
         f.stop("Freecam stopped; camera/input released");return
     end
+    if Suite.Creator.playing then Suite.Creator.pathStep(f,cam,dt);return end
     dt=clamp(dt,0,.05)
     local look=UIS:GetMouseDelta()
     local sensitivity=.0015+.0045*S.freecamSensitivity
@@ -4050,7 +4102,7 @@ function Suite.Freecam.step(dt)
         else f.pos+=movement end
     end
     f.fov+=(S.freecamFov-f.fov)*alpha
-    cam.CFrame=CFrame.new(f.pos)*rot
+    cam.CFrame=CFrame.new(f.pos)*rot*CFrame.Angles(0,0,math.rad(S.shotRoll))
     cam.Focus=cam.CFrame*CFrame.new(0,0,-16)
     cam.FieldOfView=clamp(f.fov,20,100)
 end
@@ -4058,7 +4110,7 @@ function Suite.Freecam.start()
     local f=Suite.Freecam
     if f.active then return end
     if not Suite.V4.allowed() then status="Freecam requires a personally owned experience";syncControls();return end
-    if not Suite.Alive or not S.enabled then status="Enable Visual Suite first";syncControls();return end
+    if not Suite.Alive or not S.enabled or Suite.Creator.clean then status="Exit clean capture and enable Visual Suite first";syncControls();return end
     local cam=Workspace.CurrentCamera
     if not cam or cam.CameraType==Enum.CameraType.Scriptable then status="Camera unavailable or already controlled";syncControls();return end
     f.saved={camera=cam,cameraType=cam.CameraType,subject=cam.CameraSubject,cframe=cam.CFrame,
@@ -4100,6 +4152,138 @@ end))
 track(LocalPlayer.CharacterAdded:Connect(function()
     Suite.Freecam.stop("Freecam ended on respawn")
 end))
+do
+    local c=Suite.Creator
+    PresetUI.redrawCreator=syncControls
+    function c.mark()
+        local cam=Workspace.CurrentCamera
+        if not Suite.V4.allowed() or not cam or c.playing or #c.points>=24 then return end
+        table.insert(c.points,{cf=cam.CFrame,fov=cam.FieldOfView})
+        status="Camera points: "..#c.points;syncControls()
+    end
+    function c.play()
+        if not Suite.V4.allowed() or #c.points<2 then status="Add at least two camera points";syncControls();return end
+        local f=Suite.Freecam
+        if not f.active then f.start() end
+        if not f.active then return end
+        f.velocity=Vector3.zero
+        c.playing=true;c.segment=1;c.time=0
+        c.origin={cf=Workspace.CurrentCamera.CFrame,fov=Workspace.CurrentCamera.FieldOfView}
+        if c.origin.cf==c.points[1].cf and math.abs(c.origin.fov-c.points[1].fov)<.01 then c.segment=2 end
+    end
+    function c.pathStep(f,cam,dt)
+        local b=c.points[c.segment]
+        if not b then c.playing=false;return end
+        local a=if c.segment==1 then c.origin else c.points[c.segment-1]
+        c.time+=math.min(dt,.1)
+        local t=clamp(c.time/S.segmentSeconds,0,1)
+        local u=t*t*(3-2*t)
+        local pose=a.cf:Lerp(b.cf,u)
+        local delta=pose.Position-f.pos
+        if delta.Magnitude>.00001 and Workspace:Raycast(f.pos,delta.Unit*(delta.Magnitude+.35),f.params) then
+            c.playing=false;status="Path stopped at solid geometry";return
+        end
+        f.pos=pose.Position;f.pitch,f.yaw,f.roll=pose:ToOrientation()
+        f.goalPitch=f.pitch;f.goalYaw=f.yaw
+        S.shotRoll=clamp(math.deg(f.roll),-45,45)
+        f.fov=clamp(a.fov+(b.fov-a.fov)*u,20,100);S.freecamFov=f.fov
+        cam.CFrame=pose;cam.Focus=pose*CFrame.new(0,0,-16);cam.FieldOfView=f.fov
+        if t>=1 then
+            c.time=0;c.segment+=1
+            if c.segment>#c.points then c.playing=false;status="Path complete" end
+        end
+    end
+    function c.capture(on)
+        c.clean=on
+        if on then PresetUI.setMenuOpen(false) end
+        launcher.Visible=not on and not Suite.Freecam.active
+        PresetUI.toastGroup.Visible=false
+        CameraEngine.drawGuide()
+    end
+    function c.compare()
+        if c.before then
+            local saved=c.before;c.before=nil
+            applySnapshot(saved.data);c.lock=saved.lock
+            fullApply();CameraEngine.setProfile(saved.profile)
+            status="After • Visual Suite restored"
+        elseif S.enabled then
+            c.before={data=snapshot(),profile=CameraEngine.profile,lock=c.lock}
+            restoreAll();status="Before • press menu key to restore"
+        else status="Enable Visual Suite first";syncControls();return end
+        c.capture(true)
+    end
+    local tools=section(pages.creator,"CAPTURE • MENU KEY RETURNS TO CONTROLS")
+    toggle(tools,"Lock Suite exposure and brightness","exposureLock","creatorLock")
+    toggle(tools,"Vertical framing guide • 9:16","verticalGuide","creator")
+    rowButton(tools,"Show 9:16 guide",function()
+        S.verticalGuide=true;S.cameraGuides=true;PresetUI.setMenuOpen(false);CameraEngine.drawGuide();syncControls()
+    end)
+    rowButton(tools,"Clean capture • hide Visual Suite",function() c.capture(true) end)
+    rowButton(tools,"Before / After • original view",c.compare)
+    make("TextLabel",tools,{Size=UDim2.new(1,0,0,52),BackgroundTransparency=1,TextWrapped=true,
+        Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
+        Text="In Before view, press the menu key once to restore effects, twice to reopen. Clean capture hides guides too. Regain controls with the menu key or by switching windows."})
+    local focus=section(pages.creator,"RACK FOCUS • DISTANCE IN STUDS")
+    slider(focus,"Start distance","focusA",1,200,"creator")
+    slider(focus,"End distance","focusB",1,200,"creator")
+    slider(focus,"Transition (seconds)","rackSeconds",.25,10,"creator")
+    function c.focus(reverse)
+        if not S.enabled or not S.lightingEnabled or Performance.opticalLevel()>=3 or not Workspace.CurrentCamera
+            or CameraEngine.hasExternalDOF(Workspace.CurrentCamera,findOwnedEffect("XWM_DOF")) then
+            status="Focus unavailable • check lighting, DOF and performance";syncControls();return
+        end
+        local a,b=S.focusA,S.focusB
+        if reverse then a,b=b,a end
+        S.dofEnabled=true;S.cameraAutoFocus=false;S.dofFocusDistance=a
+        S.dofInFocusRadius=math.min(S.dofInFocusRadius,math.max(1,math.abs(a-b)*.15))
+        S.dofNearIntensity=math.max(.12,S.dofNearIntensity);S.dofFarIntensity=math.max(.22,S.dofFarIntensity)
+        CameraEngine.setProfile(nil)
+        c.rack={start=os.clock(),duration=S.rackSeconds,a=a,b=b}
+        c.capture(true)
+    end
+    rowButton(focus,"Pull focus A to B",function() c.focus(false) end)
+    rowButton(focus,"Pull focus B to A",function() c.focus(true) end)
+    rowButton(focus,"Return to autofocus",function() c.rack=nil;S.cameraAutoFocus=true;changed("camera") end)
+    if Suite.V4.allowed() then
+        local lens=section(pages.creator,"FREECAM • LENS & ROLL")
+        slider(lens,"Dutch angle (degrees)","shotRoll",-45,45,"creator")
+        slider(lens,"Field of view","freecamFov",20,100,"creator")
+        for _,spec in ipairs({{"Wide",82,28},{"Standard",60,22},{"Portrait",40,10},{"Telephoto",23,6}}) do
+            rowButton(lens,spec[1].." • "..spec[2].." degrees",function()
+                S.freecamFov=spec[2];S.freecamSpeed=spec[3];status=spec[1].." lens selected";syncControls()
+            end)
+        end
+        local path=section(pages.creator,"CAMERA PATH • SESSION ONLY")
+        local pathInfo=make("TextLabel",path,{Size=UDim2.new(1,0,0,45),BackgroundTransparency=1,
+            TextWrapped=true,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub})
+        redraw[#redraw+1]=function()
+            pathInfo.Text=#c.points.."/24 points • In freecam: K adds a point, L plays or stops. A clear approach to the first point is required."
+        end
+        slider(path,"Seconds per segment","segmentSeconds",.5,15,"creator")
+        rowButton(path,"Add current camera",c.mark)
+        rowButton(path,"Play camera path",c.play)
+        rowButton(path,"Undo last point",function() if #c.points>0 then table.remove(c.points) end;syncControls() end)
+        rowButton(path,"Clear path",function() table.clear(c.points);syncControls() end)
+    end
+    local scene=section(pages.creator,"SCENES • SESSION ONLY")
+    for index=1,4 do
+        local id=index
+        rowButton(scene,"Save scene "..id,function()
+            if not S.enabled then status="Enable Visual Suite first";syncControls();return end
+            c.scenes[id]={data=snapshot(),profile=CameraEngine.profile,lock=c.lock,points=table.clone(c.points)}
+            status="Saved scene "..id;syncControls()
+        end)
+        rowButton(scene,"Load scene "..id,function()
+            local saved=c.scenes[id]
+            if not saved then status="Scene "..id.." is empty";syncControls();return end
+            local key,cursor,scaleValue=S.menuKey,S.freeCursor,S.uiScale
+            restoreAll();applySnapshot(saved.data);c.lock=saved.lock
+            S.menuKey=key;S.freeCursor=cursor;S.uiScale=scaleValue
+            c.points=table.clone(saved.points)
+            fullApply();CameraEngine.setProfile(saved.profile);status="Loaded scene "..id;syncControls()
+        end)
+    end
+end
 local launcherDrag=nil
 local panelDrag=nil
 local function positionClamped(obj,target)
@@ -4167,6 +4351,10 @@ track(UIS.InputEnded:Connect(function(input)
 end))
 track(UIS.WindowFocusReleased:Connect(function()
     if Suite.Freecam.active then Suite.Freecam.stop("Freecam ended when window lost focus") end
+    if Suite.Creator.clean then
+        if Suite.Creator.before then Suite.Creator.compare() end
+        Suite.Creator.capture(false)
+    end
     if activeSlider then
         local drag=activeSlider;activeSlider=nil
         if drag.page then drag.page.ScrollingEnabled=true end
@@ -4175,7 +4363,19 @@ track(UIS.WindowFocusReleased:Connect(function()
     launcherDrag=nil;panelDrag=nil
 end))
 track(UIS.InputBegan:Connect(function(input,processed)
-    if processed or UIS:GetFocusedTextBox() then return end
+    if UIS:GetFocusedTextBox() then return end
+    local creator=Suite.Creator
+    if processed and not (creator.clean and input.KeyCode.Name==S.menuKey) then return end
+    if creator.clean and input.KeyCode.Name==S.menuKey then
+        if creator.before then creator.compare()
+        else creator.capture(false);PresetUI.setMenuOpen(true);syncControls() end
+        return
+    end
+    if Suite.Freecam.active and input.KeyCode==Enum.KeyCode.K then creator.mark();return end
+    if Suite.Freecam.active and input.KeyCode==Enum.KeyCode.L then
+        if creator.playing then creator.playing=false else creator.play() end
+        return
+    end
     if input.KeyCode==Enum.KeyCode.P and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
         if Suite.V4.allowed() then Suite.Freecam.toggle() end
         return
@@ -4207,7 +4407,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.1"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.2"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -4218,7 +4418,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.1.1"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.2.0"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -4483,4 +4683,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.1.1] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.2.0] Menu key: "..S.menuKey)
