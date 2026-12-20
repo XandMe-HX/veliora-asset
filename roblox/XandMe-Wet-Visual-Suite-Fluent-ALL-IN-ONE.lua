@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.4.0 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.4.1 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -555,7 +555,8 @@ function Suite.Creator.unpackScene(row)
     return scene
 end
 Suite.Creator.keys={toggle="P",mark="K",play="L",center="C",angle="V"}
-Suite.Creator.keyOptions={"P","K","L","J","U","I","O","B","N","M","C","V","G","T"}
+Suite.Creator.keyOptions={"P","K","L","J","U","I","O","B","N","M","C","V","G","T","F","H","R","X","Y","Z",
+    "Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Minus","Equals","LeftBracket","RightBracket","Comma","Period"}
 function Suite.Creator.bind(action,key)
     local c=Suite.Creator
     if not c.keys[action] or not table.find(c.keyOptions,key) then return false end
@@ -2671,7 +2672,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.4.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.4.1",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -2728,6 +2729,7 @@ function PresetUI.syncCursor()
     if topbar.Modal~=wantsModal then topbar.Modal=wantsModal end
 end
 function PresetUI.setMenuOpen(open)
+    Suite.Creator.bindingRequest=nil
     open=open==true and Suite.Alive
     if open and Suite.Creator.clean then Suite.Creator.capture(false) end
     if open and PresetUI.redrawCreator then PresetUI.redrawCreator() end
@@ -3835,7 +3837,7 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.4.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.4.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
@@ -4489,17 +4491,28 @@ do
     end
     if Suite.FreecamAllowed() then
         local shortcuts=section(pages.keybinds,"CAMERA SHORTCUTS")
+        make("TextLabel",shortcuts,{Size=UDim2.new(1,0,0,52),BackgroundTransparency=1,TextWrapped=true,
+            Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
+            Text="Recenter and Cycle start Freecam automatically. Shift reverses Cycle. Select a shortcut, then press a key. WASD, Q and E are reserved."})
         for _,entry in ipairs({{"toggle","Shift + "},{"mark","Add point • "},{"play","Play / stop • "},{"center","Recenter • "},{"angle","Cycle angle • "}}) do
             local action,prefix=entry[1],entry[2]
             local button=rowButton(shortcuts,prefix.."change key",function()
-                local current=table.find(c.keyOptions,c.keys[action])
-                for offset=1,#c.keyOptions do
-                    if c.bind(action,c.keyOptions[(current+offset-1)%#c.keyOptions+1]) then break end
+                if c.bindingRequest and c.bindingRequest.action==action then
+                    c.bindingRequest=nil;status="Key change canceled";syncControls();return
                 end
-                status=if saveContainer() then "Camera keys saved" else "Camera keys changed for this session"
+                local request={action=action}
+                c.bindingRequest=request
+                status="Press a letter or number • click again to cancel"
                 syncControls()
+                task.delay(10,function()
+                    if Suite.Alive and c.bindingRequest==request then
+                        c.bindingRequest=nil;status="Key change timed out";syncControls()
+                    end
+                end)
             end)
-            redraw[#redraw+1]=function() button.Text=prefix..c.keys[action].."  •  click to cycle" end
+            redraw[#redraw+1]=function()
+                button.Text=prefix..(if c.bindingRequest and c.bindingRequest.action==action then "Press a key…" else c.keys[action].."  •  click to rebind")
+            end
         end
     end
     local tools=section(pages.creator,"CAPTURE • MENU KEY RETURNS TO CONTROLS")
@@ -4658,6 +4671,7 @@ track(UIS.InputEnded:Connect(function(input)
     end
 end))
 track(UIS.WindowFocusReleased:Connect(function()
+    if Suite.Creator.bindingRequest then Suite.Creator.bindingRequest=nil;status="Key change canceled";syncControls() end
     if Suite.Freecam.active then Suite.Freecam.stop("Freecam ended when window lost focus") end
     -- Keep capture and comparison state intact when switching to OBS.
     if activeSlider then
@@ -4670,14 +4684,33 @@ end))
 track(UIS.InputBegan:Connect(function(input,processed)
     if UIS:GetFocusedTextBox() then return end
     local creator=Suite.Creator
+    if creator.bindingRequest and input.UserInputType==Enum.UserInputType.Keyboard then
+        local key=input.KeyCode.Name
+        if key=="LeftShift" or key=="RightShift" then return end
+        local action=creator.bindingRequest.action
+        creator.bindingRequest=nil
+        if key=="Escape" or key==S.menuKey then
+            status="Key change canceled"
+        elseif processed or not table.find(creator.keyOptions,key) then
+            status="Key unavailable • choose another letter or number"
+        elseif not creator.bind(action,key) then
+            status="Key already assigned to a camera shortcut"
+        else
+            status=if saveContainer() then "Camera keys saved" else "Camera keys changed for this session"
+        end
+        syncControls();return
+    end
     if processed and not (creator.clean and input.KeyCode.Name==S.menuKey) then return end
     if creator.clean and input.KeyCode.Name==S.menuKey then
         if creator.before then creator.compare()
         else creator.capture(false);PresetUI.setMenuOpen(true);syncControls() end
         return
     end
-    if Suite.Freecam.active and input.KeyCode.Name==creator.keys.center then Suite.Freecam.selectAngle(nil);return end
-    if Suite.Freecam.active and input.KeyCode.Name==creator.keys.angle then
+    local cameraShortcut=input.UserInputType==Enum.UserInputType.Keyboard and not creator.clean
+        and not UIS:IsKeyDown(Enum.KeyCode.LeftControl) and not UIS:IsKeyDown(Enum.KeyCode.RightControl)
+        and not UIS:IsKeyDown(Enum.KeyCode.LeftAlt) and not UIS:IsKeyDown(Enum.KeyCode.RightAlt)
+    if cameraShortcut and input.KeyCode.Name==creator.keys.center then Suite.Freecam.selectAngle(nil);return end
+    if cameraShortcut and input.KeyCode.Name==creator.keys.angle then
         local f=Suite.Freecam
         local reverse=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
         local current=f.angleIndex or (if reverse then 1 else 0)
@@ -4731,7 +4764,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.4.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.4.1"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -5002,4 +5035,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.4.0] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.4.1] Menu key: "..S.menuKey)
