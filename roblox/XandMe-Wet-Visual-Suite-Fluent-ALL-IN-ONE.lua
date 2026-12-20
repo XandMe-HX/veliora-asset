@@ -104,6 +104,10 @@ end
 function Suite.V4.active()
     return S.cinematicV4 and Suite.V4.allowed()
 end
+-- Cinematic freecam is a client-side camera tool, independent of the owned-experience V4 preset.
+function Suite.FreecamAllowed()
+    return true
+end
 local status="Siap"
 -- Runtime scaling is separate from user presets; never persist transient tiers.
 local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
@@ -3394,7 +3398,7 @@ rowButton(colorSection,"Reset Color Grading",function()
     status="Color grading kembali ke default";syncControls()
 end,PresetUI.theme.button)
 
-if Suite.V4.allowed() then
+if Suite.FreecamAllowed() then
     PresetUI.freecamSection=section(pages.optics,"CINEMATIC FREECAM")
     rowButton(PresetUI.freecamSection,"Toggle Freecam • see Keybinds",function() Suite.Freecam.toggle() end)
     slider(PresetUI.freecamSection,"Camera Travel Speed","freecamSpeed",4,64,"freecam")
@@ -3413,7 +3417,7 @@ if Suite.V4.allowed() then
     end)
     make("TextLabel",PresetUI.freecamSection,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,
         TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
-        Text="WASD move • Q/E down/up • Shift slow • mouse look • wheel zoom. Personally owned experiences only; respects solid walls."})
+        Text="WASD move • Q/E down/up • Shift slow • mouse look • wheel zoom. Available in any experience; respects solid walls."})
 end
 local focusSection=section(pages.optics,"CINEMATIC CAMERA ENGINE")
 toggle(focusSection,"Depth of Field (DOF)","dofEnabled","camera")
@@ -3835,7 +3839,7 @@ function Suite:GetVisualReport()
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
-        FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamAuthorized=Suite.V4.allowed(),
+        FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamAuthorized=Suite.FreecamAllowed(),
         MenuKey=S.menuKey,FreeCursor=S.freeCursor,
         Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" else "Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
@@ -4161,7 +4165,7 @@ local launcher=make("TextButton",gui,{
 corner(launcher,6)
 make("UIStroke",launcher,{Thickness=1,Color=PresetUI.theme.border})
 -- Original camera component based on the supplied free-camera behavior.
--- Authorization is checked before acquiring camera or keyboard ownership.
+-- Camera/input ownership is local; no experience ownership restriction applies.
 -- No game-owned HUD or server state is modified.
 Suite.Freecam={active=false,keys={},service=game:GetService("ContextActionService"),
     action="XWM_CinematicCameraMovement",binding="XWM_CinematicCameraFrame",velocity=Vector3.zero}
@@ -4201,7 +4205,7 @@ do
         return root.Position+Vector3.yAxis*.65,root
     end
     function f.selectAngle(index)
-        if not Suite.V4.allowed() then return end
+        if not Suite.FreecamAllowed() then return end
         local target,root=f.subject()
         if not target then status="Avatar unavailable";syncControls();return end
         if not f.active then f.start() end
@@ -4295,7 +4299,7 @@ end
 function Suite.Freecam.step(dt)
     local f=Suite.Freecam
     local cam=f.saved and f.saved.camera
-    if not Suite.Alive or not S.enabled or not Suite.V4.allowed() or not cam
+    if not Suite.Alive or not S.enabled or not Suite.FreecamAllowed() or not cam
         or Workspace.CurrentCamera~=cam or cam.CameraType~=Enum.CameraType.Scriptable
         or UIS:GetFocusedTextBox() or S.menuOpen then
         f.stop("Freecam stopped; camera/input released");return
@@ -4351,7 +4355,7 @@ end
 function Suite.Freecam.start()
     local f=Suite.Freecam
     if f.active then return end
-    if not Suite.V4.allowed() then status="Freecam requires a personally owned experience";syncControls();return end
+    if not Suite.FreecamAllowed() then status="Freecam unavailable";syncControls();return end
     if not Suite.Alive or not S.enabled or Suite.Creator.clean then status="Exit clean capture and enable Visual Suite first";syncControls();return end
     local cam=Workspace.CurrentCamera
     if not cam or cam.CameraType==Enum.CameraType.Scriptable then status="Camera unavailable or already controlled";syncControls();return end
@@ -4406,12 +4410,12 @@ do
     PresetUI.redrawCreator=syncControls
     function c.mark()
         local cam=Workspace.CurrentCamera
-        if not Suite.V4.allowed() or not cam or c.playing or #c.points>=24 then return end
+        if not Suite.FreecamAllowed() or not cam or c.playing or #c.points>=24 then return end
         table.insert(c.points,{cf=cam.CFrame,fov=cam.FieldOfView})
         status="Camera points: "..#c.points;syncControls()
     end
     function c.play()
-        if not Suite.V4.allowed() or #c.points<2 then status="Add at least two camera points";syncControls();return end
+        if not Suite.FreecamAllowed() or #c.points<2 then status="Add at least two camera points";syncControls();return end
         local f=Suite.Freecam
         if not f.active then f.start() end
         if not f.active then return end
@@ -4483,7 +4487,7 @@ do
         else status="Enable Visual Suite first";syncControls();return end
         c.capture(true)
     end
-    if Suite.V4.allowed() then
+    if Suite.FreecamAllowed() then
         local shortcuts=section(pages.keybinds,"CAMERA SHORTCUTS")
         for _,entry in ipairs({{"toggle","Shift + "},{"mark","Add point • "},{"play","Play / stop • "},{"center","Recenter • "},{"angle","Cycle angle • "}}) do
             local action,prefix=entry[1],entry[2]
@@ -4530,7 +4534,7 @@ do
     rowButton(focus,"Pull focus A to B",function() c.focus(false) end)
     rowButton(focus,"Pull focus B to A",function() c.focus(true) end)
     rowButton(focus,"Return to autofocus",function() c.rack=nil;S.cameraAutoFocus=true;changed("camera") end)
-    if Suite.V4.allowed() then
+    if Suite.FreecamAllowed() then
         local angles=section(pages.creator,"FREECAM • AVATAR ANGLES")
         local hint=make("TextLabel",angles,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,
             TextWrapped=true,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub})
@@ -4583,7 +4587,7 @@ do
             local key,cursor,scaleValue=S.menuKey,S.freeCursor,S.uiScale
             restoreAll();applySnapshot(saved.data);c.lock=saved.lock
             S.menuKey=key;S.freeCursor=cursor;S.uiScale=scaleValue
-            c.points=if Suite.V4.allowed() and saved.place==tostring(game.PlaceId) then table.clone(saved.points) else {}
+            c.points=if Suite.FreecamAllowed() and saved.place==tostring(game.PlaceId) then table.clone(saved.points) else {}
             fullApply();CameraEngine.setProfile(saved.profile);status="Loaded scene "..id;syncControls()
         end)
     end
@@ -4686,7 +4690,7 @@ track(UIS.InputBegan:Connect(function(input,processed)
         return
     end
     if input.KeyCode.Name==creator.keys.toggle and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
-        if Suite.V4.allowed() then Suite.Freecam.toggle() end
+        if Suite.FreecamAllowed() then Suite.Freecam.toggle() end
         return
     end
     if Suite.MenuKeyAllowed(S.menuKey) and input.KeyCode.Name==S.menuKey then
