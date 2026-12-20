@@ -1,5 +1,6 @@
 --!nocheck
--- XandMe Wet Visual Suite v3.0.0 | Adaptive Cinematic Engine
+-- XandMe Wet Visual Suite v4.0.0 | Adaptive Cinematic Reference
+-- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
 -- Cleanup from old sessions is not possible if old scripts never exposed shutdown.
@@ -55,6 +56,8 @@ local S={
     autoWhiteBalance=true,whiteBalanceStrength=.45,colorTemperature=6500,colorTint=0,
     naturalSaturation=.65,gradeHighlight=.60,gradeShadow=.50,colorSmoothness=.60,
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
+    cinematicV4=false,v4ExposureEnabled=true,v4ExposureStrength=.65,v4WetResponse=.75,
+    v4GlossBody=.55,v4GlossAccessory=.85,v4GlossHair=.30,v4BloomResponse=.70,
     charEnabled=true,charReflectance=.30,shinyAccessories=true,shinyHead=false,
     shinyHair=false,shinyHeadAccessories=false,cinematicStrength=1,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
@@ -82,6 +85,15 @@ local S={
     quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",advancedUI=false,
 }
 Suite.Settings=S
+Suite.V4={name="Cinematic Reference V4",budgetFactors={1,.60,.28,0},
+    glossCaps={metal=.30,polished=.18,plastic=.12,stone=.08,wood=.035,leather=.045},
+    wetCaps={stone=.065,polished=.16,metal=.17},wetWeights={stone=.42,polished=1,metal=.85}}
+function Suite.V4.allowed()
+    return game.CreatorType==Enum.CreatorType.User and game.CreatorId>0 and game.CreatorId==LocalPlayer.UserId
+end
+function Suite.V4.active()
+    return S.cinematicV4 and Suite.V4.allowed()
+end
 local status="Siap"
 -- Runtime scaling is separate from user presets; never persist transient tiers.
 local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
@@ -90,7 +102,22 @@ local Performance={tier=0,frames=0,total=0,slow=0,peak=0,bad=0,good=0,
 
 -- Preset quality data. They adjust only existing, client-side visual settings.
 local QUALITY_ORDER={"Performance","Balanced","Adaptive Realism","Realistic","Cinematic","Photorealism","Ultra Realism","Wet Cinematic","Night Realism","Photography","Ultra","High Ultra","Max","Off"}
+if Suite.V4.allowed() then table.insert(QUALITY_ORDER,4,Suite.V4.name) end
 local QUALITY_PRESETS={
+    [Suite.V4.name]={cinematicV4=true,adaptiveGrade=true,adaptiveStrength=.72,smartMaterials=true,
+        visualFidelity=true,textureDetail=.70,specularBalance=.80,
+        wetFilmEnabled=true,wetStrength=.82,reflectionBalance=.85,manualWet=false,
+        varnishEnabled=true,applyToFloors=true,applyToWalls=false,applyToNamedObjects=false,
+        overlayReflectance=.095,overlayTransparency=.94,overlayDarkness=.022,overlayExpand=.014,maxLayers=180,
+        dynamicLighting=true,lightingAdaptStrength=.76,indoorLift=.34,lightingAdaptSpeed=.48,
+        brightness=1.65,envSpecular=.94,envDiffuse=.70,exposure=-.04,shadowSoftness=.35,
+        shadowLift=.22,highlightProtection=.83,highlightSoftness=.60,shadowDetail=.44,shadowTone=.32,
+        bloomIntensity=.105,bloomSize=17,bloomThreshold=1.25,contrast=.115,saturation=.055,ccBrightness=0,
+        autoWhiteBalance=true,whiteBalanceStrength=.38,gradeHighlight=.65,gradeShadow=.35,
+        naturalSaturation=.75,colorSmoothness=.70,specularRetention=.90,
+        adaptiveAtmosphere=true,atmosphereAdaptStrength=.48,atmosphereDensity=.18,atmosphereHaze=.60,
+        atmosphereGlare=.025,atmosphereSmoothness=.75,sunRaysIntensity=.18,sunlightGlow=.09,
+        dofEnabled=false},
     ["Adaptive Realism"]={adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
         visualFidelity=false,textureDetail=.55,specularBalance=.45,
         wetFilmEnabled=true,wetStrength=.70,reflectionBalance=.80,
@@ -304,6 +331,8 @@ local SAVE_FIELDS={
     "autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint",
     "naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness",
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
+    "cinematicV4","v4ExposureEnabled","v4ExposureStrength","v4WetResponse",
+    "v4GlossBody","v4GlossAccessory","v4GlossHair","v4BloomResponse",
     "enabled","autoApply","charEnabled","charReflectance","shinyHead",
     "shinyHair","shinyHeadAccessories","cinematicStrength",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
@@ -326,6 +355,8 @@ local SAVE_FIELDS={
 }
 local FIELD_RANGES={
     textureDetail={0,1},specularBalance={0,1},
+    v4ExposureStrength={0,1},v4WetResponse={0,1},v4GlossBody={0,1},
+    v4GlossAccessory={0,1},v4GlossHair={0,1},v4BloomResponse={0,1},
     smartStrength={0,1},smartTone={0,1},smartColor={0,1},smartPreserve={0,1},
     giStrength={0,1},giColorBleed={0,1},giDistance={12,64},giLightRange={6,24},
     lensFlareStrength={0,1},lensFlareSize={.25,1.5},motionBlurStrength={0,1},motionBlurMax={0,8},motionBlurSmoothness={0,1},
@@ -378,6 +409,9 @@ end
 local PresetUI={defaults=snapshot(),slotCount=6,format="XWM_CONFIG",version=1}
 function PresetUI.validate(data)
     if type(data)~="table" then return nil,"Konfigurasi harus berupa objek JSON" end
+    if (data.cinematicV4==true or data.quality==Suite.V4.name) and not Suite.V4.allowed() then
+        return nil,"V4 Reference requires a personally owned experience"
+    end
     local clean={}
     local count=0
     for _,key in ipairs(SAVE_FIELDS) do
@@ -411,6 +445,7 @@ function PresetUI.decode(raw)
 end
 local function applySnapshot(data)
     if type(data)~="table" then return false end
+    if (data.cinematicV4==true or data.quality==Suite.V4.name) and not Suite.V4.allowed() then return false end
     for _,key in ipairs(SAVE_FIELDS) do S[key]=PresetUI.defaults[key] end
     -- Older saved wet configurations were authored for the thin film engine.
     if data.wetMode==nil then S.wetMode="Adaptive" end
@@ -441,6 +476,8 @@ local function applySnapshot(data)
             S[key]=value
         end
     end
+    if S.quality==Suite.V4.name then S.cinematicV4=true end
+    if Suite.V4.active() then S.wetMode="Adaptive";S.manualWet=false end
     if S.quality=="Off" then S.enabled=false end
     return true
 end
@@ -469,7 +506,7 @@ local function importSaved(container)
     end
     if container.autoLoad~=false then
         local active=savedSlots[tostring(selectedSlot)]
-        if active then applySnapshot(active.data);selectedName=active.name end
+        if active and applySnapshot(active.data) then selectedName=active.name end
     end
 end
 local dataRead=false
@@ -505,6 +542,9 @@ function Performance.opticalLevel()
     return if S.performanceScaleOptics then Performance.level() else 0
 end
 function Performance.budget()
+    if Suite.V4.active() then
+        return math.max(0,math.floor(math.min(S.maxLayers,240)*Suite.V4.budgetFactors[Performance.level()+1]))
+    end
     return math.max(0,math.floor(S.maxLayers*Performance.factors[Performance.level()+1]))
 end
 function Performance.sample(dt)
@@ -674,6 +714,17 @@ end
 -- Low-cost metadata-based correction. No pixel sampling, ML inference, 
 -- network access, or artificial sharpening. All deltas are deliberately bounded.
 Suite.SmartColor={}
+function Suite.V4.luma(color)
+    return .2126*color.R+.7152*color.G+.0722*color.B
+end
+-- Bound the metadata-based exposure estimate; there is no framebuffer readback.
+function Suite.V4.exposureDelta(coverage,daylight,ambient,outdoor,baseExposure,brightness,strength)
+    local luma=Suite.V4.luma(ambient:Lerp(outdoor,(1-coverage)*daylight))
+    local high=clamp(daylight*(1-coverage)*.65+clamp((brightness-1.2)/3,0,1)*.20
+        +clamp(math.max(baseExposure,0)/.45,0,1)*.15,0,1)
+    local dark=clamp((.38-luma)/.38,0,1)*coverage
+    return clamp((.12*dark*(.15+.85*daylight)-.14*high)*strength,-.14,.12),high,dark
+end
 function Suite.SmartColor.evaluate(sceneColor,daylight,indoor,exposure,sceneBrightness,profile)
     local look=Suite.SmartLooks[S.smartLook] or Suite.SmartLooks.Natural
     local strength=if S.smartCorrectionEnabled then clamp(S.smartStrength,0,1) else 0
@@ -697,6 +748,13 @@ function Suite.SmartColor.evaluate(sceneColor,daylight,indoor,exposure,sceneBrig
     local saturationDelta=scale*(look.saturation-.09*chroma*clamp(cast/.36,0,1))
     local neutral,confidence=estimateWhiteBalance(sceneColor)
     local neutralWeight=scale*chroma*confidence*(1-.75*preserve)*.40
+    if Suite.V4.active() then
+        local excess=clamp((cast-.12)/.34,0,1)
+        brightDelta=clamp(brightDelta,-.045,.01*daylight)
+        contrastDelta=clamp(contrastDelta-.018*scale*tone*highRisk,-.085,.04)
+        saturationDelta=clamp(saturationDelta-.045*scale*chroma*excess,-.13,.05)
+        neutralWeight=neutralWeight*(1-.75*darkRisk)*(1-.45*indoor)
+    end
     return {Brightness=brightDelta,Contrast=contrastDelta,Saturation=saturationDelta,
         Neutral=neutral,NeutralWeight=neutralWeight,Luma=luma,HighlightRisk=highRisk,DarkRisk=darkRisk,
         SceneCast=cast,Strength=scale}
@@ -995,6 +1053,7 @@ local function resetDynamicLighting()
     table.clear(lightState.last)
     table.clear(lightState.blocked)
     Suite.LightingDiagnostics=nil
+    Suite.V4.exposure=nil
 end
 local function sampleRoofCoverage()
     local camera=Workspace.CurrentCamera
@@ -1081,9 +1140,23 @@ local function updateDynamicLighting()
     end
     if state.coverage==nil then return end
     local daylight=clamp(math.sin((Lighting.ClockTime-6)*math.pi/12),0,1)
+    if Suite.V4.active() then
+        local ok,sun=pcall(function() return Lighting:GetSunDirection() end)
+        if ok then daylight=clamp(sun.Y*2,0,1) end
+    end
     local targets=lightingTargets(state.base,state.coverage,daylight,
         clamp(S.lightingAdaptStrength,0,1)*(if Suite.GetModeProfile().cinematic then .35 else 1),clamp(S.indoorLift,0,1),
         clamp(S.highlightProtection,0,1))
+    if Suite.V4.active() then
+        local ambient=managedBase(Lighting,"Ambient") or state.base.Ambient
+        local outdoor=managedBase(Lighting,"OutdoorAmbient") or state.base.OutdoorAmbient
+        local delta,high,dark=Suite.V4.exposureDelta(state.coverage,daylight,ambient,outdoor,
+            state.base.ExposureCompensation,state.base.Brightness,if S.v4ExposureEnabled then S.v4ExposureStrength else 0)
+        targets.ExposureCompensation=clamp(state.base.ExposureCompensation+delta,-.55,.45)
+        targets.Ambient=state.base.Ambient:Lerp(targets.Ambient,.5+.35*daylight)
+        targets.OutdoorAmbient=state.base.OutdoorAmbient:Lerp(targets.OutdoorAmbient,.75)
+        Suite.V4.exposure={DeltaEV=delta,HighlightRisk=high,DarkRisk=dark,Daylight=daylight}
+    end
     for key,target in pairs(targets) do
         local current=safeGet(Lighting,key)
         -- Yield to game-authored changes until the user explicitly reapplies
@@ -1372,6 +1445,21 @@ function Performance.applyBloom()
         *(1+.22*glow)*(1-.22*soft)*scale,0,.38)
     bloom.Size=clamp((S.bloomSize+18*soft)*math.max(.50,scale),0,56)
     bloom.Threshold=clamp(S.bloomThreshold+.14*protection-.07*glow+.04*soft,.65,2)
+    if Suite.V4.active() then
+        local response=Suite.V4.exposure
+        local high=if response then response.HighlightRisk else 0
+        local indoor=if Suite.LightingDiagnostics then Suite.LightingDiagnostics.RoofCoverage else 0
+        local adapt=S.v4BloomResponse
+        bloom.Intensity=clamp(bloom.Intensity*(1-.45*adapt*high)*(1+.12*adapt*indoor),0,.20)
+        bloom.Size=clamp(bloom.Size*(1-.18*adapt*high),0,32)
+        bloom.Threshold=clamp(bloom.Threshold+.22*adapt*high,.85,2)
+        -- Respect authored bloom rather than stacking a second halo.
+        for _,parent in ipairs({Lighting,Workspace.CurrentCamera or Lighting}) do
+            for _,fx in ipairs(parent:GetChildren()) do
+                if fx~=bloom and fx:IsA("BloomEffect") and fx.Enabled then bloom.Enabled=false;return end
+            end
+        end
+    end
     bloom.Enabled=tier<3
 end
 -- Native Sky ownership. Preserve authored cube textures and restore only
@@ -1814,7 +1902,10 @@ function MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,he
         if node:IsA("Accessory") then accessory=node end
         node=node.Parent
     end
-    if not accessory then return if onHead and not headEnabled then nil else "body" end
+    if not accessory then
+        if onHead then return if not headEnabled then nil elseif Suite.V4.active() then "head" else "body" end
+        return "body"
+    end
     local kind=accessory.AccessoryType.Name
     local isHair=kind=="Hair"
     if kind=="Hat" or isHair or kind=="Face" or kind=="Eyebrow" or kind=="Eyelash" then onHead=true end
@@ -1840,7 +1931,24 @@ function MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,he
     return if shiny then "accessory" else nil
 end
 function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled,hairEnabled,headAccessoriesEnabled)
-    if not MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,headAccessoriesEnabled) then restorePart(part);return false end
+    local target=MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,headAccessoriesEnabled)
+    if not target then restorePart(part);return false end
+    if Suite.V4.active() then
+        -- Keep authored materials and protect PBR meshes and material variants.
+        restoreManaged(part,"Material")
+        if MaterialEngine.protectedSurface(part,true) then restorePart(part);return false end
+        local material=MaterialEngine.classes[part.Material.Name]
+        local cap=Suite.V4.glossCaps[material] or 0
+        local weight=if target=="hair" then S.v4GlossHair elseif target=="head" then .18
+            elseif target=="body" then S.v4GlossBody else S.v4GlossAccessory
+        if cap<=0 or weight<=0 or requested<=0 then restorePart(part);return false end
+        local original=managedBase(part,"Reflectance") or 0
+        local reflectance=math.max(original,math.min(cap,requested*weight))
+        if reflectance<=original+.001 then restorePart(part);return false end
+        if not managedSet(part,"Reflectance",reflectance) then restorePart(part);return false end
+        partOriginals[part]=true
+        return true
+    end
     -- Same property writes as makeCharacterShiny; managed for restoration.
     if not managedSet(part,"Material",Enum.Material.SmoothPlastic) then restorePart(part);return false end
     if not managedSet(part,"Reflectance",clamp(requested,0,1)) then restorePart(part);return false end
@@ -1999,18 +2107,27 @@ function ReflectionEngine.filmValues(source,class)
     if S.visualFidelity and not S.manualWet then
         restraint=restraint*(1-.12*S.specularBalance*risk)
     end
+    if Suite.V4.active() then
+        -- Wet glazed tile and metal respond more strongly than concrete.
+        restraint=1-.45*balance*risk
+        cap=Suite.V4.wetCaps[class] or 0
+        weight=(Suite.V4.wetWeights[class] or 0)*S.v4WetResponse
+        restraint=restraint*(1-.15*daylight)
+    end
     local reflectance=math.min(math.max(0,cap-source.Reflectance),S.overlayReflectance)*strength*weight*restraint
     -- Reflectance is independent of partial transparency in Roblox.
     -- Cap it separately; make the film nearly clear and source-colored.
-    local opacity=clamp((1-S.overlayTransparency)*strength*weight*restraint,0,if S.manualWet then .45 else .12)
+    local manual=S.manualWet and not Suite.V4.active()
+    local opacity=clamp((1-S.overlayTransparency)*strength*weight*restraint,0,if manual then .45 elseif Suite.V4.active() then .065 else .12)
     if opacity<.001 and reflectance<.001 then return 1,0,source.Color end
-    local transparency=clamp(1-math.max(opacity,.001),if S.manualWet then .55 else .88,.999)
-    local darkness=clamp(S.overlayDarkness*strength*weight,0,if S.manualWet then .35 else .07)
+    local transparency=clamp(1-math.max(opacity,.001),if manual then .55 else .88,.999)
+    local darkness=clamp(S.overlayDarkness*strength*weight,0,if manual then .35 elseif Suite.V4.active() then .045 else .07)
     local color=source.Color:Lerp(Color3.new(0,0,0),darkness)
     return transparency,reflectance,color
 end
 local function wetCandidate(part)
     if not S.wetFilmEnabled or S.wetStrength<=0 or Performance.budget()==0 then return false end
+    if Suite.V4.active() and (S.wetMode~="Adaptive" or S.v4WetResponse<=0) then return false end
     if S.wetMode=="Adaptive" then
         if not part:IsA("Part") or part.Shape~=Enum.PartType.Block then return false end
     elseif not (part:IsA("Part") or part:IsA("MeshPart") or part:IsA("UnionOperation")) then return false end
@@ -2031,7 +2148,10 @@ local function wetCandidate(part)
     local class=MaterialEngine.classes[part.Material.Name]
     if not class or not ReflectionEngine.caps[class] then return false end
     if S.smartMaterials and class=="plastic" then return false end
-    if part.Reflectance>=(if S.manualWet then .40 else ReflectionEngine.caps[class]) then return false end
+    if Suite.V4.active() then
+        local cap=Suite.V4.wetCaps[class]
+        if not cap or part.Reflectance>=cap then return false end
+    elseif part.Reflectance>=(if S.manualWet then .40 else ReflectionEngine.caps[class]) then return false end
     return ReflectionEngine.face(part)~=nil
 end
 local function updateLayer(source,layer)
@@ -2253,6 +2373,7 @@ end
 local function applyQuality(name)
     local preset=QUALITY_PRESETS[name]
     if not preset then return end
+    if name==Suite.V4.name and not Suite.V4.allowed() then status="V4 requires a personally owned experience";return end
     S.quality=name
     if preset.off then
         S.enabled=false
@@ -2286,6 +2407,14 @@ local function applyQuality(name)
     for key,value in pairs(preset)do
         if not keep[key] then S[key]=value end
     end
+    if name==Suite.V4.name then
+        S.wetMode="Adaptive";S.mode="Auto";S.charEnabled=true
+        S.shinyHead=false;S.shinyHair=false;S.shinyHeadAccessories=false;S.shinyAccessories=true
+        S.charReflectance=.24;S.smartCorrectionEnabled=true;S.smartLook="Natural"
+        S.smartStrength=.70;S.smartTone=.72;S.smartColor=.48;S.smartPreserve=.86
+        S.adaptivePerformance=true;S.performanceScaleOptics=true;S.targetFPS=60
+        S.giLocalLights=false;S.motionBlurEnabled=false;S.lensFlareEnabled=false
+    end
     -- Keep original Glass tuning when changing global quality profiles.
     if S.wetMode~="Adaptive" then
         S.overlayReflectance=.01;S.overlayTransparency=.85;S.wetStrength=1
@@ -2305,7 +2434,7 @@ end
 local function loadSelectedSlot()
     local slot=savedSlots[tostring(selectedSlot)]
     if not slot then status="Slot "..selectedSlot.." masih kosong";return end
-    applySnapshot(slot.data)
+    if not applySnapshot(slot.data) then status="Preset unavailable in this experience";return end
     Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
     selectedName=slot.name
     clearLayers()
@@ -2371,7 +2500,7 @@ local brand=make("TextLabel",sidebar,{
 })
 local versionLabel=make("TextLabel",sidebar,{
     Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v3.0.0",
+    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v4.0.0",
     TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
     TextXAlignment=Enum.TextXAlignment.Left
 })
@@ -2534,7 +2663,7 @@ local activeSlider=nil
 local function syncControls()
     for _,func in ipairs(redraw)do func()end
     if PresetUI.switch.Text~=(if S.advancedUI then "Advanced" else "Basic") then showTab(S.selectedTab) end
-    statusLabel.Text=string.format("%s  |  %s · %s",status,S.quality,S.mode)
+    statusLabel.Text=string.format("%s  |  %s · %s",status,if Suite.V4.active() and S.quality=="Custom" then "V4 Custom" else S.quality,S.mode)
     if Performance.draw then Performance.draw() end
 end
 local function changed(kind)
@@ -2751,6 +2880,17 @@ local function optionGrid(holder,values,field,callback,columns)
 end
 local looks=section(pages.looks,"QUALITY PROFILES")
 optionGrid(looks,QUALITY_ORDER,"quality",applyQuality,2)
+if Suite.V4.allowed() then
+    PresetUI.v4=section(pages.looks,"CINEMATIC REFERENCE V4")
+    rowButton(PresetUI.v4,"Apply Reference V4",function() applyQuality(Suite.V4.name);syncControls() end)
+    make("TextLabel",PresetUI.v4,{Size=UDim2.new(1,0,0,44),BackgroundTransparency=1,TextWrapped=true,
+        Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,TextXAlignment=Enum.TextXAlignment.Left,
+        Text="Apply the V4 profile first. Material-preserving gloss, estimated exposure and restrained bloom."})
+    toggle(PresetUI.v4,"V4 Dynamic Exposure","v4ExposureEnabled","lighting")
+    slider(PresetUI.v4,"V4 Exposure Adaptation","v4ExposureStrength",0,1,"lighting")
+    slider(PresetUI.v4,"V4 Wet Material Response","v4WetResponse",0,1,"wetValues")
+    slider(PresetUI.v4,"V4 Bloom Adaptation","v4BloomResponse",0,1,"lighting")
+end
 local timeOptions=section(pages.looks,"TIME & SCENE MODES")
 optionGrid(timeOptions,MODE_ORDER,"mode",applyMode,3)
 PresetUI.cinematic=section(pages.looks,"CINEMATIC LIGHTING • 20 LOOKS")
@@ -2789,6 +2929,11 @@ toggle(a,"Glossy Accessories","shinyAccessories","char")
 toggle(a,"Glossy Head (skin / mesh)","shinyHead","char")
 toggle(a,"Glossy Hair","shinyHair","char")
 toggle(a,"Glossy Head Accessories (hats / face)","shinyHeadAccessories","char")
+if Suite.V4.allowed() then
+    slider(a,"V4 Body Gloss Weight","v4GlossBody",0,1,"char")
+    slider(a,"V4 Accessory Gloss Weight","v4GlossAccessory",0,1,"char")
+    slider(a,"V4 Hair Gloss Weight","v4GlossHair",0,1,"char")
+end
 rowButton(a,"Reset Original 0.3",function()
     S.charReflectance=.3
     changed("char");status="Original gloss 0.3";syncControls()
@@ -2808,6 +2953,7 @@ slider(b,"Natural Specular Balance (Adaptive Map)","specularBalance",0,1,"wetVal
 toggle(b,"Aktifkan lapisan basah","varnishEnabled","wet")
 toggle(b,"Wet Overlay (off = native only)","wetFilmEnabled","wet")
 optionGrid(b,{"Original V9","Original V10","Adaptive"},"wetMode",function(mode)
+    if Suite.V4.active() and mode~="Adaptive" then status="V4 uses Adaptive wet mode; select another quality first";syncControls();return end
     S.wetMode=mode
     S.varnishEnabled=true;S.wetFilmEnabled=true
     if mode~="Adaptive" then
@@ -3385,11 +3531,12 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="3.0.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
-        Preset=S.quality,GlossMode="Direct",GlossRequested=S.charReflectance,
+    local report={Version="4.0.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+        CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
+        Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" else "Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
         GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
-        OriginalMaterial="SmoothPlastic",WetMode=S.wetMode,
+        OriginalMaterial=if Suite.V4.active() then "Preserved" else "SmoothPlastic",WetMode=S.wetMode,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
@@ -3423,6 +3570,9 @@ function Suite:GetVisualReport()
 end
 function Suite:RunStudioChecks()
     if not RunService:IsStudio() then return nil,"Studio only" end
+    -- Validate legacy fixtures against the legacy path, even if V4 was selected.
+    local selectedV4=S.cinematicV4
+    S.cinematicV4=false
     local results={Passed=0,Failed=0,Tests={}}
     local fixtures={}
     local function makeFixture(class,parent,name)
@@ -3598,6 +3748,17 @@ function Suite:RunStudioChecks()
         assert(near(ReflectionEngine.originalValues(Color3.new(1,0,0),"Original V9",.85,.01,1),.95))
         assert(near(ReflectionEngine.originalValues(Color3.new(1,1,1),"Original V10",.85,.01,1),.92))
     end)
+    check("V4 exposure bounds and night protection",function()
+        local black=Color3.new(0,0,0)
+        local white=Color3.new(1,1,1)
+        local night=Suite.V4.exposureDelta(1,0,black,white,0,1,1)
+        local day=Suite.V4.exposureDelta(0,1,black,white,.45,4,1)
+        local off=Suite.V4.exposureDelta(1,1,black,white,0,1,0)
+        assert(night>=0 and night<=.019 and day>=-.14 and day<=0 and near(off,0))
+        assert(Suite.V4.wetCaps.polished>Suite.V4.wetCaps.stone)
+        assert(Suite.V4.glossCaps.fabric==nil and Suite.V4.budgetFactors[4]==0)
+    end)
+    S.cinematicV4=selectedV4
     check("Overlay count within current budget",function()
         assert(layerCount>=0 and layerCount<=Performance.budget())
     end)
@@ -3972,6 +4133,10 @@ task.spawn(function()
                 local opticsOk,opticsErr=pcall(Suite.Optics.sync)
                 if not opticsOk then Suite.LastVisualError=tostring(opticsErr) end
             end
+            if Suite.V4.active() then
+                local bloomOK,bloomErr=pcall(Performance.applyBloom)
+                if not bloomOK then Suite.LastVisualError=tostring(bloomErr) end
+            end
             local ok,err=pcall(gradeState.sync,Suite.GetModeProfile())
             if not ok then Suite.LastVisualError=tostring(err) end
         end
@@ -4043,4 +4208,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v3.0.0] Adaptive Cinematic Engine ready. Press F3 or V.")
+print("[XandMe Wet Visual Suite v4.0.0] Adaptive Cinematic Reference ready.")
