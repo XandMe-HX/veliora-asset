@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.0.0 | Adaptive Cinematic Reference
+-- XandMe Wet Visual Suite v4.1.0 | Native Monochrome & Cinematic Camera
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -69,6 +69,7 @@ local S={
     bloomIntensity=.15,bloomSize=27,bloomThreshold=1.13,
     contrast=.14,saturation=.12,ccBrightness=0,
     highlightSoftness=.35,shadowDetail=.50,shadowTone=.35,specularRetention=.65,
+    freecamSpeed=24,freecamSmoothness=.68,freecamFov=60,freecamSensitivity=.55,
     dofEnabled=false,dofFocusDistance=24,dofInFocusRadius=20,
     dofNearIntensity=0,dofFarIntensity=.12,
     cameraAutoFocus=true,cameraAdaptiveDOF=true,focusSpeed=.60,focusRange=160,cameraGuides=true,
@@ -82,7 +83,7 @@ local S={
     celestialBuiltinTextures=true,celestialSunTexture="",celestialMoonTexture="",
     terrainWaterReflectance=.22,terrainWaterTransparency=.25,
     terrainWaterWaveSize=.16,terrainWaterWaveSpeed=14,
-    quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",advancedUI=false,
+    quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",advancedUI=true,uiScale=1,
 }
 Suite.Settings=S
 Suite.V4={name="Cinematic Reference V4",budgetFactors={1,.60,.28,0},
@@ -319,7 +320,7 @@ end
 
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
-    "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","performanceScaleOptics",
+    "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","uiScale","performanceScaleOptics",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
     "smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve",
@@ -341,6 +342,7 @@ local SAVE_FIELDS={
     "brightness","envSpecular","envDiffuse","exposure","shadowSoftness",
     "shadowLift","highlightProtection","bloomIntensity","bloomSize","bloomThreshold",
     "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail","shadowTone","specularRetention",
+    "freecamSpeed","freecamSmoothness","freecamFov","freecamSensitivity",
     "dofEnabled","dofFocusDistance","dofInFocusRadius",
     "cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides",
     "dofNearIntensity","dofFarIntensity","fogEnabled",
@@ -378,6 +380,7 @@ local FIELD_RANGES={
     bloomIntensity={0,.4},bloomSize={0,56},bloomThreshold={.5,2},
     contrast={0,.4},saturation={-.4,.4},ccBrightness={-.1,.1},
     highlightSoftness={0,1},shadowDetail={0,1},shadowTone={0,1},specularRetention={0,1},
+    uiScale={.75,1.2},freecamSpeed={4,64},freecamSmoothness={0,1},freecamFov={20,100},freecamSensitivity={.1,1},
     dofFocusDistance={1,200},dofInFocusRadius={0,100},focusSpeed={0,1},focusRange={20,200},
     dofNearIntensity={0,1},dofFarIntensity={0,1},
     atmosphereDensity={0,.6},atmosphereHaze={0,3.5},
@@ -2376,6 +2379,7 @@ local function applyQuality(name)
     if name==Suite.V4.name and not Suite.V4.allowed() then status="V4 requires a personally owned experience";return end
     S.quality=name
     if preset.off then
+        if Suite.Freecam then Suite.Freecam.stop("Visual Suite off") end
         S.enabled=false
         Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
         Performance.lastFPS=nil;Performance.lastMs=nil;Performance.memory=nil;Performance.slowRatio=0
@@ -2390,7 +2394,8 @@ local function applyQuality(name)
     -- All quality presets start from one complete baseline. Session/UI
     -- preferences and user-selected time mode are kept unless overridden.
     local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
-        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,quality=true,mode=true,wetMode=true,
+        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,uiScale=true,quality=true,mode=true,wetMode=true,
+        freecamSpeed=true,freecamSmoothness=true,freecamFov=true,freecamSensitivity=true,
         charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true,
         shinyHair=true,shinyHeadAccessories=true,cinematicStrength=true}
     for _,fields in ipairs({Suite.CelestialFields,Suite.GIFields,Suite.OpticsFields,Suite.WeatherFields}) do
@@ -2446,6 +2451,7 @@ local function loadSelectedSlot()
     saveContainer()
 end
 local function restoreAll()
+    if Suite.Freecam then Suite.Freecam.stop("Visual Suite restored") end
     S.enabled=false
     Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
     Suite.PerformanceDiagnostics=nil
@@ -2473,138 +2479,195 @@ end
 local function corner(obj,r)
     make("UICorner",obj,{CornerRadius=UDim.new(0,r)})
 end
-local dark=Color3.fromRGB(23,26,32)
-local muted=Color3.fromRGB(35,40,49)
-local blue=Color3.fromRGB(49,107,177)
-local fg=Color3.fromRGB(241,242,247)
-local sub=Color3.fromRGB(172,177,187)
+-- Visual identity adapted from XandMe's own Velion District Hub UI.
+local dark=Color3.fromRGB(7,7,7)
+local muted=Color3.fromRGB(21,21,21)
+local blue=Color3.fromRGB(255,255,255) -- monochrome accent
+local fg=Color3.fromRGB(245,245,245)
+local sub=Color3.fromRGB(165,165,165)
+PresetUI.theme={sidebar=Color3.fromRGB(12,12,12),button=Color3.fromRGB(32,32,32),
+    border=Color3.fromRGB(49,49,49),danger=Color3.fromRGB(82,31,36)}
 local main=make("Frame",gui,{
-    Name="Main",Size=UDim2.fromOffset(860,600),
+    Name="XandMeVisualWindow",Size=UDim2.fromOffset(810,570),
     AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
-    BackgroundColor3=dark,BackgroundTransparency=.035,
-    BorderSizePixel=0,Visible=false
+    BackgroundColor3=dark,BorderSizePixel=0,ClipsDescendants=true,Visible=false
 })
 corner(main,12)
-make("UIStroke",main,{Color=Color3.fromRGB(100,105,113),Transparency=.55,Thickness=1})
+make("UIStroke",main,{Color=PresetUI.theme.border,Thickness=1})
 local scale=make("UIScale",main,{Scale=1})
-local sidebar=make("Frame",main,{
-    Size=UDim2.new(0,190,1,0),BackgroundColor3=Color3.fromRGB(18,21,27),
-    BackgroundTransparency=.08,BorderSizePixel=0
-})
-corner(sidebar,8)
-local brand=make("TextLabel",sidebar,{
-    Size=UDim2.fromOffset(172,30),Position=UDim2.fromOffset(14,14),
-    BackgroundTransparency=1,Text="XANDME VISUAL",
-    TextColor3=fg,Font=Enum.Font.GothamBold,TextSize=15,
-    TextXAlignment=Enum.TextXAlignment.Left
-})
-local versionLabel=make("TextLabel",sidebar,{
-    Size=UDim2.fromOffset(172,20),Position=UDim2.fromOffset(14,45),
-    BackgroundTransparency=1,Text="VISUAL ENGINE  /  v4.0.0",
-    TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,
-    TextXAlignment=Enum.TextXAlignment.Left
-})
-local nav=make("Frame",sidebar,{
-    Position=UDim2.fromOffset(12,80),Size=UDim2.new(1,-24,0,350),
-    BackgroundTransparency=1
-})
-local navLayout=make("UIGridLayout",nav,{CellSize=UDim2.new(1,0,0,42),CellPadding=UDim2.fromOffset(6,5),SortOrder=Enum.SortOrder.LayoutOrder})
-local content=make("Frame",main,{
-    Position=UDim2.fromOffset(190,0),Size=UDim2.new(1,-190,1,0),
-    BackgroundTransparency=1
-})
-local topbar=make("TextButton",content,{
-    Size=UDim2.new(1,0,0,55),BackgroundTransparency=1,Text="",
+local topbar=make("TextButton",main,{
+    Size=UDim2.new(1,0,0,62),BackgroundColor3=dark,BorderSizePixel=0,Text="",
     AutoButtonColor=false
 })
-local title=make("TextLabel",topbar,{
-    Position=UDim2.fromOffset(18,5),Size=UDim2.new(1,-218,0,27),
-    BackgroundTransparency=1,Text="Characters",TextSize=21,
-    Font=Enum.Font.GothamBold,TextColor3=fg,
-    TextXAlignment=Enum.TextXAlignment.Left
+local brand=make("TextLabel",topbar,{
+    Size=UDim2.new(1,-232,0,30),Position=UDim2.fromOffset(16,7),
+    BackgroundTransparency=1,Text="XandMe.",
+    TextColor3=fg,Font=Enum.Font.BuilderSansMedium,TextSize=26,
+    TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
+local versionLabel=make("TextLabel",topbar,{
+    Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.1.0",
+    TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
+    TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+})
+make("Frame",main,{Position=UDim2.fromOffset(0,62),Size=UDim2.new(1,0,0,1),BackgroundColor3=PresetUI.theme.border,BorderSizePixel=0})
 local closeButton=make("TextButton",topbar,{
-    Size=UDim2.fromOffset(34,32),AnchorPoint=Vector2.new(1,0),
-    Position=UDim2.new(1,-14,0,12),Text="×",TextSize=23,
-    BackgroundColor3=Color3.fromRGB(53,53,53),BackgroundTransparency=.25,
-    TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true
+    Size=UDim2.fromOffset(54,30),AnchorPoint=Vector2.new(1,.5),
+    Position=UDim2.new(1,-12,.5,0),Text="Close",TextSize=12,
+    BackgroundColor3=PresetUI.theme.danger,TextColor3=Color3.fromRGB(255,230,230),
+    Font=Enum.Font.BuilderSansMedium,AutoButtonColor=true,BorderSizePixel=0
 })
 corner(closeButton,6)
 PresetUI.minimize=make("TextButton",topbar,{
-    Size=UDim2.fromOffset(34,32),AnchorPoint=Vector2.new(1,0),
-    Position=UDim2.new(1,-54,0,12),Text="−",TextSize=22,
-    BackgroundColor3=Color3.fromRGB(53,53,53),BackgroundTransparency=.25,
-    TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true
+    Size=UDim2.fromOffset(34,30),AnchorPoint=Vector2.new(1,.5),
+    Position=UDim2.new(1,-72,.5,0),Text="−",TextSize=20,
+    BackgroundColor3=PresetUI.theme.button,TextColor3=fg,Font=Enum.Font.BuilderSansMedium,BorderSizePixel=0
 })
 corner(PresetUI.minimize,6)
-PresetUI.switch=make("TextButton",topbar,{Size=UDim2.fromOffset(92,30),AnchorPoint=Vector2.new(1,0),
-    Position=UDim2.new(1,-94,0,12),BackgroundColor3=muted,Text="Basic",TextSize=12,
-    TextColor3=fg,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
+PresetUI.switch=make("TextButton",topbar,{Size=UDim2.fromOffset(86,30),AnchorPoint=Vector2.new(1,.5),
+    Position=UDim2.new(1,-112,.5,0),BackgroundColor3=PresetUI.theme.button,Text="Basic",TextSize=12,
+    TextColor3=fg,Font=Enum.Font.BuilderSansMedium,BorderSizePixel=0})
 corner(PresetUI.switch,6)
-Performance.header=make("TextLabel",topbar,{Position=UDim2.fromOffset(18,32),
-    Size=UDim2.new(1,-218,0,17),BackgroundTransparency=1,Text="FPS -- | -- ms",
-    TextColor3=sub,Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
+local sidebar=make("Frame",main,{
+    Position=UDim2.fromOffset(0,63),Size=UDim2.new(0,190,1,-63),
+    BackgroundColor3=PresetUI.theme.sidebar,BorderSizePixel=0
+})
+PresetUI.search=make("TextBox",sidebar,{Position=UDim2.fromOffset(8,8),Size=UDim2.new(1,-16,0,30),
+    BackgroundColor3=PresetUI.theme.button,Text="",PlaceholderText="Search settings...",
+    TextColor3=fg,PlaceholderColor3=sub,Font=Enum.Font.BuilderSans,TextSize=12,
+    ClearTextOnFocus=false,BorderSizePixel=0})
+corner(PresetUI.search,6)
+local nav=make("ScrollingFrame",sidebar,{
+    Position=UDim2.fromOffset(8,46),Size=UDim2.new(1,-16,1,-54),BackgroundTransparency=1,
+    BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+    ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=2,ScrollBarImageColor3=PresetUI.theme.border
+})
+local navLayout=make("UIListLayout",nav,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
+local content=make("Frame",main,{
+    Position=UDim2.fromOffset(190,63),Size=UDim2.new(1,-190,1,-63),BackgroundTransparency=1
+})
+local title=make("TextLabel",content,{
+    Position=UDim2.fromOffset(14,7),Size=UDim2.new(1,-28,0,25),
+    BackgroundTransparency=1,Text="Overview",TextSize=21,
+    Font=Enum.Font.BuilderSansMedium,TextColor3=fg,
+    TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+})
+Performance.header=make("TextLabel",content,{Position=UDim2.fromOffset(14,31),
+    Size=UDim2.new(1,-28,0,16),BackgroundTransparency=1,Text="FPS -- | -- ms",
+    TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
     TextTruncate=Enum.TextTruncate.AtEnd})
 track(PresetUI.minimize.Activated:Connect(function()
-    S.menuOpen=false
-    main.Visible=false
+    S.menuOpen=false;main.Visible=false
+    if PresetUI.toastGroup then PresetUI.toastGroup.Visible=false end
 end))
-track(closeButton.Activated:Connect(function()
-    Suite:Destroy()
-end))
+track(closeButton.Activated:Connect(function() Suite:Destroy() end))
 local statusLabel=make("TextLabel",content,{
-    Size=UDim2.new(1,-36,0,20),
-    Position=UDim2.new(0,18,1,-26),
-    BackgroundTransparency=1,Text=status,
-    TextXAlignment=Enum.TextXAlignment.Left,
-    Font=Enum.Font.Gotham,TextSize=12,TextColor3=sub,TextTruncate=Enum.TextTruncate.AtEnd
+    Size=UDim2.new(1,-28,0,20),Position=UDim2.new(0,14,1,-24),
+    BackgroundTransparency=1,Text=status,TextXAlignment=Enum.TextXAlignment.Left,
+    Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,TextTruncate=Enum.TextTruncate.AtEnd
 })
+PresetUI.toastGroup=make("CanvasGroup",gui,{Name="XWM_Toast",Size=UDim2.fromOffset(268,48),
+    AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-16,1,-16),BackgroundColor3=muted,
+    BorderSizePixel=0,GroupTransparency=1,Visible=false,ZIndex=20})
+corner(PresetUI.toastGroup,8)
+make("UIStroke",PresetUI.toastGroup,{Color=PresetUI.theme.border,Thickness=1})
+PresetUI.toastLabel=make("TextLabel",PresetUI.toastGroup,{Size=UDim2.new(1,-20,1,-8),Position=UDim2.fromOffset(10,4),
+    BackgroundTransparency=1,Text="",TextWrapped=true,Font=Enum.Font.BuilderSansMedium,TextColor3=fg,
+    TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=21})
+PresetUI.toastSerial=0
+function PresetUI.notify(message)
+    if message==PresetUI.lastNotice then return end
+    PresetUI.lastNotice=message
+    if not Suite.Alive or not main.Visible or (Suite.Freecam and Suite.Freecam.active) then return end
+    PresetUI.toastSerial+=1
+    local serial=PresetUI.toastSerial
+    local group=PresetUI.toastGroup
+    if PresetUI.toastTween then PresetUI.toastTween:Cancel() end
+    PresetUI.toastLabel.Text=message
+    group.Visible=true;group.GroupTransparency=1
+    PresetUI.toastTween=TweenService:Create(group,TweenInfo.new(.14),{GroupTransparency=0})
+    PresetUI.toastTween:Play()
+    task.delay(2.4,function()
+        if not Suite.Alive or serial~=PresetUI.toastSerial or not group.Parent then return end
+        PresetUI.toastTween=TweenService:Create(group,TweenInfo.new(.14),{GroupTransparency=1})
+        PresetUI.toastTween:Play()
+        task.delay(.16,function()
+            if Suite.Alive and serial==PresetUI.toastSerial and group.Parent then group.Visible=false end
+        end)
+    end)
+end
 local pages={}
 local navButtons={}
 local names={
-    {"looks","Overview"},
-    {"characters","Characters"},
-    {"varnish","Reflection"},
-    {"lighting","Lighting"},
-    {"fog","Sky & Atmosphere"},
-    {"presets","My Presets"},
-    {"system","System"}
+    {"looks","Overview","GENERAL"},{"presets","My Presets","GENERAL"},
+    {"lighting","Lighting","RENDERING"},{"gi","Global Illumination","RENDERING"},
+    {"color","Color Correction","RENDERING"},{"varnish","Reflection","RENDERING"},
+    {"optics","Camera & Optics","RENDERING"},{"fog","Sky & Weather","RENDERING"},
+    {"characters","Characters","RENDERING"},
+    {"performance","Performance","SYSTEM"},{"system","Settings","SYSTEM"},{"diagnostics","Diagnostics","SYSTEM"}
 }
-local navMarkers={}
-for index,item in ipairs(names)do
-    local key,label=item[1],item[2]
-    local btn=make("TextButton",nav,{
-        Size=UDim2.new(1,0,0,42),BackgroundColor3=muted,
-        BackgroundTransparency=1,Text=label,LayoutOrder=index,
-        Font=Enum.Font.GothamMedium,TextSize=13,
-        TextColor3=fg,AutoButtonColor=false
-    })
-    corner(btn,6)
-    navButtons[key]=btn
-    local marker=make("Frame",btn,{Size=UDim2.fromOffset(3,18),
-        Position=UDim2.new(0,4,.5,-9),BackgroundColor3=blue,BorderSizePixel=0,Visible=false})
-    corner(marker,2);navMarkers[key]=marker
-    track(btn.MouseEnter:Connect(function()
-        if S.selectedTab~=key then btn.BackgroundTransparency=.60 end
-    end))
-    track(btn.MouseLeave:Connect(function()
-        if S.selectedTab~=key then btn.BackgroundTransparency=1 end
-    end))
-    local page=make("ScrollingFrame",content,{
-        Name=key,Position=UDim2.fromOffset(18,61),
-        Size=UDim2.new(1,-36,1,-102),
-        CanvasSize=UDim2.fromOffset(0,0),
-        AutomaticCanvasSize=Enum.AutomaticSize.Y,
-        ScrollBarThickness=4,ScrollBarImageColor3=blue,
-        BackgroundTransparency=1,BorderSizePixel=0,Visible=false
-    })
-    make("UIPadding",page,{PaddingTop=UDim.new(0,4),
-        PaddingBottom=UDim.new(0,9),PaddingRight=UDim.new(0,7)})
-    make("UIListLayout",page,{Padding=UDim.new(0,9)})
-    pages[key]=page
+PresetUI.groups={};PresetUI.sections={};PresetUI.holderIndex={}
+do
+    local lastGroup
+    for index,item in ipairs(names)do
+        local key,label,group=item[1],item[2],item[3]
+        if group~=lastGroup then
+            lastGroup=group
+            local groupLabel=make("TextLabel",nav,{LayoutOrder=index*2-1,Size=UDim2.new(1,0,0,18),
+                BackgroundTransparency=1,Text=group,TextColor3=sub,TextSize=10,
+                Font=Enum.Font.BuilderSansMedium,TextXAlignment=Enum.TextXAlignment.Left})
+            PresetUI.groups[group]=groupLabel
+        end
+        local btn=make("TextButton",nav,{
+            Size=UDim2.new(1,0,0,32),BackgroundColor3=PresetUI.theme.button,BackgroundTransparency=0,
+            Text=label,LayoutOrder=index*2,Font=Enum.Font.BuilderSansMedium,TextSize=12,
+            TextColor3=sub,AutoButtonColor=true,BorderSizePixel=0,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+        })
+        corner(btn,6)
+        make("UIPadding",btn,{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,4)})
+        navButtons[key]=btn
+        local page=make("ScrollingFrame",content,{
+            Name=key,Position=UDim2.fromOffset(14,53),Size=UDim2.new(1,-28,1,-81),
+            CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+            ScrollBarThickness=3,ScrollBarImageColor3=PresetUI.theme.border,
+            BackgroundTransparency=1,BorderSizePixel=0,Visible=false
+        })
+        make("UIPadding",page,{PaddingTop=UDim.new(0,3),PaddingBottom=UDim.new(0,9),PaddingRight=UDim.new(0,6)})
+        make("UIListLayout",page,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
+        pages[key]=page
+    end
 end
+PresetUI.noMatch=make("TextLabel",nav,{LayoutOrder=999,Size=UDim2.new(1,0,0,25),BackgroundTransparency=1,
+    Text="No matching settings",TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11,Visible=false})
 function PresetUI.isBasicTab(name)
-    return name=="looks" or name=="presets" or name=="system"
+    return name=="looks" or name=="presets" or name=="optics" or name=="system"
+end
+function PresetUI.index(holder,label)
+    local data=PresetUI.holderIndex[holder]
+    if data then data.keywords..=" "..string.lower(label) end
+end
+function PresetUI.filter()
+    local query=string.lower(PresetUI.search.Text):match("^%s*(.-)%s*$") or ""
+    local shownGroups={}
+    local count=0
+    local first=nil
+    for _,item in ipairs(names) do
+        local key,label,group=item[1],item[2],item[3]
+        local tabMatch=query=="" or string.find(string.lower(label.." "..group),query,1,true)~=nil
+        local found=tabMatch
+        for _,data in ipairs(PresetUI.sections[key] or {}) do
+            local matches=tabMatch or string.find(data.keywords,query,1,true)~=nil
+            data.box.Visible=matches
+            found=found or matches
+        end
+        local visible=found and (S.advancedUI or PresetUI.isBasicTab(key))
+        navButtons[key].Visible=visible
+        if visible then shownGroups[group]=true;count+=1;first=first or key end
+    end
+    for group,label in pairs(PresetUI.groups) do label.Visible=not PresetUI.compact and shownGroups[group]==true end
+    PresetUI.noMatch.Visible=count==0
+    return first
 end
 local function showTab(name)
     if not pages[name] or (not S.advancedUI and not PresetUI.isBasicTab(name)) then name="looks" end
@@ -2613,49 +2676,50 @@ local function showTab(name)
         local selected=key==name
         page.Visible=selected
         local button=navButtons[key]
-        button.Visible=S.advancedUI or PresetUI.isBasicTab(key)
-        TweenService:Create(button,TweenInfo.new(.13),{
-            BackgroundColor3=muted,
-            BackgroundTransparency=if selected then .05 else 1
-        }):Play()
-        navMarkers[key].Visible=selected
-        button.TextColor3=if selected then fg else sub
+        button.BackgroundColor3=if selected then blue else PresetUI.theme.button
+        button.TextColor3=if selected then dark else sub
     end
     for _,item in ipairs(names)do
-        if item[1]==name then title.Text=item[2]break end
+        if item[1]==name then title.Text=item[2];break end
     end
     PresetUI.switch.Text=if S.advancedUI then "Advanced" else "Basic"
-    PresetUI.switch.BackgroundColor3=if S.advancedUI then blue else muted
+    PresetUI.switch.BackgroundColor3=if S.advancedUI then blue else PresetUI.theme.button
+    PresetUI.switch.TextColor3=if S.advancedUI then dark else fg
+    PresetUI.filter()
 end
+track(PresetUI.search:GetPropertyChangedSignal("Text"):Connect(function()
+    nav.CanvasPosition=Vector2.zero
+    for _,page in pairs(pages) do page.CanvasPosition=Vector2.zero end
+    local first=PresetUI.filter()
+    if first and (not navButtons[S.selectedTab] or not navButtons[S.selectedTab].Visible) then showTab(first) end
+end))
 track(PresetUI.switch.Activated:Connect(function()
-    S.advancedUI=not S.advancedUI
-    showTab(S.selectedTab)
+    S.advancedUI=not S.advancedUI;showTab(S.selectedTab)
 end))
 for key,btn in pairs(navButtons)do
     track(btn.Activated:Connect(function()showTab(key)end))
 end
 local function section(page,label)
     local box=make("Frame",page,{
-        Size=UDim2.new(1,-5,0,0),AutomaticSize=Enum.AutomaticSize.Y,
-        BackgroundColor3=muted,BackgroundTransparency=.35,
-        BorderSizePixel=0
+        Size=UDim2.new(1,-1,0,0),AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundColor3=muted,BorderSizePixel=0
     })
     corner(box,7)
-    make("UIStroke",box,{Color=Color3.fromRGB(85,90,99),Transparency=.6,Thickness=1})
-    make("UIPadding",box,{PaddingTop=UDim.new(0,12),PaddingBottom=UDim.new(0,12),PaddingLeft=UDim.new(0,14),PaddingRight=UDim.new(0,14)})
-    make("UIListLayout",box,{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder})
-    local header=make("TextLabel",box,{
-        LayoutOrder=1,Size=UDim2.new(1,0,0,24),
-        BackgroundTransparency=1,Text=label,
-        Font=Enum.Font.GothamBold,TextSize=13,TextColor3=fg,
-        TextXAlignment=Enum.TextXAlignment.Left
+    make("UIStroke",box,{Color=PresetUI.theme.border,Thickness=1})
+    make("UIPadding",box,{PaddingTop=UDim.new(0,10),PaddingBottom=UDim.new(0,10),PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)})
+    make("UIListLayout",box,{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
+    make("TextLabel",box,{
+        LayoutOrder=1,Size=UDim2.new(1,0,0,24),BackgroundTransparency=1,Text=label,
+        Font=Enum.Font.BuilderSansMedium,TextSize=13,TextColor3=fg,TextXAlignment=Enum.TextXAlignment.Left,
+        TextTruncate=Enum.TextTruncate.AtEnd
     })
     local holder=make("Frame",box,{
-        LayoutOrder=2,
-        Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,
-        BackgroundTransparency=1
+        LayoutOrder=2,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1
     })
-    make("UIListLayout",holder,{Padding=UDim.new(0,9)})
+    make("UIListLayout",holder,{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
+    local data={box=box,keywords=string.lower(label)}
+    PresetUI.sections[page.Name]=PresetUI.sections[page.Name] or {}
+    table.insert(PresetUI.sections[page.Name],data);PresetUI.holderIndex[holder]=data
     return holder
 end
 local redraw={}
@@ -2663,14 +2727,19 @@ local activeSlider=nil
 local function syncControls()
     for _,func in ipairs(redraw)do func()end
     if PresetUI.switch.Text~=(if S.advancedUI then "Advanced" else "Basic") then showTab(S.selectedTab) end
+    if PresetUI.resize and PresetUI.lastScale~=S.uiScale then PresetUI.resize() end
     statusLabel.Text=string.format("%s  |  %s · %s",status,if Suite.V4.active() and S.quality=="Custom" then "V4 Custom" else S.quality,S.mode)
+    PresetUI.notify(status)
+    if not main.Visible then PresetUI.toastGroup.Visible=false end
     if Performance.draw then Performance.draw() end
 end
 local function changed(kind)
     if kind=="camera" or kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" or kind=="gi" or kind=="optics" or kind=="weather" or kind=="weatherValues" then
         S.quality="Custom"
     end
-    if kind=="materials" then
+    if kind=="ui" then
+        if PresetUI.resize then PresetUI.resize() end
+    elseif kind=="materials" then
         if S.enabled and S.charEnabled then refreshKnownCharacters() else restoreCharacterOnly() end
         refreshLayers();task.spawn(scanWet)
         if S.enabled and S.lightingEnabled then applyLighting() end
@@ -2711,12 +2780,14 @@ local function changed(kind)
     syncControls()
 end
 local function rowButton(holder,label,callback,tint)
+    PresetUI.index(holder,label)
     local btn=make("TextButton",holder,{
-        Size=UDim2.new(1,0,0,35),BackgroundColor3=tint or blue,
-        Text=label,Font=Enum.Font.GothamMedium,TextSize=13,
+        Size=UDim2.new(1,0,0,34),BackgroundColor3=tint or PresetUI.theme.button,
+        Text=label,Font=Enum.Font.BuilderSansMedium,TextSize=13,
         TextColor3=fg,BorderSizePixel=0,AutoButtonColor=false
     })
     corner(btn,6)
+    make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1})
     track(btn.Activated:Connect(callback))
     track(btn.MouseEnter:Connect(function()
         TweenService:Create(btn,TweenInfo.new(.12),{BackgroundTransparency=.15}):Play()
@@ -2727,65 +2798,59 @@ local function rowButton(holder,label,callback,tint)
     return btn
 end
 local function toggle(holder,label,key,kind)
-    local row=make("Frame",holder,{Size=UDim2.new(1,0,0,30),BackgroundTransparency=1})
+    PresetUI.index(holder,label)
+    local row=make("Frame",holder,{Size=UDim2.new(1,0,0,36),BackgroundColor3=PresetUI.theme.button,BorderSizePixel=0})
+    corner(row,6)
+    make("UIStroke",row,{Color=PresetUI.theme.border,Thickness=1})
     make("TextLabel",row,{
-        Size=UDim2.new(1,-70,1,0),Text=label,
-        BackgroundTransparency=1,TextColor3=fg,
-        Font=Enum.Font.Gotham,TextSize=13,
-        TextXAlignment=Enum.TextXAlignment.Left
+        Position=UDim2.fromOffset(9,0),Size=UDim2.new(1,-88,1,0),Text=label,
+        BackgroundTransparency=1,TextColor3=fg,TextTruncate=Enum.TextTruncate.AtEnd,
+        Font=Enum.Font.BuilderSans,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left
     })
     local btn=make("TextButton",row,{
-        Size=UDim2.fromOffset(50,25),AnchorPoint=Vector2.new(1,.5),
-        Position=UDim2.fromScale(1,.5),Text="",AutoButtonColor=false
+        Size=UDim2.fromOffset(58,24),AnchorPoint=Vector2.new(1,.5),
+        Position=UDim2.new(1,-7,.5,0),Text="",AutoButtonColor=false,BorderSizePixel=0,
+        TextSize=12,Font=Enum.Font.BuilderSansMedium
     })
-    corner(btn,13)
-    local knob=make("Frame",btn,{
-        Size=UDim2.fromOffset(19,19),
-        BackgroundColor3=Color3.new(1,1,1),
-        BorderSizePixel=0
-    })
-    corner(knob,10)
+    corner(btn,5)
     local function draw()
         local on=S[key]
-        btn.BackgroundColor3=if on then blue else Color3.fromRGB(85,85,85)
-        knob.Position=if on then UDim2.fromOffset(28,3) else UDim2.fromOffset(3,3)
+        btn.Text=if on then "ON" else "OFF"
+        btn.BackgroundColor3=if on then blue else PresetUI.theme.border
+        btn.TextColor3=if on then dark else sub
     end
     redraw[#redraw+1]=draw
     track(btn.Activated:Connect(function()
         S[key]=not S[key]
         if key=="enabled" then
-            if S.enabled then
-                S.quality="Custom"
-                fullApply()
-            else
-                S.quality="Off"
-                restoreAll()
-            end
-        else changed(kind)end
+            if S.enabled then S.quality="Custom";fullApply()
+            else S.quality="Off";restoreAll() end
+        else changed(kind) end
         syncControls()
     end))
     draw()
 end
 local function slider(holder,label,key,minValue,maxValue,kind)
+    PresetUI.index(holder,label)
     local row=make("Frame",holder,{Size=UDim2.new(1,0,0,57),BackgroundTransparency=1})
     make("TextLabel",row,{
-        Size=UDim2.new(1,-94,0,19),Text=label,
+        Size=UDim2.new(1,-94,0,22),Text=label,TextTruncate=Enum.TextTruncate.AtEnd,
         BackgroundTransparency=1,TextColor3=fg,
-        Font=Enum.Font.Gotham,TextSize=13,
+        Font=Enum.Font.BuilderSans,TextSize=13,
         TextXAlignment=Enum.TextXAlignment.Left
     })
     local numeric=make("TextBox",row,{
         Size=UDim2.fromOffset(76,25),AnchorPoint=Vector2.new(1,0),
         Position=UDim2.fromScale(1,0),Text="",ClearTextOnFocus=false,
-        BackgroundColor3=Color3.fromRGB(27,27,29),BackgroundTransparency=.05,
-        TextColor3=fg,Font=Enum.Font.GothamMedium,TextSize=12,
+        BackgroundColor3=PresetUI.theme.button,BackgroundTransparency=0,BorderSizePixel=0,
+        TextColor3=fg,Font=Enum.Font.BuilderSansMedium,TextSize=12,
         TextXAlignment=Enum.TextXAlignment.Center
     })
     corner(numeric,5)
-    make("UIStroke",numeric,{Thickness=1,Color=Color3.fromRGB(85,85,90),Transparency=.4})
+    make("UIStroke",numeric,{Thickness=1,Color=PresetUI.theme.border,Transparency=0})
     local trackFrame=make("Frame",row,{
         Position=UDim2.fromOffset(7,33),Size=UDim2.new(1,-14,0,7),
-        BackgroundColor3=Color3.fromRGB(78,81,89),BorderSizePixel=0
+        BackgroundColor3=PresetUI.theme.border,BorderSizePixel=0
     })
     corner(trackFrame,4)
     local fill=make("Frame",trackFrame,{
@@ -2846,6 +2911,7 @@ local function slider(holder,label,key,minValue,maxValue,kind)
 end
 
 local function optionGrid(holder,values,field,callback,columns)
+    for _,label in ipairs(values) do PresetUI.index(holder,label) end
     local rows=math.ceil(#values/columns)
     local frame=make("Frame",holder,{
         Size=UDim2.new(1,0,0,rows*40),
@@ -2861,14 +2927,15 @@ local function optionGrid(holder,values,field,callback,columns)
             Size=UDim2.new(1/columns,-7,0,34),
             BackgroundColor3=muted,
             Text=label,TextColor3=fg,
-            Font=Enum.Font.GothamMedium,TextSize=12,
+            Font=Enum.Font.BuilderSansMedium,TextSize=12,
             LayoutOrder=index,AutoButtonColor=false
         })
         corner(btn,6)
         local function draw()
             local on=S[field]==label
-            btn.BackgroundColor3=if on then blue else muted
-            btn.BackgroundTransparency=if on then 0 else .28
+            btn.BackgroundColor3=if on then blue else PresetUI.theme.button
+            btn.TextColor3=if on then dark else fg
+            btn.BackgroundTransparency=0
         end
         redraw[#redraw+1]=draw
         track(btn.Activated:Connect(function()
@@ -2884,7 +2951,7 @@ if Suite.V4.allowed() then
     PresetUI.v4=section(pages.looks,"CINEMATIC REFERENCE V4")
     rowButton(PresetUI.v4,"Apply Reference V4",function() applyQuality(Suite.V4.name);syncControls() end)
     make("TextLabel",PresetUI.v4,{Size=UDim2.new(1,0,0,44),BackgroundTransparency=1,TextWrapped=true,
-        Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,TextXAlignment=Enum.TextXAlignment.Left,
+        Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub,TextXAlignment=Enum.TextXAlignment.Left,
         Text="Apply the V4 profile first. Material-preserving gloss, estimated exposure and restrained bloom."})
     toggle(PresetUI.v4,"V4 Dynamic Exposure","v4ExposureEnabled","lighting")
     slider(PresetUI.v4,"V4 Exposure Adaptation","v4ExposureStrength",0,1,"lighting")
@@ -2900,7 +2967,7 @@ rowButton(PresetUI.cinematic,"Reset cinematic look",function()
     S.cinematicStrength=1;applyMode("Auto");syncControls()
 end)
 make("TextLabel",PresetUI.cinematic,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,TextWrapped=true,
-    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Gotham,
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.BuilderSans,
     TextSize=11,TextColor3=sub,Text="Native scene looks; portrait direction, bounce, practical & volumetric are approximations. Strength 0 returns Auto grading."})
 PresetUI.quick=section(pages.looks,"QUICK CONTROLS")
 toggle(PresetUI.quick,"Visual Suite","enabled","system")
@@ -2912,9 +2979,10 @@ rowButton(PresetUI.quick,"Cinematic Balanced FX",function()
     S.adaptivePerformance=true;S.performanceScaleOptics=true
     changed("gi");changed("optics");status="Balanced FX applied";syncControls()
 end)
-rowButton(PresetUI.quick,"Open GI / Cinematic FX",function() S.advancedUI=true;showTab("lighting");syncControls() end)
-rowButton(PresetUI.quick,"Open Smart Correction",function() S.advancedUI=true;showTab("lighting");syncControls() end)
-rowButton(PresetUI.quick,"Open Weather / Sun & Moon",function() S.advancedUI=true;showTab("fog");syncControls() end)
+rowButton(PresetUI.quick,"Open Global Illumination",function() S.advancedUI=true;PresetUI.search.Text="";showTab("gi");syncControls() end)
+rowButton(PresetUI.quick,"Open Camera & Optics",function() S.advancedUI=true;PresetUI.search.Text="";showTab("optics");syncControls() end)
+rowButton(PresetUI.quick,"Open Smart Correction",function() S.advancedUI=true;PresetUI.search.Text="";showTab("color");syncControls() end)
+rowButton(PresetUI.quick,"Open Weather / Sun & Moon",function() S.advancedUI=true;PresetUI.search.Text="";showTab("fog");syncControls() end)
 toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
 toggle(PresetUI.quick,"Wet Reflections","varnishEnabled","wet")
 toggle(PresetUI.quick,"Atmosphere","fogEnabled","fog")
@@ -2941,7 +3009,7 @@ end)
 rowButton(a,"Strong Gloss 0.5",function()
     S.charReflectance=.5
     changed("char");status="Gloss 0.5";syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 rowButton(a,"Terapkan ke seluruh karakter",function()
     scanCharacters();status="Karakter diperbarui";syncControls()
 end)
@@ -2999,9 +3067,9 @@ rowButton(b,"Terapkan Wet Map",function()
 end)
 rowButton(b,"Bersihkan lapisan basah",function()
     clearLayers();status="Lapisan dibersihkan";syncControls()
-end,Color3.fromRGB(120,65,79))
+end,PresetUI.theme.danger)
 
-PresetUI.gi=section(pages.lighting,"ADAPTIVE INDIRECT LIGHT / GI SIMULATION")
+PresetUI.gi=section(pages.gi,"ADAPTIVE INDIRECT LIGHT / GI SIMULATION")
 toggle(PresetUI.gi,"Indirect Color / GI","giEnabled","gi")
 optionGrid(PresetUI.gi,Suite.GIOrder,"giMode",function(name) S.giMode=name;S.giEnabled=true;changed("gi") end,2)
 slider(PresetUI.gi,"Indirect Strength","giStrength",0,1,"gi")
@@ -3014,7 +3082,7 @@ rowButton(PresetUI.gi,"Reset GI",function()
     changed("gi");status="GI reset";syncControls()
 end)
 PresetUI.giStatus=make("TextLabel",PresetUI.gi,{Size=UDim2.new(1,0,0,52),BackgroundTransparency=1,TextWrapped=true,
-    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub})
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub})
 function Suite.GI.draw()
     if not PresetUI.giStatus or not PresetUI.giStatus.Parent then return end
     local mode=if Suite.GI.localAuthorized() then "Owner-local lights available" else "Color-only (no added world lights)"
@@ -3023,7 +3091,7 @@ function Suite.GI.draw()
     PresetUI.giStatus.Text=mode..counts.."\nColor grading must be active for color bounce. Simulated GI."
 end
 redraw[#redraw+1]=Suite.GI.draw
-PresetUI.fx=section(pages.lighting,"CINEMATIC OPTICAL EFFECTS")
+PresetUI.fx=section(pages.optics,"CINEMATIC OPTICAL EFFECTS")
 toggle(PresetUI.fx,"Sun Lens Flare","lensFlareEnabled","optics")
 slider(PresetUI.fx,"Flare Strength","lensFlareStrength",0,1,"optics")
 slider(PresetUI.fx,"Flare Size","lensFlareSize",.25,1.5,"optics")
@@ -3040,9 +3108,9 @@ rowButton(PresetUI.fx,"Reset Optics",function()
     changed("optics");status="Optics reset";syncControls()
 end)
 make("TextLabel",PresetUI.fx,{Size=UDim2.new(1,0,0,42),BackgroundTransparency=1,TextWrapped=true,
-    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,
+    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub,
     Text="Procedural glare and camera-speed Gaussian blur; no motion-vector access. Optics scale down with performance tier."})
-PresetUI.smart=section(pages.lighting,"SMART COLOR CORRECTION")
+PresetUI.smart=section(pages.color,"SMART COLOR CORRECTION")
 toggle(PresetUI.smart,"Smart Correction (scene-aware)","smartCorrectionEnabled","color")
 optionGrid(PresetUI.smart,Suite.SmartLookOrder,"smartLook",function(name)
     S.smartLook=name;S.smartCorrectionEnabled=true;changed("color")
@@ -3057,7 +3125,7 @@ rowButton(PresetUI.smart,"Reset Smart Correction",function()
 end)
 make("TextLabel",PresetUI.smart,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,TextWrapped=true,
     TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
-    Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,
+    Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub,
     Text="Scene-aware metadata correction, not AI inference or actual image upscaling. Respects existing map color effects by default."})
 local c=section(pages.lighting,"LIGHTING / POST-PROCESSING")
 toggle(c,"Aktifkan pencahayaan","lightingEnabled","lighting")
@@ -3078,7 +3146,7 @@ rowButton(c,"Soft Cinematic Shadows",function()
     S.ccBrightness=0
     changed("lighting")
     status="Soft cinematic grading";syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 slider(c,"Highlight Protection","highlightProtection",0,1,"lighting")
 slider(c,"Highlight Softness","highlightSoftness",0,1,"lighting")
 slider(c,"Environment Specular","envSpecular",0,1,"lighting")
@@ -3092,7 +3160,7 @@ rowButton(c,"Terapkan pencahayaan",function()
     applyLighting();status="Pencahayaan diperbarui";syncControls()
 end)
 
-local colorSection=section(pages.lighting,"INTELLIGENT COLOR CORRECTION")
+local colorSection=section(pages.color,"INTELLIGENT COLOR CORRECTION")
 toggle(colorSection,"Suite Color Correction","colorCorrectionEnabled","color")
 toggle(colorSection,"Respect Map Color Effects","respectSceneColor","color")
 toggle(colorSection,"Adaptive Color Grading","adaptiveGrade","color")
@@ -3118,9 +3186,30 @@ rowButton(colorSection,"Reset Color Grading",function()
     S.colorSmoothness=.60;S.ccBrightness=0;S.contrast=.10;S.saturation=.055
     changed("color")
     status="Color grading kembali ke default";syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 
-local focusSection=section(pages.lighting,"CINEMATIC CAMERA ENGINE")
+if Suite.V4.allowed() then
+    PresetUI.freecamSection=section(pages.optics,"CINEMATIC FREECAM • SHIFT + P")
+    rowButton(PresetUI.freecamSection,"Toggle Freecam (Shift + P)",function() Suite.Freecam.toggle() end)
+    slider(PresetUI.freecamSection,"Camera Travel Speed","freecamSpeed",4,64,"freecam")
+    slider(PresetUI.freecamSection,"Movement Smoothness","freecamSmoothness",0,1,"freecam")
+    slider(PresetUI.freecamSection,"Camera FOV","freecamFov",20,100,"freecam")
+    slider(PresetUI.freecamSection,"Mouse Sensitivity","freecamSensitivity",.1,1,"freecam")
+    rowButton(PresetUI.freecamSection,"Wide Cinematic Shot",function()
+        S.freecamSpeed=22;S.freecamFov=72;S.freecamSmoothness=.78;CameraEngine.setProfile("Photography");syncControls()
+    end)
+    rowButton(PresetUI.freecamSection,"Portrait / Slow Tracking",function()
+        S.freecamSpeed=9;S.freecamFov=40;S.freecamSmoothness=.82;CameraEngine.setProfile("Portrait");syncControls()
+    end)
+    rowButton(PresetUI.freecamSection,"Neutral Camera Settings",function()
+        S.freecamSpeed=24;S.freecamFov=60;S.freecamSmoothness=.68;S.freecamSensitivity=.55
+        CameraEngine.setProfile(nil);syncControls()
+    end)
+    make("TextLabel",PresetUI.freecamSection,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,
+        TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
+        Text="WASD move • Q/E down/up • Shift slow • mouse look • wheel zoom. Personally owned experiences only; respects solid walls."})
+end
+local focusSection=section(pages.optics,"CINEMATIC CAMERA ENGINE")
 toggle(focusSection,"Depth of Field (DOF)","dofEnabled","camera")
 toggle(focusSection,"Auto Focus","cameraAutoFocus","camera")
 toggle(focusSection,"Adaptive Depth of Field","cameraAdaptiveDOF","camera")
@@ -3150,7 +3239,7 @@ end)
 rowButton(focusSection,"Exit Photo Mode",function()
     CameraEngine.setProfile(nil)
     status="Mode foto nonaktif";syncControls()
-end,Color3.fromRGB(120,65,79))
+end,PresetUI.theme.danger)
 rowButton(focusSection,"Reset DOF",function()
     S.dofEnabled=false;S.cameraAutoFocus=true;S.cameraAdaptiveDOF=true
     S.focusSpeed=.60;S.focusRange=160;S.cameraGuides=true
@@ -3204,7 +3293,7 @@ rowButton(PresetUI.weather,"Reset Cloud / Weather Look",function()
     changed("weather");status="Original clouds restored";syncControls()
 end)
 make("TextLabel",PresetUI.weather,{Size=UDim2.new(1,0,0,40),BackgroundTransparency=1,TextWrapped=true,
-    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,
+    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub,
     Text="Cloud palettes only; rainy/storm/snow looks do not add precipitation, thunder, or wind physics."})
 PresetUI.celestial=section(pages.fog,"CELESTIAL SKY / SUN & MOON")
 toggle(PresetUI.celestial,"Custom Celestial Sky","celestialEnabled","lighting")
@@ -3220,10 +3309,10 @@ toggle(PresetUI.celestial,"Use Default Celestial Textures","celestialBuiltinText
 function PresetUI.celestialTextureField(label,key)
     local row=make("Frame",PresetUI.celestial,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1})
     make("TextLabel",row,{Size=UDim2.new(1,0,0,18),BackgroundTransparency=1,Text=label,
-        TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,TextSize=12,TextColor3=fg})
+        TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=fg})
     local inputBox=make("TextBox",row,{Position=UDim2.fromOffset(0,20),Size=UDim2.new(1,0,0,28),
         BackgroundColor3=muted,Text=S[key],PlaceholderText="Roblox numeric asset ID (optional)",ClearTextOnFocus=false,
-        Font=Enum.Font.Gotham,TextSize=12,TextColor3=fg,PlaceholderColor3=sub})
+        Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=fg,PlaceholderColor3=sub})
     corner(inputBox,5)
     redraw[#redraw+1]=function() if not inputBox:IsFocused() then inputBox.Text=S[key] end end
     track(inputBox.FocusLost:Connect(function()
@@ -3252,7 +3341,7 @@ rowButton(PresetUI.celestial,"Restore Sky / Release Manual Orbit",function()
     changed("lighting");status="Sky restored; scene mode retained";syncControls()
 end)
 PresetUI.orbitLabel=make("TextLabel",PresetUI.celestial,{Size=UDim2.new(1,0,0,56),BackgroundTransparency=1,TextWrapped=true,
-    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub})
+    TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub})
 redraw[#redraw+1]=function()
     local directions=Suite.CelestialSky.readDirections()
     local sun=if directions.SunAltitude then string.format("%.0f°",directions.SunAltitude) else "--"
@@ -3311,7 +3400,7 @@ rowButton(raySection,"Misty / Fog Tebal",function()
     S.sunRaysSpread=.90;S.sunlightGlow=.43
     S.quality="Custom"
     applyLighting();status="Misty Fog aktif";syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 rowButton(raySection,"GOD RAYS • Cinematic Strong",function()
     S.fogEnabled=true;S.sunRaysEnabled=true
     S.sunRaysIntensity=.85;S.sunRaysSpread=.95
@@ -3321,7 +3410,7 @@ rowButton(raySection,"GOD RAYS • Cinematic Strong",function()
     S.fogDistance=.58;S.highlightProtection=.64
     S.quality="Custom"
     applyLighting();status="God Rays Cinematic aktif";syncControls()
-end,Color3.fromRGB(47,91,138))
+end,PresetUI.theme.button)
 rowButton(raySection,"SUNBEAMS • Cahaya Pagi",function()
     S.fogEnabled=true;S.sunRaysEnabled=true
     S.mode="Golden Hour"
@@ -3331,24 +3420,24 @@ rowButton(raySection,"SUNBEAMS • Cahaya Pagi",function()
     S.atmosphereGlare=.22;S.highlightProtection=.67
     S.quality="Custom"
     applyLighting();status="Cahaya pagi aktif";syncControls()
-end,Color3.fromRGB(47,91,138))
+end,PresetUI.theme.button)
 rowButton(raySection,"NONAKTIFKAN LIGHT SHAFTS",function()
     S.sunRaysEnabled=false
     applyLighting();status="Light Shafts nonaktif";syncControls()
-end,Color3.fromRGB(116,65,77))
+end,PresetUI.theme.danger)
 local note=make("TextLabel",pages.fog,{
     Size=UDim2.new(1,-16,0,52),BackgroundTransparency=1,
     TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,
-    Font=Enum.Font.Gotham,TextSize=11,TextColor3=sub,
+    Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub,
     Text="Light Shafts muncul ketika matahari terlihat atau terhalang objek dari arah kamera. Bukan volumetric beam sungguhan. Fog Distance adalah perkiraan visual."
 })
 
 local presetSection=section(pages.presets,"SAVE / LOAD PERSONAL PRESET")
 local presetNameBox=make("TextBox",presetSection,{
-    Size=UDim2.new(1,0,0,37),BackgroundColor3=Color3.fromRGB(38,41,47),
+    Size=UDim2.new(1,0,0,37),BackgroundColor3=PresetUI.theme.button,
     Text=selectedName,PlaceholderText="Nama preset",
     ClearTextOnFocus=false,TextColor3=fg,PlaceholderColor3=sub,
-    TextSize=13,Font=Enum.Font.Gotham,
+    TextSize=13,Font=Enum.Font.BuilderSans,
     TextXAlignment=Enum.TextXAlignment.Left
 })
 corner(presetNameBox,6)
@@ -3357,7 +3446,7 @@ make("UIPadding",presetNameBox,{PaddingLeft=UDim.new(0,12),
 local slotLabel=make("TextLabel",presetSection,{
     Size=UDim2.new(1,0,0,23),BackgroundTransparency=1,
     Text="",TextXAlignment=Enum.TextXAlignment.Left,
-    Font=Enum.Font.Gotham,TextSize=12,TextColor3=sub
+    Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub
 })
 local slotRow=make("Frame",presetSection,{
     Size=UDim2.new(1,0,0,math.ceil(PresetUI.slotCount/3)*37),BackgroundTransparency=1
@@ -3371,14 +3460,15 @@ for i=1,PresetUI.slotCount do
     local slotNumber=i
     local slotButton=make("TextButton",slotRow,{
         Text="Slot "..i,Size=UDim2.new(1/3,-7,0,34),
-        Font=Enum.Font.GothamMedium,TextSize=13,
+        Font=Enum.Font.BuilderSansMedium,TextSize=13,
         TextColor3=fg,BackgroundColor3=muted,
         LayoutOrder=i,AutoButtonColor=false
     })
     corner(slotButton,6)
     local function draw()
         local selected=selectedSlot==slotNumber
-        slotButton.BackgroundColor3=if selected then blue else muted
+        slotButton.BackgroundColor3=if selected then blue else PresetUI.theme.button
+        slotButton.TextColor3=if selected then dark else fg
         slotLabel.Text=if savedSlots[tostring(selectedSlot)]
             then ("Slot "..selectedSlot..": "..savedSlots[tostring(selectedSlot)].name)
             else ("Slot "..selectedSlot..": kosong")
@@ -3406,14 +3496,14 @@ rowButton(presetSection,"Load slot terpilih",function()
     loadSelectedSlot()
     presetNameBox.Text=selectedName
     syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 rowButton(presetSection,"Hapus slot",function()
     savedSlots[tostring(selectedSlot)]=nil
     local persistent=saveContainer()
     status=if persistent then "Slot "..selectedSlot.." dihapus"
         else "Slot sesi "..selectedSlot.." dihapus"
     syncControls()
-end,Color3.fromRGB(125,65,80))
+end,PresetUI.theme.danger)
 rowButton(presetSection,"Rename slot",function()
     local entry=savedSlots[tostring(selectedSlot)]
     if not entry then status="Slot kosong";syncControls();return end
@@ -3425,7 +3515,7 @@ end)
 local saveInfo=make("TextLabel",presetSection,{
     Size=UDim2.new(1,0,0,50),BackgroundTransparency=1,
     TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,
-    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,
+    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,
     TextSize=11,TextColor3=sub,
     Text=if diskSaveAvailable then
         "Penyimpanan: file lokal executor (jika izin file tersedia). Slot terakhir dimuat otomatis pada eksekusi berikutnya."
@@ -3434,7 +3524,7 @@ local saveInfo=make("TextLabel",presetSection,{
 
 PresetUI.transfer=section(pages.presets,"IMPORT / EXPORT JSON")
 PresetUI.json=make("TextBox",PresetUI.transfer,{Size=UDim2.new(1,0,0,110),
-    BackgroundColor3=Color3.fromRGB(20,24,31),Text="",PlaceholderText="Paste konfigurasi JSON di sini",
+    BackgroundColor3=dark,Text="",PlaceholderText="Paste konfigurasi JSON di sini",
     ClearTextOnFocus=false,MultiLine=true,TextWrapped=true,TextSize=11,
     Font=Enum.Font.Code,TextColor3=fg,PlaceholderColor3=sub,
     TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top})
@@ -3492,9 +3582,9 @@ for _,category in ipairs(PresetUI.categories) do
             else changed("lighting") end
         end
         status=label.." kembali ke default";syncControls()
-    end,Color3.fromRGB(60,88,124))
+    end,PresetUI.theme.button)
 end
-local performanceSection=section(pages.system,"ADAPTIVE PERFORMANCE ENGINE")
+local performanceSection=section(pages.performance,"ADAPTIVE PERFORMANCE ENGINE")
 toggle(performanceSection,"Adaptive Performance","adaptivePerformance","performance")
 toggle(performanceSection,"Scale Cinematic Effects","performanceScaleOptics","performance")
 toggle(performanceSection,"Performance Monitor","performanceMonitor","performance")
@@ -3502,7 +3592,7 @@ slider(performanceSection,"Target FPS (match client limit)","targetFPS",30,120,"
 Performance.label=make("TextLabel",performanceSection,{
     Size=UDim2.new(1,0,0,64),BackgroundTransparency=1,
     Text="Collecting frame-time samples...",TextWrapped=true,
-    TextColor3=fg,Font=Enum.Font.Gotham,TextSize=12,
+    TextColor3=fg,Font=Enum.Font.BuilderSans,TextSize=12,
     TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center})
 function Performance.draw()
     if Suite.GI.draw then Suite.GI.draw() end
@@ -3531,8 +3621,9 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.0.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.1.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
+        FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamAuthorized=Suite.V4.allowed(),
         Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" else "Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
         GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
@@ -3768,9 +3859,9 @@ function Suite:RunStudioChecks()
     end
     return results
 end
-PresetUI.diagnostics=section(pages.system,"RUNTIME DIAGNOSTICS")
+PresetUI.diagnostics=section(pages.diagnostics,"RUNTIME DIAGNOSTICS")
 PresetUI.reportBox=make("TextBox",PresetUI.diagnostics,{Size=UDim2.new(1,0,0,120),
-    BackgroundColor3=Color3.fromRGB(20,24,31),Text="Generate a visual report",
+    BackgroundColor3=dark,Text="Generate a visual report",
     ClearTextOnFocus=false,MultiLine=true,TextWrapped=true,TextSize=11,
     Font=Enum.Font.Code,TextColor3=fg,TextXAlignment=Enum.TextXAlignment.Left,
     TextYAlignment=Enum.TextYAlignment.Top})
@@ -3790,6 +3881,10 @@ if RunService:IsStudio() then
     end)
 end
 local d=section(pages.system,"SYSTEM")
+slider(d,"Interface Scale","uiScale",.75,1.2,"ui")
+rowButton(d,"Center Window / Reset UI Scale",function()
+    S.uiScale=1;if PresetUI.resize then PresetUI.resize() end;status="Interface reset";syncControls()
+end)
 toggle(d,"Aktifkan suite","enabled","system")
 toggle(d,"Objek baru otomatis","autoApply","system")
 rowButton(d,"Terapkan semuanya",function()
@@ -3803,7 +3898,7 @@ rowButton(d,"Refresh Map Effects",function()
         status="Map diperbarui dengan pengaturan aktif"
     end
     syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 rowButton(d,"Preset Glossy",function()
     S.quality="Custom"
     S.charReflectance=.52;S.overlayReflectance=.1
@@ -3811,7 +3906,7 @@ rowButton(d,"Preset Glossy",function()
     S.brightness=2.3;S.exposure=.10;S.bloomIntensity=.18
     S.contrast=.17;S.saturation=.13
     fullApply();refreshLayers();status="Preset Glossy aktif";syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 rowButton(d,"Preset Wet Rain",function()
     S.quality="Custom"
     S.charReflectance=.40;S.overlayReflectance=.13
@@ -3819,20 +3914,143 @@ rowButton(d,"Preset Wet Rain",function()
     S.brightness=2.1;S.exposure=.02;S.bloomIntensity=.12
     S.contrast=.14;S.saturation=.09
     fullApply();refreshLayers();status="Preset Wet Rain aktif";syncControls()
-end,Color3.fromRGB(60,88,124))
+end,PresetUI.theme.button)
 rowButton(d,"Restore Original",function()
     restoreAll();syncControls()
-end,Color3.fromRGB(125,65,80))
+end,PresetUI.theme.danger)
 
 local launcher=make("TextButton",gui,{
-    Name="Launcher",Size=UDim2.fromOffset(48,48),
+    Name="Launcher",Size=UDim2.fromOffset(86,34),
     AnchorPoint=Vector2.new(1,.5),Position=UDim2.new(1,-14,.5,0),
-    BackgroundColor3=Color3.fromRGB(36,39,45),Text="V",
-    TextColor3=fg,Font=Enum.Font.GothamBold,TextSize=19,
+    BackgroundColor3=PresetUI.theme.button,Text="XandMe.",
+    TextColor3=fg,Font=Enum.Font.BuilderSansMedium,TextSize=12,
     AutoButtonColor=false
 })
-corner(launcher,24)
-make("UIStroke",launcher,{Thickness=1,Color=Color3.fromRGB(88,97,111),Transparency=.35})
+corner(launcher,6)
+make("UIStroke",launcher,{Thickness=1,Color=PresetUI.theme.border})
+-- Original camera component based on the supplied free-camera behavior.
+-- Authorization is checked before acquiring camera or keyboard ownership.
+-- No game-owned HUD or server state is modified.
+Suite.Freecam={active=false,keys={},service=game:GetService("ContextActionService"),
+    action="XWM_CinematicCameraMovement",binding="XWM_CinematicCameraFrame",velocity=Vector3.zero}
+function Suite.Freecam.stop(reason)
+    local f=Suite.Freecam
+    if not f.active then return end
+    f.active=false
+    pcall(function() RunService:UnbindFromRenderStep(f.binding) end)
+    pcall(function() f.service:UnbindAction(f.action) end)
+    table.clear(f.keys)
+    local saved=f.saved
+    f.saved=nil
+    if saved then
+        local cam=saved.camera
+        -- If another controller replaced the camera, leave the new camera alone.
+        if cam and cam.Parent and Workspace.CurrentCamera==cam and cam.CameraType==Enum.CameraType.Scriptable then
+            safeSet(cam,"FieldOfView",saved.fov);safeSet(cam,"Focus",saved.focus);safeSet(cam,"CFrame",saved.cframe)
+            if saved.subject and saved.subject.Parent then safeSet(cam,"CameraSubject",saved.subject) end
+            safeSet(cam,"CameraType",saved.cameraType)
+        end
+        if UIS.MouseBehavior==Enum.MouseBehavior.LockCenter then safeSet(UIS,"MouseBehavior",saved.mouse) end
+        if UIS.MouseIconEnabled==false then safeSet(UIS,"MouseIconEnabled",saved.icon) end
+        if launcher.Parent then launcher.Visible=saved.launcherVisible end
+    end
+    f.velocity=Vector3.zero;f.params=nil
+    status=reason or "Freecam stopped"
+    if Suite.Alive then syncControls() end
+end
+function Suite.Freecam.input(_,state,input)
+    local f=Suite.Freecam
+    if not f.active then return Enum.ContextActionResult.Pass end
+    local begin=state==Enum.UserInputState.Begin
+    f.keys[input.KeyCode]=if begin then true else nil
+    return Enum.ContextActionResult.Sink
+end
+function Suite.Freecam.step(dt)
+    local f=Suite.Freecam
+    local cam=f.saved and f.saved.camera
+    if not Suite.Alive or not S.enabled or not Suite.V4.allowed() or not cam
+        or Workspace.CurrentCamera~=cam or cam.CameraType~=Enum.CameraType.Scriptable
+        or UIS:GetFocusedTextBox() or S.menuOpen then
+        f.stop("Freecam stopped; camera/input released");return
+    end
+    dt=clamp(dt,0,.05)
+    local look=UIS:GetMouseDelta()
+    local sensitivity=.0015+.0045*S.freecamSensitivity
+    f.goalPitch=clamp(f.goalPitch-look.Y*sensitivity,-math.rad(85),math.rad(85))
+    f.goalYaw-=look.X*sensitivity
+    local tau=.035+.28*S.freecamSmoothness
+    local alpha=1-math.exp(-dt/tau)
+    f.pitch+=(f.goalPitch-f.pitch)*alpha
+    f.yaw+=(f.goalYaw-f.yaw)*alpha
+    local rot=CFrame.fromOrientation(f.pitch,f.yaw,0)
+    local k=f.keys
+    local function held(code) return if k[code] then 1 else 0 end
+    local dir=Vector3.new(held(Enum.KeyCode.D)-held(Enum.KeyCode.A),
+        held(Enum.KeyCode.E)-held(Enum.KeyCode.Q),held(Enum.KeyCode.S)-held(Enum.KeyCode.W))
+    if dir.Magnitude>1 then dir=dir.Unit end
+    local slow=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
+    local speed=S.freecamSpeed*(if slow then .25 else 1)
+    local wanted=rot:VectorToWorldSpace(Vector3.new(dir.X,0,dir.Z))*speed+Vector3.yAxis*dir.Y*speed
+    f.velocity=f.velocity:Lerp(wanted,alpha)
+    local movement=f.velocity*dt
+    if movement.Magnitude>.0001 then
+        -- Stop in front of solid scene geometry; never intentionally fly through walls.
+        local hit=Workspace:Raycast(f.pos,movement.Unit*(movement.Magnitude+.35),f.params)
+        if hit then
+            f.pos+=movement.Unit*math.max(0,hit.Distance-.35)
+            f.velocity=Vector3.zero
+        else f.pos+=movement end
+    end
+    f.fov+=(S.freecamFov-f.fov)*alpha
+    cam.CFrame=CFrame.new(f.pos)*rot
+    cam.Focus=cam.CFrame*CFrame.new(0,0,-16)
+    cam.FieldOfView=clamp(f.fov,20,100)
+end
+function Suite.Freecam.start()
+    local f=Suite.Freecam
+    if f.active then return end
+    if not Suite.V4.allowed() then status="Freecam requires a personally owned experience";syncControls();return end
+    if not Suite.Alive or not S.enabled then status="Enable Visual Suite first";syncControls();return end
+    local cam=Workspace.CurrentCamera
+    if not cam or cam.CameraType==Enum.CameraType.Scriptable then status="Camera unavailable or already controlled";syncControls();return end
+    f.saved={camera=cam,cameraType=cam.CameraType,subject=cam.CameraSubject,cframe=cam.CFrame,
+        focus=cam.Focus,fov=cam.FieldOfView,mouse=UIS.MouseBehavior,icon=UIS.MouseIconEnabled,
+        launcherVisible=launcher.Visible}
+    f.pos=cam.CFrame.Position
+    f.pitch,f.yaw=cam.CFrame:ToOrientation()
+    f.goalPitch=f.pitch;f.goalYaw=f.yaw;f.fov=cam.FieldOfView;f.velocity=Vector3.zero
+    f.params=RaycastParams.new();f.params.FilterType=Enum.RaycastFilterType.Exclude
+    f.params.IgnoreWater=true;f.params.RespectCanCollide=true
+    local excluded={wetRoot}
+    if LocalPlayer.Character then excluded[#excluded+1]=LocalPlayer.Character end
+    f.params.FilterDescendantsInstances=excluded
+    table.clear(f.keys)
+    f.active=true
+    local ok,err=pcall(function()
+        cam.CameraType=Enum.CameraType.Scriptable
+        UIS.MouseBehavior=Enum.MouseBehavior.LockCenter;UIS.MouseIconEnabled=false
+        S.menuOpen=false;main.Visible=false;launcher.Visible=false;PresetUI.toastGroup.Visible=false
+        f.service:BindActionAtPriority(f.action,f.input,false,Enum.ContextActionPriority.High.Value,
+            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Q,Enum.KeyCode.E,Enum.KeyCode.Space)
+        RunService:BindToRenderStep(f.binding,Enum.RenderPriority.Camera.Value+1,function(dt)
+            local success,reason=pcall(f.step,dt)
+            if not success then Suite.LastVisualError=tostring(reason);f.stop("Freecam stopped after camera error") end
+        end)
+    end)
+    if not ok then Suite.LastVisualError=tostring(err);f.stop("Freecam unavailable");return end
+    status="Freecam active • Shift+P to exit";syncControls()
+end
+function Suite.Freecam.toggle()
+    if Suite.Freecam.active then Suite.Freecam.stop("Freecam stopped") else Suite.Freecam.start() end
+end
+track(UIS.InputChanged:Connect(function(input)
+    if Suite.Freecam.active and input.UserInputType==Enum.UserInputType.MouseWheel then
+        S.freecamFov=clamp(S.freecamFov-input.Position.Z*3,20,100)
+    end
+end))
+track(LocalPlayer.CharacterAdded:Connect(function()
+    Suite.Freecam.stop("Freecam ended on respawn")
+end))
 local launcherDrag=nil
 local panelDrag=nil
 local function positionClamped(obj,target)
@@ -3900,6 +4118,7 @@ track(UIS.InputEnded:Connect(function(input)
     end
 end))
 track(UIS.WindowFocusReleased:Connect(function()
+    if Suite.Freecam.active then Suite.Freecam.stop("Freecam ended when window lost focus") end
     if activeSlider then
         local drag=activeSlider;activeSlider=nil
         if drag.page then drag.page.ScrollingEnabled=true end
@@ -3908,9 +4127,14 @@ track(UIS.WindowFocusReleased:Connect(function()
     launcherDrag=nil;panelDrag=nil
 end))
 track(UIS.InputBegan:Connect(function(input,processed)
-    if not processed and input.KeyCode==Enum.KeyCode.F3 then
-        S.menuOpen=not S.menuOpen
-        main.Visible=S.menuOpen
+    if processed or UIS:GetFocusedTextBox() then return end
+    if input.KeyCode==Enum.KeyCode.P and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
+        if Suite.V4.allowed() then Suite.Freecam.toggle() end
+        return
+    end
+    if input.KeyCode==Enum.KeyCode.RightAlt or input.KeyCode==Enum.KeyCode.F3 then
+        if Suite.Freecam.active then Suite.Freecam.stop("Freecam stopped to open menu") end
+        S.menuOpen=not S.menuOpen;main.Visible=S.menuOpen
     end
 end))
 track(launcher.Activated:Connect(function()
@@ -3925,36 +4149,39 @@ local function resize()
     if not camera then return end
     local vp=camera.ViewportSize
     local compact=vp.X<640
-    local factor=if compact then .88 else 1
-    local width=math.max(1,math.min(860,(vp.X-20)/factor))
-    local height=math.max(1,math.min(600,(vp.Y-55)/factor))
-    scale.Scale=factor
-    main.Size=UDim2.fromOffset(width,height)
+    local factor=if compact then math.min(.86,S.uiScale) else S.uiScale
+    local width=math.max(1,math.min(810,(vp.X-20)/factor))
+    local height=math.max(1,math.min(570,(vp.Y-45)/factor))
+    scale.Scale=factor;main.Size=UDim2.fromOffset(width,height);PresetUI.lastScale=S.uiScale
+    PresetUI.compact=compact
     if compact then
-        sidebar.Size=UDim2.new(1,0,0,148)
-        brand.Position=UDim2.fromOffset(12,5)
-        versionLabel.Visible=false
-        nav.Position=UDim2.fromOffset(10,37)
-        nav.Size=UDim2.new(1,-20,0,105)
-        navLayout.CellSize=UDim2.new(1/3,-4,0,31)
-        navLayout.CellPadding=UDim2.fromOffset(6,4)
-        content.Position=UDim2.fromOffset(0,148)
-        content.Size=UDim2.new(1,0,1,-148)
+        sidebar.Position=UDim2.fromOffset(0,63);sidebar.Size=UDim2.new(1,0,0,88)
+        nav.Position=UDim2.fromOffset(8,44);nav.Size=UDim2.new(1,-16,0,36)
+        navLayout.FillDirection=Enum.FillDirection.Horizontal
+        nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
+        for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
+        content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.1"
+        closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
+        PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
+        PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
     else
-        sidebar.Size=UDim2.new(0,190,1,0)
-        brand.Position=UDim2.fromOffset(14,14)
-        versionLabel.Visible=true
-        nav.Position=UDim2.fromOffset(12,80)
-        nav.Size=UDim2.new(1,-24,1,-90)
-        navLayout.CellSize=UDim2.new(1,0,0,math.clamp((height-125)/7,24,42))
-        navLayout.CellPadding=UDim2.fromOffset(6,5)
-        content.Position=UDim2.fromOffset(190,0)
-        content.Size=UDim2.new(1,-190,1,0)
+        sidebar.Position=UDim2.fromOffset(0,63);sidebar.Size=UDim2.new(0,190,1,-63)
+        nav.Position=UDim2.fromOffset(8,46);nav.Size=UDim2.new(1,-16,1,-54)
+        navLayout.FillDirection=Enum.FillDirection.Vertical
+        nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
+        for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
+        content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.1.0"
+        closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
+        PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
+        PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
     end
-    -- Center the window on orientation/viewport changes so it remains reachable.
-    main.AnchorPoint=Vector2.new(.5,.5)
-    main.Position=UDim2.fromScale(.5,.5)
+    nav.CanvasSize=UDim2.new();nav.CanvasPosition=Vector2.zero
+    PresetUI.filter()
+    main.AnchorPoint=Vector2.new(.5,.5);main.Position=UDim2.fromScale(.5,.5)
 end
+PresetUI.resize=resize
 local cameraConn=nil
 local function watchCamera()
     if cameraConn then cameraConn:Disconnect();cameraConn=nil end
@@ -4189,6 +4416,7 @@ end
 function Suite:Destroy()
     if not self.Alive then return end
     self.Alive=false
+    if Suite.Freecam then Suite.Freecam.stop("Suite closed") end
     S.enabled=false;S.menuOpen=false
     scanRequested=false
     table.clear(pendingMapParts)
@@ -4200,6 +4428,7 @@ function Suite:Destroy()
     clearLayers()
     restoreParts()
     restoreLighting()
+    if PresetUI.toastTween then PresetUI.toastTween:Cancel() end
     if gui then gui:Destroy()end
     if wetRoot then wetRoot:Destroy()end
     if rawget(_G,"XandMeWetVisualSuite")==self then _G.XandMeWetVisualSuite=nil end
@@ -4208,4 +4437,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.0.0] Adaptive Cinematic Reference ready.")
+print("[XandMe Wet Visual Suite v4.1.0] Monochrome UI ready. RightAlt / F3.")
