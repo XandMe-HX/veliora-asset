@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.4.1 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.5.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -662,6 +662,7 @@ function Performance.sample(dt)
     -- Render callback only records numeric counters, never changes instances.
     if not Suite.Alive or not S.enabled or dt<=0 or dt~=dt then return end
     dt=math.min(dt,1)
+    if Suite.Recommend and Suite.Recommend.job then Suite.Recommend.frame(dt) end
     local c=Suite.Creator
     c.sampleIndex=c.sampleIndex%240+1
     c.samples[c.sampleIndex]=dt*1000
@@ -2672,7 +2673,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.4.1",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.5.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3193,6 +3194,7 @@ rowButton(PresetUI.quick,"Cinematic Balanced FX",function()
 end)
 rowButton(PresetUI.quick,"Open Global Illumination",function() S.advancedUI=true;PresetUI.search.Text="";showTab("gi");syncControls() end)
 rowButton(PresetUI.quick,"Open Camera & Optics",function() S.advancedUI=true;PresetUI.search.Text="";showTab("optics");syncControls() end)
+rowButton(PresetUI.quick,"Open Smart Recommend",function() S.advancedUI=true;PresetUI.search.Text="";showTab("performance");syncControls() end)
 rowButton(PresetUI.quick,"Open Smart Correction",function() S.advancedUI=true;PresetUI.search.Text="";showTab("color");syncControls() end)
 rowButton(PresetUI.quick,"Open Weather / Sun & Moon",function() S.advancedUI=true;PresetUI.search.Text="";showTab("fog");syncControls() end)
 toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
@@ -3796,6 +3798,153 @@ for _,category in ipairs(PresetUI.categories) do
         status=label.." kembali ke default";syncControls()
     end,PresetUI.theme.button)
 end
+-- One-shot local recommendations. Keep the adaptive tier controller independent.
+do
+    local rec={message="Measure the current view for 6 seconds. Keep the camera steady. No upload."}
+    Suite.Recommend=rec
+    local function plan(job)
+        local frames=job.ms
+        if #frames<60 or job.seconds<5 or job.readings<6 then return nil,"Insufficient samples. Retry in a stable view." end
+        table.sort(frames)
+        local fps=#frames/job.seconds
+        local p95=frames[math.ceil(#frames*.95)]
+        local ratio=p95*job.target/1000
+        local low=fps<job.target*.85 or ratio>1.45 or job.tier>=2
+        local high=not low and fps>=job.target*1.15 and ratio<=.92 and job.tier==0
+        local profile=low and "Performance" or high and "Cinematic" or "Balanced"
+        local roof=job.roof/job.readings
+        local sun=job.sun/job.readings
+        local light=sun*(1-roof)
+        local shade=1-light
+        local scene=roof>.65 and "Indoor" or roof<.25 and "Outdoor" or "Mixed"
+        local patch={
+            quality="Custom",adaptivePerformance=true,performanceScaleOptics=true,
+            adaptiveGrade=true,adaptiveStrength=.58+.18*shade,dynamicLighting=true,
+            lightingAdaptStrength=.52+.16*roof,indoorLift=.32+.28*roof,
+            shadowLift=.39+.19*shade,highlightProtection=.56+.28*light,
+            smartCorrectionEnabled=true,colorCorrectionEnabled=true,respectSceneColor=true,
+            smartStrength=.48+.16*shade,smartPreserve=.82,autoWhiteBalance=true,
+            gradeHighlight=.54+.25*light,gradeShadow=.42+.26*shade,
+            exposure=.045*shade-.095*light,bloomIntensity=(low and .055 or high and .14 or .10)*(1-.25*light),
+            bloomSize=low and 14 or high and 28 or 21,bloomThreshold=1.12+.18*light,
+            sunRaysIntensity=(low and .08 or high and .32 or .20)*light,
+            reflectionBalance=low and .45 or high and .78 or .62,
+            wetStrength=.64+.2*shade,specularBalance=.38+.19*shade,
+            adaptiveAtmosphere=true,atmosphereAdaptStrength=.42+.18*light
+        }
+        if low then
+            patch.motionBlurEnabled=false;patch.lensFlareEnabled=false
+            patch.giEnabled=false;patch.dofEnabled=false
+        end
+        return patch,{Profile=profile,Scene=scene,FPS=fps,P95Ms=p95,TargetFPS=job.target,
+            Frames=#frames,RoofCoverage=roof,Daylight=sun,Seconds=job.seconds}
+    end
+    function rec.frame(dt)
+        local j=rec.job
+        if not j then return end
+        if #j.ms>=8192 then j.overflow=true;return end
+        j.ms[#j.ms+1]=dt*1000
+        j.seconds=j.seconds+dt
+    end
+    local function ready()
+        return Suite.Alive and S.enabled and S.lightingEnabled and not S.exposureLock
+            and not Suite.Creator.clean and not Suite.Creator.playing and not Suite.Creator.before
+            and Workspace.CurrentCamera~=nil
+    end
+    local function finish(msg)
+        rec.job=nil;rec.message=msg;status=msg
+        if Suite.Alive then syncControls() end
+    end
+    function rec.cancel()
+        if rec.job then finish("Analysis canceled. Settings unchanged.") end
+    end
+    local function install(patch)
+        local previous={}
+        for key,value in pairs(patch) do
+            assert(S[key]~=nil and type(S[key])==type(value),key)
+            previous[key]=S[key]
+        end
+        local function write(values)
+            for key,value in pairs(values) do S[key]=value end
+            applyLighting()
+            if S.charEnabled then refreshKnownCharacters() end
+            if S.varnishEnabled and S.wetFilmEnabled then refreshLayers() end
+        end
+        local ok,err=pcall(write,patch)
+        if not ok then
+            local restored=pcall(write,previous)
+            Suite.LastVisualError=tostring(err)
+            return nil,restored and "Apply failed. Settings restored." or "Refresh failed. Check Diagnostics."
+        end
+        return previous
+    end
+    local function run(j)
+        for n=1,12 do
+            task.wait(.5)
+            if rec.job~=j or not Suite.Alive then return end
+            if not ready() or j.camera~=Workspace.CurrentCamera or j.target~=S.targetFPS or j.overflow then
+                finish("Analysis stopped. Check camera, exposure lock and target FPS.");return
+            end
+            local roof=sampleRoofCoverage()
+            if roof then
+                local sunlight=clamp(Lighting:GetSunDirection().Y*2,0,1)
+                j.readings=j.readings+1;j.roof=j.roof+roof;j.sun=j.sun+sunlight
+            end
+            j.tier=math.max(j.tier,Performance.level())
+            rec.message=string.format("Analyzing • %.1f / 6 s • %d frames",n*.5,#j.ms)
+            rec.label.Text=rec.message
+        end
+        rec.job=nil
+        local patch,report=plan(j)
+        if not patch then finish(report);return end
+        for key in pairs(patch) do
+            if S[key]~=j.initial[key] then finish("Settings changed. Analyze again.");return end
+        end
+        if S.mode~=j.initial.mode then finish("Lighting mode changed. Analyze again.");return end
+        local previous,err=install(patch)
+        if not previous then finish(err);return end
+        rec.undo={before=previous,after=patch}
+        rec.report=report
+        finish(string.format("%s • %s • %.0f / %d FPS • P95 %.1f ms\nRoof %.0f%% • Daylight %.0f%% • %d frames",
+            report.Profile,report.Scene,report.FPS,j.target,report.P95Ms,report.RoofCoverage*100,report.Daylight*100,report.Frames))
+    end
+    local panel=section(pages.performance,"SMART RECOMMEND • LOCAL")
+    rec.label=make("TextLabel",panel,{Size=UDim2.new(1,0,0,62),BackgroundTransparency=1,
+        Text=rec.message,TextWrapped=true,TextColor3=fg,Font=Enum.Font.BuilderSans,TextSize=13})
+    local button=rowButton(panel,"Analyze & Apply • 6 s",function()
+        if rec.job then rec.cancel();return end
+        if not ready() then finish("Enable Suite and lighting. Exit capture, path and exposure lock.");return end
+        local j={camera=Workspace.CurrentCamera,target=S.targetFPS,initial=table.clone(S),tier=Performance.level(),
+            readings=0,roof=0,sun=0,ms={},seconds=0}
+        rec.job=j;rec.message="Analyzing current scene…";syncControls()
+        task.spawn(function()
+            local ok,err=pcall(run,j)
+            if not ok and Suite.Alive and (not rec.job or rec.job==j) then
+                Suite.LastVisualError=tostring(err);finish("Analysis error. Check Diagnostics.")
+            end
+        end)
+    end)
+    rowButton(panel,"Undo last recommendation",function()
+        if rec.job then rec.cancel();return end
+        if not rec.undo then finish("No recommendation to undo.");return end
+        if not ready() then finish("Exit capture, path and exposure lock. Enable lighting.");return end
+        local patch={}
+        local edited=false
+        for key,value in pairs(rec.undo.after) do
+            if S[key]==value then patch[key]=rec.undo.before[key] else edited=true end
+        end
+        if edited then patch.quality=nil end
+        if next(patch)==nil then finish("No unchanged settings to restore.");return end
+        local previous,err=install(patch)
+        if not previous then finish(err);return end
+        rec.undo=nil;rec.report=nil;finish("Recommendation undone. Manual changes kept.")
+    end)
+    redraw[#redraw+1]=function()
+        button.Text=rec.job and "Cancel analysis" or "Analyze & Apply • 6 s"
+        rec.label.Text=rec.message
+    end
+    track(UIS.WindowFocusReleased:Connect(rec.cancel))
+end
 local performanceSection=section(pages.performance,"ADAPTIVE PERFORMANCE ENGINE")
 toggle(performanceSection,"Adaptive Performance","adaptivePerformance","performance")
 toggle(performanceSection,"Scale Cinematic Effects","performanceScaleOptics","performance")
@@ -3837,7 +3986,8 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.4.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.5.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+        Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
@@ -4753,7 +4903,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.4"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.5"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -4764,7 +4914,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.4.1"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.5.0"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -5035,4 +5185,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.4.1] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.5.0] Menu key: "..S.menuKey)
