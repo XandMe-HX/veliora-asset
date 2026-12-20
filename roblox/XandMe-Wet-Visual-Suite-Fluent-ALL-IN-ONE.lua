@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.5.0 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.6.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -58,7 +58,7 @@ local S={
     dynamicLighting=true,lightingAdaptStrength=.70,indoorLift=.45,lightingAdaptSpeed=.55,
     cinematicV4=false,v4ExposureEnabled=true,v4ExposureStrength=.65,v4WetResponse=.75,
     v4GlossBody=.55,v4GlossAccessory=.85,v4GlossHair=.30,v4BloomResponse=.70,
-    charEnabled=true,charReflectance=.30,shinyAccessories=true,shinyHead=false,
+    directorInterval=.5,directorGloss=0,charEnabled=true,charReflectance=.30,shinyAccessories=true,shinyHead=false,
     shinyHair=false,shinyHeadAccessories=false,cinematicStrength=1,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
     applyToNamedObjects=true,overlayReflectance=.01,
@@ -349,7 +349,7 @@ local SAVE_FIELDS={
     "dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed",
     "cinematicV4","v4ExposureEnabled","v4ExposureStrength","v4WetResponse",
     "v4GlossBody","v4GlossAccessory","v4GlossHair","v4BloomResponse",
-    "enabled","autoApply","charEnabled","charReflectance","shinyHead",
+    "enabled","autoApply","charEnabled","charReflectance","directorGloss","directorInterval","shinyHead",
     "shinyHair","shinyHeadAccessories","cinematicStrength",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
@@ -387,7 +387,7 @@ local FIELD_RANGES={
     adaptiveStrength={0,1},lightingAdaptStrength={0,1},indoorLift={0,1},lightingAdaptSpeed={0,1},
     whiteBalanceStrength={0,1},colorTemperature={3500,9500},colorTint={-1,1},
     naturalSaturation={0,1},gradeHighlight={0,1},gradeShadow={0,1},colorSmoothness={0,1},
-    charReflectance={0,1},cinematicStrength={0,1},
+    directorInterval={.5,1},directorGloss={0,.25},charReflectance={0,1},cinematicStrength={0,1},
     overlayReflectance={0,.4},overlayTransparency={.55,.98},
     overlayDarkness={0,.35},overlayExpand={.012,.05},
     maxLayers={100,1200},brightness={.5,4},envSpecular={0,1},
@@ -2088,6 +2088,17 @@ function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled,hairE
         partOriginals[part]=true
         return true
     end
+    if target=="accessory" and S.directorGloss>0 then
+        restoreManaged(part,"Material")
+        if MaterialEngine.protectedSurface(part,true) then restorePart(part);return false end
+        local class=MaterialEngine.classes[part.Material.Name]
+        local cap=Suite.V4.glossCaps[class] or 0
+        local original=managedBase(part,"Reflectance") or 0
+        local gloss=math.min(cap,S.directorGloss,requested)
+        if gloss<=original or not managedSet(part,"Reflectance",gloss) then restorePart(part);return false end
+        partOriginals[part]=true
+        return true
+    end
     -- Same property writes as makeCharacterShiny; managed for restoration.
     if not managedSet(part,"Material",Enum.Material.SmoothPlastic) then restorePart(part);return false end
     if not managedSet(part,"Reflectance",clamp(requested,0,1)) then restorePart(part);return false end
@@ -2673,7 +2684,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.5.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.6.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3194,7 +3205,7 @@ rowButton(PresetUI.quick,"Cinematic Balanced FX",function()
 end)
 rowButton(PresetUI.quick,"Open Global Illumination",function() S.advancedUI=true;PresetUI.search.Text="";showTab("gi");syncControls() end)
 rowButton(PresetUI.quick,"Open Camera & Optics",function() S.advancedUI=true;PresetUI.search.Text="";showTab("optics");syncControls() end)
-rowButton(PresetUI.quick,"Open Smart Recommend",function() S.advancedUI=true;PresetUI.search.Text="";showTab("performance");syncControls() end)
+rowButton(PresetUI.quick,"Open AI Visual Director",function() S.advancedUI=true;PresetUI.search.Text="";showTab("performance");syncControls() end)
 rowButton(PresetUI.quick,"Open Smart Correction",function() S.advancedUI=true;PresetUI.search.Text="";showTab("color");syncControls() end)
 rowButton(PresetUI.quick,"Open Weather / Sun & Moon",function() S.advancedUI=true;PresetUI.search.Text="";showTab("fog");syncControls() end)
 toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
@@ -3207,6 +3218,7 @@ slider(PresetUI.quick,"Brightness","brightness",.5,4,"lighting")
 local a=section(pages.characters,"ORIGINAL CHARACTER GLOSS")
 toggle(a,"Character Glossy (Player & NPC)","charEnabled","char")
 slider(a,"Gloss Strength / Reflectance","charReflectance",0,1,"char")
+slider(a,"Director accessory cap (0 = legacy)","directorGloss",0,.25,"char")
 toggle(a,"Glossy Accessories","shinyAccessories","char")
 toggle(a,"Glossy Head (skin / mesh)","shinyHead","char")
 toggle(a,"Glossy Hair","shinyHair","char")
@@ -3798,153 +3810,452 @@ for _,category in ipairs(PresetUI.categories) do
         status=label.." kembali ke default";syncControls()
     end,PresetUI.theme.button)
 end
--- One-shot local recommendations. Keep the adaptive tier controller independent.
-do
-    local rec={message="Measure the current view for 6 seconds. Keep the camera steady. No upload."}
-    Suite.Recommend=rec
-    local function plan(job)
-        local frames=job.ms
-        if #frames<60 or job.seconds<5 or job.readings<6 then return nil,"Insufficient samples. Retry in a stable view." end
-        table.sort(frames)
-        local fps=#frames/job.seconds
-        local p95=frames[math.ceil(#frames*.95)]
-        local ratio=p95*job.target/1000
-        local low=fps<job.target*.85 or ratio>1.45 or job.tier>=2
-        local high=not low and fps>=job.target*1.15 and ratio<=.92 and job.tier==0
-        local profile=low and "Performance" or high and "Cinematic" or "Balanced"
-        local roof=job.roof/job.readings
-        local sun=job.sun/job.readings
-        local light=sun*(1-roof)
-        local shade=1-light
-        local scene=roof>.65 and "Indoor" or roof<.25 and "Outdoor" or "Mixed"
-        local patch={
-            quality="Custom",adaptivePerformance=true,performanceScaleOptics=true,
-            adaptiveGrade=true,adaptiveStrength=.58+.18*shade,dynamicLighting=true,
-            lightingAdaptStrength=.52+.16*roof,indoorLift=.32+.28*roof,
-            shadowLift=.39+.19*shade,highlightProtection=.56+.28*light,
-            smartCorrectionEnabled=true,colorCorrectionEnabled=true,respectSceneColor=true,
-            smartStrength=.48+.16*shade,smartPreserve=.82,autoWhiteBalance=true,
-            gradeHighlight=.54+.25*light,gradeShadow=.42+.26*shade,
-            exposure=.045*shade-.095*light,bloomIntensity=(low and .055 or high and .14 or .10)*(1-.25*light),
-            bloomSize=low and 14 or high and 28 or 21,bloomThreshold=1.12+.18*light,
-            sunRaysIntensity=(low and .08 or high and .32 or .20)*light,
-            reflectionBalance=low and .45 or high and .78 or .62,
-            wetStrength=.64+.2*shade,specularBalance=.38+.19*shade,
-            adaptiveAtmosphere=true,atmosphereAdaptStrength=.42+.18*light
-        }
-        if low then
-            patch.motionBlurEnabled=false;patch.lensFlareEnabled=false
-            patch.giEnabled=false;patch.dofEnabled=false
+-- Visual Director. All inputs are local; Vision accepts bounded observations, never commands.
+function Suite.installDirector()
+    local d={message="Select Quick or Deep, then analyze. Hold a steady view.",deep=false,vision=false}
+    Suite.Recommend=d
+    local weights={Lighting=20,Color=15,Shadow=10,Highlights=10,Materials=15,Atmosphere=10,Subject=5,Performance=15}
+    local flags={Clipping=true,Crushed=true,CastWarm=true,CastCool=true,Plastic=true,ExcessBloom=true,
+        IntentionalDark=true,Artificial=true,HighContrast=true,OverSaturated=true,UnderSaturated=true}
+    local function valid(x,a,b) return type(x)=="number" and x>=a and x<=b end
+    local function parse(raw)
+        if #raw>4096 then return end
+        local ok,t=pcall(function() return HttpService:JSONDecode(raw) end)
+        if not ok or type(t)~="table" or t.Version~=1 or type(t.Before)~="table" then return end
+        for k,v in pairs(t) do
+            if k~="Version" then
+                if (k~="Before" and k~="After") or type(v)~="table" or not next(v) then return end
+                for key,x in pairs(v) do
+                    if flags[key] then
+                        if type(x)~="boolean" then return end
+                    elseif not weights[key] or key=="Performance" or not valid(x,0,100) then return end
+                end
+            end
         end
-        return patch,{Profile=profile,Scene=scene,FPS=fps,P95Ms=p95,TargetFPS=job.target,
-            Frames=#frames,RoofCoverage=roof,Daylight=sun,Seconds=job.seconds}
+        return t
     end
-    function rec.frame(dt)
-        local j=rec.job
-        if not j then return end
-        if #j.ms>=8192 then j.overflow=true;return end
-        j.ms[#j.ms+1]=dt*1000
-        j.seconds=j.seconds+dt
+    local function score(stats,image)
+        local sum,total,missing=0,0,{}
+        local values={}
+        for k,w in pairs(weights) do
+            local v=k=="Performance" and stats.Stability or (image and image[k])
+            if v then sum=sum+w*v;total=total+w;values[k]=v else missing[#missing+1]=k end
+        end
+        table.sort(missing)
+        return {Weighted=math.floor(sum/total+.5),Coverage=total,Unavailable=missing,Values=values}
     end
+    local function stats(j)
+        local a=j.frames
+        local n=#a
+        assert(not j.overflow and n>=60 and j.seconds>=j.duration*.80,"Insufficient frames")
+        table.sort(a)
+        local budget=1000/j.target
+        local median=(a[math.floor((n+1)/2)]+a[math.ceil((n+1)/2)])/2
+        local p95,p99=a[math.ceil(n*.95)],a[math.ceil(n*.99)]
+        local slow=0
+        for _,x in ipairs(a) do if x>1.5*budget then slow=slow+1 end end
+        local fps=n/j.seconds
+        local stability=100*clamp(.4*math.min(1,fps/j.target)+.35*math.min(1,budget/p95)
+            +.25*math.min(1,budget/p99)-slow/n,0,1)
+        local r={FPS=fps,TargetFPS=j.target,Frames=n,MedianMs=median,P95Ms=p95,P99Ms=p99,WorstMs=a[n],
+            SlowPercent=100*slow/n,JitterMs=p95-median,Stability=stability,Tier=Performance.level(),Seconds=j.seconds}
+        local ok,mb=pcall(function() return Stats:GetTotalMemoryUsageMb() end)
+        if ok and valid(mb,0,1e9) then r.MemoryMB=mb end
+        return r
+    end
+    local function classify(e,v)
+        if v.HighContrast then return "High Contrast Environment" end
+        if v.Artificial then return "Artificial Lighting" end
+        if not e.Roof then return "Unknown" end
+        if e.Roof>.65 then
+            if e.AmbientLuma<.28 and e.SunY<.2 then return "Dark Indoor" end
+            if e.AmbientLuma>.5 then return "Bright Indoor" end
+            return "Mixed Lighting"
+        end
+        if e.Roof>=.25 then return "Mixed Lighting" end
+        if e.SunY<-.08 then return "Night Outdoor" end
+        if e.SunY<.12 and e.Clock>12 then return "Sunset" end
+        if e.SunY<.25 then return "Golden Hour" end
+        if e.Cloud and e.Cloud>.6 then return "Cloudy Outdoor" end
+        return "Bright Outdoor"
+    end
+    local function observe(j)
+        local s=Lighting:GetSunDirection()
+        local a,b=Lighting.Ambient,Lighting.OutdoorAmbient
+        local atm=Lighting:FindFirstChildOfClass("Atmosphere")
+        local clouds=Terrain:FindFirstChildOfClass("Clouds")
+        local effects={}
+        for _,parent in ipairs({Lighting,j.camera}) do
+            for _,child in ipairs(parent:GetChildren()) do
+                if child:IsA("PostEffect") and child.Enabled then effects[#effects+1]=child.ClassName end
+            end
+        end
+        local e={SunY=s.Y,Sun={s.X,s.Y,s.Z},Clock=Lighting.ClockTime,Brightness=Lighting.Brightness,
+            Exposure=Lighting.ExposureCompensation,Ambient={a.R,a.G,a.B},Outdoor={b.R,b.G,b.B},
+            AmbientLuma=.2126*a.R+.7152*a.G+.0722*a.B,FogEnd=Lighting.FogEnd,
+            Density=atm and atm.Density,Haze=atm and atm.Haze,Cloud=clouds and clouds.Enabled and clouds.Cover or nil,
+            Effects=effects,OverlayCount=layerCount,RoofSamples=j.count,Materials=j.materials,
+            CameraType=j.camera.CameraType.Name,FOV=j.camera.FieldOfView,Mode=S.mode,Preset=S.quality,
+            WetMode=S.wetMode,Gloss=S.charReflectance,ExposureLocked=S.exposureLock}
+        if j.count>=3 then e.Roof=j.roof/j.count end
+        e.Scene=classify(e,j.image)
+        return e
+    end
+    local function intent(text)
+        local t=string.lower(text)
+        local function has(...)
+            for _,word in ipairs({...}) do if string.find(t,word,1,true) then return true end end
+            return false
+        end
+        return {Cool=has("dingin","cool"),Warm=has("hangat","warm"),Soft=has("lembut","soft"),
+            Film=has("cinema","film","sinematik"),Natural=has("natur","alami","realis"),
+            Drama=has("drama","horror"),Record=has("record","rekam","obs","stream"),
+            Fast=has("prioritas fps","performance","performa","low end"),Subject=has("subjek","subject","wajah","face"),
+            Wet=has("basah","wet","hujan","rain") and not has("dry","kering","jangan basah","no wet"),
+            Gloss=has("gloss","aksesoris","accessor") and not has("no gloss","jangan glossy"),
+            Unsupported=has("ray trac","4k","dlss","resolusi","resolution","dpi")}
+    end
+    local function choose(a,o)
+        local pressure=math.max(a.TargetFPS/a.FPS,a.P95Ms*a.TargetFPS/1100,a.P99Ms*a.TargetFPS/1600)
+        if o.Fast or pressure>1.13 or a.SlowPercent>5 or a.Tier>=2 then return 1 end
+        if pressure<.88 and a.Tier==0 and (o.Film or o.Natural) then return 3 end
+        return 2
+    end
+    local function candidate(j,e,i)
+        local v,o,s=j.image,j.intent,j.initial
+        local inside=e.Roof or .5
+        local day=clamp(e.SunY*2,0,1)*(1-inside)
+        local dark=v.IntentionalDark or o.Drama or e.Scene=="Night Outdoor" or s.mode=="Low-key" or s.mode=="Silhouette"
+        local soft=o.Soft and .68 or .42
+        local p={quality="Custom",adaptivePerformance=true,performanceScaleOptics=true,
+            bloomIntensity=({.05,.085,.115})[i]*(v.ExcessBloom and .5 or 1),bloomSize=10+6*i,bloomThreshold=1.18+.13*day,
+            sunRaysIntensity=(.05+.055*i)*day,adaptiveAtmosphere=true,atmosphereAdaptStrength=.44+.12*day,
+            envSpecular=v.Plastic and .52 or .73,envDiffuse=.84,shadowSoftness=soft,
+            highlightProtection=v.Clipping and .9 or .62+.17*day,highlightSoftness=.49,shadowDetail=o.Subject and .62 or .5,
+            shadowLift=dark and math.min(.36,s.shadowLift) or .43+.13*inside,indoorLift=dark and .22 or .42+.11*inside,
+            dynamicLighting=true,lightingAdaptStrength=o.Record and .38 or .56,lightingAdaptSpeed=o.Record and .28 or .5,
+            adaptiveGrade=true,adaptiveStrength=.54,smartCorrectionEnabled=true,smartStrength=.52,smartPreserve=.87,
+            respectSceneColor=true,autoWhiteBalance=true,whiteBalanceStrength=.38,colorSmoothness=.72,
+            contrast=o.Drama and .16 or o.Film and .09 or .065,saturation=v.OverSaturated and -.04 or v.UnderSaturated and .09 or .035,
+            colorTint=0,gradeHighlight=.68+.12*day,gradeShadow=dark and .4 or .55,
+            colorTemperature=(o.Cool and not o.Warm and 7020 or o.Warm and not o.Cool and 5900 or 6500)
+                +(v.CastWarm and 180 or v.CastCool and -180 or 0),
+            exposure=dark and math.min(s.exposure,0) or -.055*day+(v.Crushed and .065 or 0),
+            brightness=clamp(s.brightness*(v.Clipping and .95 or 1),.5,4)}
+        p.directorInterval=i==1 and .85 or i==2 and .65 or .5
+        if v.Clipping then p.exposure=math.max(-.5,p.exposure-.075) end
+        if s.fogEnabled then
+            p.atmosphereDensity=clamp(s.atmosphereDensity,.05,.38)
+            p.atmosphereHaze=math.min(s.atmosphereHaze,1.6);p.atmosphereGlare=math.min(s.atmosphereGlare,.14)
+            p.fogDistance=math.max(.46,s.fogDistance)
+        end
+        if i==1 or o.Record then
+            p.motionBlurEnabled=false;p.lensFlareEnabled=false;p.dofEnabled=false
+        end
+        if i==1 then p.giEnabled=false end
+        if o.Wet and s.wetFilmEnabled and s.varnishEnabled and not s.manualWet then
+            p.wetMode="Adaptive";p.smartMaterials=true;p.applyToWalls=false;p.applyToNamedObjects=false
+            p.wetStrength=v.Plastic and .48 or .76;p.overlayReflectance=.075;p.overlayTransparency=.89
+            p.reflectionBalance=.72;p.specularBalance=.6
+            p.maxLayers=math.min(s.maxLayers,({180,380,650})[i])
+        end
+        if o.Gloss and s.charEnabled and s.shinyAccessories then p.directorGloss=v.Plastic and .06 or .12 end
+        for key in pairs(j.locks) do p[key]=nil end
+        if not s.colorCorrectionEnabled then
+            for k in ("adaptiveGrade adaptiveStrength smartCorrectionEnabled smartStrength smartPreserve respectSceneColor autoWhiteBalance whiteBalanceStrength colorSmoothness contrast saturation colorTint gradeHighlight gradeShadow colorTemperature"):gmatch("%S+") do p[k]=nil end
+        end
+        return p
+    end
+    local labels={"Performance","Balanced","Cinematic"}
     local function ready()
-        return Suite.Alive and S.enabled and S.lightingEnabled and not S.exposureLock
-            and not Suite.Creator.clean and not Suite.Creator.playing and not Suite.Creator.before
-            and Workspace.CurrentCamera~=nil
+        return Suite.Alive and S.enabled and S.lightingEnabled and not S.exposureLock and not Suite.Creator.clean
+            and not Suite.Creator.before and not Suite.Creator.playing and Workspace.CurrentCamera~=nil
+    end
+    local function show(msg)
+        d.message=msg
+        if Suite.Alive then d.label.Text=msg end
+    end
+    local function check(j)
+        if d.job~=j then error('Canceled') end
+        if j.cameraState and (j.cameraState.kind~=j.camera.CameraType or math.abs(j.cameraState.field-j.camera.FieldOfView)>8) then error("Camera lens changed") end
+        if j.pose and ((j.pose.Position-j.camera.CFrame.Position).Magnitude>12 or j.pose.LookVector:Dot(j.camera.CFrame.LookVector)<.8) then error("View changed; analyze again") end
+        assert(d.job==j and ready() and j.camera==Workspace.CurrentCamera,"Camera, capture or exposure lock changed")
+        for k,v in pairs(j.initial) do
+            local expected=j.written[k]
+            if expected==nil then expected=v end
+            if S[k]~=expected then error("Changed: "..k) end
+        end
+    end
+    function d.frame(dt)
+        local j=d.job
+        if not j or not j.collecting then return end
+        if not valid(dt,.000001,1) or #j.frames>=8192 then j.overflow=true;return end
+        j.frames[#j.frames+1]=dt*1000;j.seconds=j.seconds+dt
+    end
+    local function measure(j,stage,scene)
+        j.frames={};j.seconds=0;j.overflow=false;j.collecting=true
+        for n=1,j.duration*2 do
+            task.wait(.5);check(j)
+            if scene then
+                local coverage=sampleRoofCoverage()
+                if valid(coverage,0,1) then j.roof=j.roof+coverage;j.count=j.count+1 end
+                local ray=j.camera:ViewportPointToRay(j.camera.ViewportSize.X*(.2+.3*((n-1)%3)),j.camera.ViewportSize.Y*(.45+.13*(n%4)))
+                local hit=Workspace:Raycast(ray.Origin,ray.Direction*180,j.params)
+                if hit then
+                    local k=hit.Material.Name
+                    j.materials[k]=(j.materials[k] or 0)+1
+                end
+            end
+            show(string.format("%s • %d/%d • %d frames",stage,n,j.duration*2,#j.frames))
+        end
+        j.collecting=false
+        return stats(j)
+    end
+    local function refresh(wet,gloss,refill)
+        if not Suite.Alive then return end
+        if S.enabled and S.lightingEnabled and not S.exposureLock then applyLighting() end
+        if gloss and S.enabled and S.charEnabled then refreshKnownCharacters() end
+        if wet and S.enabled then
+            clearLayers()
+            task.spawn(scanWet)
+        elseif S.enabled and S.varnishEnabled then
+            Performance.trim();refreshLayers()
+            if refill then task.spawn(scanWet) end
+        end
+    end
+    local function rollback(j)
+        local wet,gloss,edited=false,false,false
+        for k,v in pairs(j.written) do
+            if S[k]==v then
+                if k=="wetMode" or k=="wetStrength" or k=="applyToWalls" or k=="applyToNamedObjects" or k=="smartMaterials" then wet=true end
+                if k=="directorGloss" then gloss=true end
+                S[k]=j.initial[k]
+            else edited=true end
+        end
+        if edited then S.quality="Custom" end
+        if next(j.written) then refresh(wet,gloss,j.written.maxLayers~=nil) end
+        j.written={}
     end
     local function finish(msg)
-        rec.job=nil;rec.message=msg;status=msg
-        if Suite.Alive then syncControls() end
+        d.job=nil;show(msg)
+        if Suite.Alive then status="Visual Director • "..string.match(msg,"^[^\n]+");syncControls() end
     end
-    function rec.cancel()
-        if rec.job then finish("Analysis canceled. Settings unchanged.") end
+    function d.cancel()
+        local j=d.job
+        if not j then return end
+        d.job=nil
+        local ok,err=pcall(rollback,j)
+        if j.report then j.report.State="Canceled";j.report.Applied=nil end
+        if not ok then Suite.LastVisualError=tostring(err) end
+        finish(ok and "Canceled • changes reverted" or "Refresh failed • see Diagnostics")
     end
-    local function install(patch)
-        local previous={}
-        for key,value in pairs(patch) do
-            assert(S[key]~=nil and type(S[key])==type(value),key)
-            previous[key]=S[key]
-        end
-        local function write(values)
-            for key,value in pairs(values) do S[key]=value end
-            applyLighting()
-            if S.charEnabled then refreshKnownCharacters() end
-            if S.varnishEnabled and S.wetFilmEnabled then refreshLayers() end
-        end
-        local ok,err=pcall(write,patch)
-        if not ok then
-            local restored=pcall(write,previous)
-            Suite.LastVisualError=tostring(err)
-            return nil,restored and "Apply failed. Settings restored." or "Refresh failed. Check Diagnostics."
-        end
-        return previous
-    end
-    local function run(j)
-        for n=1,12 do
-            task.wait(.5)
-            if rec.job~=j or not Suite.Alive then return end
-            if not ready() or j.camera~=Workspace.CurrentCamera or j.target~=S.targetFPS or j.overflow then
-                finish("Analysis stopped. Check camera, exposure lock and target FPS.");return
+    local function write(j,p)
+        local clean,reason=PresetUI.validate(p)
+        assert(clean,reason)
+        for k,v in pairs(p) do assert(clean[k]==v and not j.locks[k],"Invalid field "..k) end
+        local wet,gloss=false,false
+        for step=1,3 do
+            check(j)
+            for k,v in pairs(p) do
+                if S[k]~=v then
+                    if type(v)=="number" and k~="maxLayers" and k~="directorGloss" and step<3 then
+                        S[k]=S[k]+(v-S[k])/(4-step)
+                    elseif step==3 then
+                        if k=="wetMode" or k=="wetStrength" or k=="applyToWalls" or k=="applyToNamedObjects" or k=="smartMaterials" then wet=true end
+                        if k=="directorGloss" then gloss=true end
+                        S[k]=v
+                    end
+                    j.written[k]=S[k]
+                end
             end
-            local roof=sampleRoofCoverage()
-            if roof then
-                local sunlight=clamp(Lighting:GetSunDirection().Y*2,0,1)
-                j.readings=j.readings+1;j.roof=j.roof+roof;j.sun=j.sun+sunlight
-            end
-            j.tier=math.max(j.tier,Performance.level())
-            rec.message=string.format("Analyzing • %.1f / 6 s • %d frames",n*.5,#j.ms)
-            rec.label.Text=rec.message
+            if step<3 then applyLighting();task.wait(.12) end
         end
-        rec.job=nil
-        local patch,report=plan(j)
-        if not patch then finish(report);return end
-        for key in pairs(patch) do
-            if S[key]~=j.initial[key] then finish("Settings changed. Analyze again.");return end
-        end
-        if S.mode~=j.initial.mode then finish("Lighting mode changed. Analyze again.");return end
-        local previous,err=install(patch)
-        if not previous then finish(err);return end
-        rec.undo={before=previous,after=patch}
-        rec.report=report
-        finish(string.format("%s • %s • %.0f / %d FPS • P95 %.1f ms\nRoof %.0f%% • Daylight %.0f%% • %d frames",
-            report.Profile,report.Scene,report.FPS,j.target,report.P95Ms,report.RoofCoverage*100,report.Daylight*100,report.Frames))
+        refresh(wet,gloss)
     end
-    local panel=section(pages.performance,"SMART RECOMMEND • LOCAL")
-    rec.label=make("TextLabel",panel,{Size=UDim2.new(1,0,0,62),BackgroundTransparency=1,
-        Text=rec.message,TextWrapped=true,TextColor3=fg,Font=Enum.Font.BuilderSans,TextSize=13})
-    local button=rowButton(panel,"Analyze & Apply • 6 s",function()
-        if rec.job then rec.cancel();return end
-        if not ready() then finish("Enable Suite and lighting. Exit capture, path and exposure lock.");return end
-        local j={camera=Workspace.CurrentCamera,target=S.targetFPS,initial=table.clone(S),tier=Performance.level(),
-            readings=0,roof=0,sun=0,ms={},seconds=0}
-        rec.job=j;rec.message="Analyzing current scene…";syncControls()
+    local function summary(r)
+        local a,b=r.Before,r.After
+        local scoreInfo=r.Score
+        return string.format("%s • %s • %s\n%s • confidence %s • %d%% evidence\n%.1f FPS • P95 %.1f • P99 %.1f ms%s\n%s",
+            r.Profile,r.Environment.Scene,r.Mode,r.State,r.Confidence,scoreInfo.Coverage,a.FPS,a.P95Ms,a.P99Ms,
+            b and string.format("\nTrial %.1f FPS • P95 %.1f • P99 %.1f ms",b.FPS,b.P95Ms,b.P99Ms) or "",
+            r.Note)
+    end
+    local function calibrate(j)
+        assert(os.clock()-j.measured<60,"Preview expired; analyze again")
+        local r=j.report
+        local old=r.Before
+        check(j)
+        local index=j.index
+        d.pending=nil
+        for pass=1,(j.deep and 3 or 1) do
+            local p=r.Candidates[index].Settings
+            show("Applying "..labels[index].." • pass "..pass)
+            write(j,p)
+            show("Stabilizing effects")
+            task.wait(.85);check(j)
+            local trial=measure(j,"Checking pass "..pass,false)
+            r.After=trial;r.Passes=pass;r.Profile=labels[index];r.Applied=p
+            r.Trials[#r.Trials+1]={Profile=r.Profile,Metrics=trial}
+            local loss=trial.Stability<r.Before.Stability-4 or trial.P95Ms>math.max(1200/j.target,r.Before.P95Ms*1.22)
+            local stressed=choose(trial,{})==1
+            if j.deep and pass<3 and index>1 and (loss or stressed) and (pass==1 or math.abs(old.Stability-trial.Stability)>1) then
+                index=index-1;old=trial
+            else
+                if loss then
+                    rollback(j);r.State="Rolled back";r.Applied=nil
+                else
+                    r.State="Applied";d.undo=j
+                    r.PerformanceAfter=score(trial,nil)
+                end
+                finish(summary(r));return
+            end
+        end
+    end
+    local function analyze(j)
+        local a=measure(j,"Baseline",true)
+        local e=observe(j)
+        local idx=choose(a,j.intent)
+        local why={"Limit optics to protect frame time","Moderate effects near target","Extra frame budget for softer bloom"}
+        local v=next(j.image)~=nil
+        local r={Before=a,Environment=e,Profile=labels[idx],Candidates={},Trials={},State="Preview",
+            Mode=v and "Vision + local" or (j.useVision and "Local heuristic (Vision unavailable)" or "Local heuristic"),
+            Confidence=(not e.Roof or a.JitterMs>1000/j.target) and "Low" or (v and j.deep and a.Frames>240 and j.count>=10 and "High" or "Medium"),
+            Score=score(a,j.image),Observations=j.image,Intent=j.intent,Locks=j.locks,Note=why[idx]}
+        if j.intent.Unsupported then r.Note=r.Note.." • No resolution or ray tracing control" end
+        if r.Score.Coverage<60 and r.Confidence=="High" then r.Confidence="Medium" end
+        if not e.Roof then r.Note=r.Note.." • Roof unknown" end
+        if j.intent.Wet and (not S.applyToFloors or S.manualWet or not S.varnishEnabled or not S.wetFilmEnabled) then r.Note=r.Note.." • Wet preferences preserved" end
+        for i=1,3 do
+            local p=candidate(j,e,i)
+            assert(PresetUI.validate(p))
+            r.Candidates[i]={Name=labels[i],Settings=p,Tradeoff=why[i]}
+        end
+        if not j.intent.Cool and not j.intent.Warm and not j.intent.Natural and not j.intent.Film and not j.intent.Soft and not j.intent.Drama and not j.intent.Gloss and not j.intent.Wet and not j.intent.Record and not j.intent.Fast and not j.intent.Subject then r.Note=r.Note.." • No recognized keywords" end
+        j.measured=os.clock();j.index=idx;j.report=r;d.report=r;d.pending=j
+        if j.auto then calibrate(j) else finish(summary(r)) end
+    end
+    local function launch(j,fn)
+        d.job=j
         task.spawn(function()
-            local ok,err=pcall(run,j)
-            if not ok and Suite.Alive and (not rec.job or rec.job==j) then
-                Suite.LastVisualError=tostring(err);finish("Analysis error. Check Diagnostics.")
+            local ok,err=pcall(fn,j)
+            if not ok and d.job==j then
+                d.job=nil;d.pending=nil
+                local restored,problem=pcall(rollback,j)
+                Suite.LastVisualError=tostring(err)..(restored and "" or tostring(problem))
+                if j.report then j.report.State="Interrupted";j.report.Applied=nil end
+                finish(restored and "Stopped • "..string.sub(tostring(err),1,125) or "Refresh failed • see Diagnostics")
             end
         end)
-    end)
-    rowButton(panel,"Undo last recommendation",function()
-        if rec.job then rec.cancel();return end
-        if not rec.undo then finish("No recommendation to undo.");return end
-        if not ready() then finish("Exit capture, path and exposure lock. Enable lighting.");return end
-        local patch={}
-        local edited=false
-        for key,value in pairs(rec.undo.after) do
-            if S[key]==value then patch[key]=rec.undo.before[key] else edited=true end
+    end
+    local panel=section(pages.performance,"AI VISUAL DIRECTOR • OBS 1080p60")
+    local function box(h,placeholder,value)
+        local field=make("TextBox",panel,{Size=UDim2.new(1,0,0,h),ClearTextOnFocus=false,MultiLine=true,
+            TextWrapped=true,Text=value or "",PlaceholderText=placeholder,TextSize=13,Font=Enum.Font.BuilderSans,
+            TextColor3=fg,BackgroundColor3=PresetUI.theme.button})
+        corner(field,6)
+        return field
+    end
+    d.label=make("TextLabel",panel,{Size=UDim2.new(1,0,0,133),BackgroundTransparency=1,
+        Text=d.message,TextWrapped=true,TextColor3=fg,Font=Enum.Font.BuilderSans,TextSize=13})
+    local request=box(76,"Custom Visual Request • ID / EN","Film realistis, sedikit dingin, natural, bayangan lembut, jalan basah setelah hujan, aksesoris glossy, detail wajah dan rambut, recording OBS 1080p 60 FPS")
+    local locked=box(40,"Lock fields e.g. brightness, exposure, wetMode")
+    local function start(auto)
+        if d.job then return end
+        if not ready() then show("Enable lighting and exit capture, path or Exposure Lock.");return end
+        if #request.Text>1500 or #locked.Text>1000 then show("Request or lock list too long");return end
+        local locks={}
+        for k in locked.Text:gmatch("[^,%s]+") do
+            if PresetUI.defaults[k]==nil then show("Unknown lock: "..k);return end
+            locks[k]=true
         end
-        if edited then patch.quality=nil end
-        if next(patch)==nil then finish("No unchanged settings to restore.");return end
-        local previous,err=install(patch)
-        if not previous then finish(err);return end
-        rec.undo=nil;rec.report=nil;finish("Recommendation undone. Manual changes kept.")
+        local vision=d.vision and parse(d.input.Text)
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={wetRoot,Workspace.CurrentCamera,LocalPlayer.Character}
+        local j={camera=Workspace.CurrentCamera,initial=snapshot(),written={},params=params,locks=locks,
+            target=S.targetFPS,auto=auto,deep=d.deep,duration=d.deep and 6 or 3,useVision=d.vision,
+            image=vision and vision.Before or {},intent=intent(request.Text),count=0,roof=0,materials={}}
+        j.pose=j.camera.CFrame;j.cameraState={focus=j.camera.Focus,field=j.camera.FieldOfView,kind=j.camera.CameraType};j.text=request.Text;j.lockText=locked.Text;j.raw=d.input.Text
+        d.pending=nil;d.report=nil
+        show("Collecting scene and frame times")
+        launch(j,analyze)
+    end
+    local mode=rowButton(panel,"Local heuristic / AI Vision",function()
+        if d.job then return end
+        d.vision=not d.vision;d.pending=nil;syncControls()
+        show(d.vision and "Paste companion JSON below. Missing or invalid input falls back to local. No image upload here." or "Local • keyword matching and frame metrics")
+    end)
+    local depth=rowButton(panel,"Quick Analysis / Deep Analysis",function()
+        if d.job then return end
+        d.deep=not d.deep;d.pending=nil;syncControls()
     end)
     redraw[#redraw+1]=function()
-        button.Text=rec.job and "Cancel analysis" or "Analyze & Apply • 6 s"
-        rec.label.Text=rec.message
+        mode.Text=d.vision and "AI Vision • import observations" or "Local Adaptive • heuristic"
+        depth.Text=d.deep and "Deep Analysis • 6 s per sample, up to 3 passes" or "Quick Analysis • 3 s per sample"
     end
-    track(UIS.WindowFocusReleased:Connect(rec.cancel))
+    slider(panel,"Target FPS","targetFPS",30,120,"performance")
+    rowButton(panel,"Analyze and Apply",function() start(true) end)
+    rowButton(panel,"Analyze Only",function() start(false) end)
+    rowButton(panel,"Apply Recommendation",function()
+        if d.job then return end
+        local j=d.pending
+        if not j or not ready() then show("Run Analyze Only in the current view first.");return end
+        if j.text~=request.Text or j.lockText~=locked.Text or j.raw~=d.input.Text then show("Input changed • analyze again");return end
+        launch(j,calibrate)
+    end)
+    rowButton(panel,"Cancel Analysis",d.cancel)
+    local function undo()
+        if d.job then return end
+        if not ready() or not d.undo then show("No active recommendation or controls locked.");return end
+        local j=d.undo
+        local ok,err=pcall(rollback,j)
+        if not ok then Suite.LastVisualError=tostring(err);show("Undo refresh failed");return end
+        j.report.State="Undone";j.report.Applied=nil
+        d.undo=nil;d.pending=nil;finish("Undone • manual edits kept")
+    end
+    rowButton(panel,"Undo Recommendation",undo)
+    rowButton(panel,"Save Recommended Preset • empty slot",function()
+        if d.job then return end
+        local j=d.pending or d.undo
+        if not j or j.report~=d.report then show("Analyze first");return end
+        local data=table.clone(j.initial)
+        for k,v in pairs(j.report.Applied or j.report.Candidates[j.index].Settings) do data[k]=v end
+        if not PresetUI.validate(data) then show("Preset validation failed");return end
+        for i=1,PresetUI.slotCount do
+            if not savedSlots[tostring(i)] then
+                savedSlots[tostring(i)]={name="Director "..j.report.Profile,data=data}
+                finish("Slot "..i..(saveContainer() and " saved locally" or " saved for session"));return
+            end
+        end
+        show("All slots full. No preset overwritten.")
+    end)
+    d.input=box(62,"Vision JSON • xwm_vision.py • optional")
+    rowButton(panel,"Before / After • compare Vision pair",function()
+        if d.job or not d.report then return end
+        local r=d.report
+        local t=parse(d.input.Text)
+        if not d.vision or not t or not t.After or not r.After or r.State~="Applied" then show(summary(r));return end
+        local delta,weight=0,0
+        for k,w in pairs(weights) do
+            if t.Before[k] and t.After[k] then delta=delta+w*(t.After[k]-t.Before[k]);weight=weight+w end
+        end
+        if weight<30 then show("Insufficient shared image evidence");return end
+        r.Pair={Before=score(r.Before,t.Before),After=score(r.After,t.After),VisualDelta=delta/weight,SharedWeight=weight}
+        show(string.format("Visual change %+.1f • shared weight %d%%\n%s",delta/weight,weight,summary(r)))
+    end)
+    rowButton(panel,"Restore if paired visual loss exceeds 5 points",function()
+        if d.job or not d.undo or d.report~=d.undo.report then return end
+        if d.report.Pair and d.report.Pair.VisualDelta< -5 then undo() else show("Compare a matching pair first. No confirmed regression.") end
+    end)
+    local output=box(88,"Exported JSON • select and copy")
+    rowButton(panel,"Export Diagnostics",function()
+        if not d.report then show("Analyze first");return end
+        local ok,data=pcall(function() return HttpService:JSONEncode(d.report) end)
+        output.Text=ok and data or "Export failed"
+    end)
+    track(UIS.WindowFocusReleased:Connect(d.cancel))
 end
+Suite.installDirector()
 local performanceSection=section(pages.performance,"ADAPTIVE PERFORMANCE ENGINE")
 toggle(performanceSection,"Adaptive Performance","adaptivePerformance","performance")
 toggle(performanceSection,"Scale Cinematic Effects","performanceScaleOptics","performance")
@@ -3986,7 +4297,7 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.5.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.6.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
@@ -4903,7 +5214,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.5"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.6"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -4914,7 +5225,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.5.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.6.0"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -5091,7 +5402,7 @@ for _,player in ipairs(Players:GetPlayers()) do watchPlayer(player) end
 -- No full-map scans; dynamic properties yield to authored changes.
 task.spawn(function()
     while Suite.Alive do
-        task.wait(.5)
+        task.wait(S.directorInterval)
         if Suite.Alive and S.enabled and S.lightingEnabled and S.dynamicLighting then
             local ok,err=pcall(updateDynamicLighting)
             if not ok then Suite.LastVisualError=tostring(err) end
@@ -5185,4 +5496,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.5.0] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.6.0] Menu key: "..S.menuKey)
