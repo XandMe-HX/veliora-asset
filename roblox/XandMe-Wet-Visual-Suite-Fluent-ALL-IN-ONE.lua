@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.3.0 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.4.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -550,8 +550,8 @@ function Suite.Creator.unpackScene(row)
     end
     return scene
 end
-Suite.Creator.keys={toggle="P",mark="K",play="L"}
-Suite.Creator.keyOptions={"P","K","L","J","U","I","O","B","N","M"}
+Suite.Creator.keys={toggle="P",mark="K",play="L",center="C",angle="V"}
+Suite.Creator.keyOptions={"P","K","L","J","U","I","O","B","N","M","C","V","G","T"}
 function Suite.Creator.bind(action,key)
     local c=Suite.Creator
     if not c.keys[action] or not table.find(c.keyOptions,key) then return false end
@@ -566,7 +566,18 @@ local function importSaved(container)
         local k=container.cameraKeys
         if table.find(c.keyOptions,k.toggle) and table.find(c.keyOptions,k.mark) and table.find(c.keyOptions,k.play)
             and k.toggle~=k.mark and k.toggle~=k.play and k.mark~=k.play then
+            local used={[k.toggle]=true,[k.mark]=true,[k.play]=true}
+            local function pick(value,default)
+                if not table.find(c.keyOptions,value) or used[value] then value=default end
+                if used[value] then
+                    for _,option in ipairs(c.keyOptions) do if not used[option] then value=option;break end end
+                end
+                used[value]=true
+                return value
+            end
             c.keys={toggle=k.toggle,mark=k.mark,play=k.play}
+            c.keys.center=pick(k.center,"C")
+            c.keys.angle=pick(k.angle,"V")
         end
     end
     c.pendingScenes={}
@@ -2656,7 +2667,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.3.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.4.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3820,7 +3831,7 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.3.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.4.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
@@ -4154,11 +4165,100 @@ make("UIStroke",launcher,{Thickness=1,Color=PresetUI.theme.border})
 -- No game-owned HUD or server state is modified.
 Suite.Freecam={active=false,keys={},service=game:GetService("ContextActionService"),
     action="XWM_CinematicCameraMovement",binding="XWM_CinematicCameraFrame",velocity=Vector3.zero}
+-- Supplied critically damped spring, shared by mouse, controller and lens motion.
+do
+    local f=Suite.Freecam
+    f.pad={};f.speedScale=1
+    f.angles={
+        {"Front",0,1,10,48},{"Front left",-40,1.2,10,47},{"Left profile",-90,.8,9,46},
+        {"Rear left",-135,1.8,11,52},{"Rear",180,1.6,12,54},{"Rear right",135,1.8,11,52},
+        {"Right profile",90,.8,9,46},{"Front right",40,1.2,10,47},
+        {"Low angle",20,-1.65,8,56},{"High angle",-25,8,8,58}
+    }
+    function f.spring(state,dt,goal,freq)
+        local w=2*math.pi*freq
+        local d=goal-state.p
+        local decay=math.exp(-w*dt)
+        state.p=goal+(state.v*dt-d*(w*dt+1))*decay
+        state.v=(w*dt*(d*w-state.v)+state.v)*decay
+        return state.p
+    end
+    function f.resetMotion()
+        f.velocity=Vector3.zero
+        f.travel={p=Vector3.zero,v=Vector3.zero}
+        f.pan={p=Vector2.new(f.pitch,f.yaw),v=Vector2.zero}
+        f.lens={p=f.fov,v=0}
+        f.goalPitch=f.pitch;f.goalYaw=f.yaw
+    end
+    function f.axis(x)
+        local t=clamp((math.abs(x)-.15)/.85,0,1)
+        return math.sign(x)*(math.exp(2*t)-1)/(math.exp(2)-1)
+    end
+    function f.subject()
+        local ch=LocalPlayer.Character
+        local root=ch and ch:FindFirstChild("HumanoidRootPart")
+        if not root or not root:IsA("BasePart") then return end
+        return root.Position+Vector3.yAxis*.65,root
+    end
+    function f.selectAngle(index)
+        if not Suite.V4.allowed() then return end
+        local target,root=f.subject()
+        if not target then status="Avatar unavailable";syncControls();return end
+        if not f.active then f.start() end
+        if not f.active then return end
+        Suite.Creator.playing=false
+        local offset=f.pos-target
+        if index then
+            local spec=f.angles[index]
+            local facing=root.CFrame.LookVector*Vector3.new(1,0,1)
+            if facing.Magnitude<.01 then facing=Vector3.new(0,0,-1) end
+            local basis=CFrame.lookAt(Vector3.zero,facing.Unit)
+            local a=math.rad(spec[2])
+            offset=basis:VectorToWorldSpace(Vector3.new(math.sin(a)*spec[4],spec[3],-math.cos(a)*spec[4]))
+            S.freecamFov=spec[5];f.angleIndex=index
+        elseif Vector3.new(offset.X,0,offset.Z).Magnitude<.1 then
+            offset=Vector3.new(0,1,9)
+        end
+        local initial=f.saved.camera.CFrame.Rotation
+        local origin=f.pos-target
+        local base=if Vector2.new(origin.X,origin.Z).Magnitude>.01 then CFrame.lookAt(f.pos,target).Rotation else initial
+        f.shot={offset=offset,origin=origin,elapsed=0,correction=base:Inverse()*initial}
+        S.shotRoll=0
+        f.resetMotion()
+    end
+    function f.shotStep(cam,dt)
+        local shot=f.shot
+        local target=f.subject()
+        if not target then f.shot=nil;f.resetMotion();return end
+        shot.elapsed+=dt
+        local t=clamp(shot.elapsed/(.35+.65*S.freecamSmoothness),0,1)
+        local u=t*t*(3-2*t)
+        local a,b=shot.origin,shot.offset
+        local yaw=math.atan2(a.X,a.Z)
+        local delta=(math.atan2(b.X,b.Z)-yaw+math.pi)%(2*math.pi)-math.pi
+        yaw+=delta*u
+        local ra,rb=Vector2.new(a.X,a.Z).Magnitude,Vector2.new(b.X,b.Z).Magnitude
+        local radius=math.max(.1,ra+(rb-ra)*u)
+        local offset=Vector3.new(math.sin(yaw)*radius,a.Y+(b.Y-a.Y)*u,math.cos(yaw)*radius)
+        local wall=Workspace:Raycast(target,offset,f.params)
+        if wall then offset=offset.Unit*math.max(0,wall.Distance-.4) end
+        local move=target+offset-f.pos
+        if offset.Magnitude<.45 or (move.Magnitude>.001 and Workspace:Raycast(f.pos,move,f.params)) then
+            f.shot=nil;status="Angle blocked by geometry";f.resetMotion();return
+        end
+        f.pos=target+offset
+        local goal=CFrame.lookAt(f.pos,target)
+        local pose=goal*shot.correction:Lerp(CFrame.identity,u)
+        f.pitch,f.yaw=pose:ToOrientation()
+        f.fov=clamp(f.spring(f.lens,dt,S.freecamFov,4),20,100)
+        cam.CFrame=pose;cam.Focus=CFrame.new(target);cam.FieldOfView=f.fov
+    end
+end
 function Suite.Freecam.stop(reason)
     local f=Suite.Freecam
     if not f.active then return end
     Suite.Creator.playing=false
-    f.active=false
+    f.active=false;f.shot=nil;f.angleIndex=nil;table.clear(f.pad)
     pcall(function() RunService:UnbindFromRenderStep(f.binding) end)
     pcall(function() f.service:UnbindAction(f.action) end)
     table.clear(f.keys)
@@ -4183,8 +4283,13 @@ end
 function Suite.Freecam.input(_,state,input)
     local f=Suite.Freecam
     if not f.active then return Enum.ContextActionResult.Pass end
-    local begin=state==Enum.UserInputState.Begin
-    f.keys[input.KeyCode]=if begin then true else nil
+    local code=input.KeyCode
+    local ended=state==Enum.UserInputState.End or state==Enum.UserInputState.Cancel
+    if code==Enum.KeyCode.Thumbstick1 or code==Enum.KeyCode.Thumbstick2 or code==Enum.KeyCode.ButtonL2 or code==Enum.KeyCode.ButtonR2 then
+        f.pad[code]=if ended then nil else input.Position
+    else
+        f.keys[code]=if ended then nil else true
+    end
     return Enum.ContextActionResult.Sink
 end
 function Suite.Freecam.step(dt)
@@ -4195,36 +4300,50 @@ function Suite.Freecam.step(dt)
         or UIS:GetFocusedTextBox() or S.menuOpen then
         f.stop("Freecam stopped; camera/input released");return
     end
-    if Suite.Creator.playing then Suite.Creator.pathStep(f,cam,dt);return end
+    if Suite.Creator.playing then f.wasPlaying=true;Suite.Creator.pathStep(f,cam,dt);return end
+    if f.wasPlaying then f.wasPlaying=false;f.resetMotion() end
     dt=clamp(dt,0,.05)
-    local look=UIS:GetMouseDelta()
-    local sensitivity=.0015+.0045*S.freecamSensitivity
-    f.goalPitch=clamp(f.goalPitch-look.Y*sensitivity,-math.rad(85),math.rad(85))
-    f.goalYaw-=look.X*sensitivity
-    local tau=.035+.28*S.freecamSmoothness
-    local alpha=1-math.exp(-dt/tau)
-    f.pitch+=(f.goalPitch-f.pitch)*alpha
-    f.yaw+=(f.goalYaw-f.yaw)*alpha
-    local rot=CFrame.fromOrientation(f.pitch,f.yaw,0)
     local k=f.keys
+    local key=Enum.KeyCode
     local function held(code) return if k[code] then 1 else 0 end
-    local dir=Vector3.new(held(Enum.KeyCode.D)-held(Enum.KeyCode.A),
-        held(Enum.KeyCode.E)-held(Enum.KeyCode.Q),held(Enum.KeyCode.S)-held(Enum.KeyCode.W))
+    local left=f.pad[key.Thumbstick1] or Vector3.zero
+    local right=f.pad[key.Thumbstick2] or Vector3.zero
+    local lift=f.axis((f.pad[key.ButtonR2] or Vector3.zero).Z)-f.axis((f.pad[key.ButtonL2] or Vector3.zero).Z)
+    local dir=Vector3.new(held(key.D)-held(key.A)+f.axis(left.X),
+        held(key.E)-held(key.Q)+lift,held(key.S)-held(key.W)-f.axis(left.Y))
     if dir.Magnitude>1 then dir=dir.Unit end
-    local slow=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
-    local speed=S.freecamSpeed*(if slow then .25 else 1)
+    f.speedScale=clamp(f.speedScale+dt*.75*(held(key.Up)-held(key.Down)),.05,4)
+    S.freecamFov=clamp(S.freecamFov+dt*30*(held(key.ButtonX)-held(key.ButtonY)),20,100)
+    local look=UIS:GetMouseDelta()
+    local stick=Vector2.new(f.axis(right.X),-f.axis(right.Y))
+    if f.shot then
+        if dir.Magnitude<.01 and stick.Magnitude<.01 and (look.Magnitude<2 or f.shot.elapsed<.08) then
+            f.shotStep(cam,dt);return
+        end
+        f.shot=nil;f.resetMotion()
+    end
+    local zoom=math.sqrt(math.tan(math.rad(35))/math.tan(math.rad(clamp(f.fov,20,100)*.5)))
+    local motion=(look*(.0015+.0045*S.freecamSensitivity)+stick*dt*2.6)/zoom
+    f.goalPitch=clamp(f.goalPitch-motion.Y,-math.rad(85),math.rad(85))
+    f.goalYaw-=motion.X
+    local freq=1+5*(1-S.freecamSmoothness)
+    local pan=f.spring(f.pan,dt,Vector2.new(f.goalPitch,f.goalYaw),freq)
+    f.pitch=pan.X;f.yaw=pan.Y
+    local rot=CFrame.fromOrientation(f.pitch,f.yaw,0)
+    local slow=UIS:IsKeyDown(key.LeftShift) or UIS:IsKeyDown(key.RightShift)
+    local speed=S.freecamSpeed*f.speedScale*(if slow then .25 else 1)
     local wanted=rot:VectorToWorldSpace(Vector3.new(dir.X,0,dir.Z))*speed+Vector3.yAxis*dir.Y*speed
-    f.velocity=f.velocity:Lerp(wanted,alpha)
+    f.velocity=f.spring(f.travel,dt,wanted,freq+.5)
     local movement=f.velocity*dt
     if movement.Magnitude>.0001 then
         -- Stop in front of solid scene geometry; never intentionally fly through walls.
         local hit=Workspace:Raycast(f.pos,movement.Unit*(movement.Magnitude+.35),f.params)
         if hit then
             f.pos+=movement.Unit*math.max(0,hit.Distance-.35)
-            f.velocity=Vector3.zero
+            f.velocity=Vector3.zero;f.travel.p=Vector3.zero;f.travel.v=Vector3.zero
         else f.pos+=movement end
     end
-    f.fov+=(S.freecamFov-f.fov)*alpha
+    f.fov=f.spring(f.lens,dt,S.freecamFov,4)
     cam.CFrame=CFrame.new(f.pos)*rot*CFrame.Angles(0,0,math.rad(S.shotRoll))
     cam.Focus=cam.CFrame*CFrame.new(0,0,-16)
     cam.FieldOfView=clamp(f.fov,20,100)
@@ -4242,6 +4361,7 @@ function Suite.Freecam.start()
     f.pos=cam.CFrame.Position
     f.pitch,f.yaw=cam.CFrame:ToOrientation()
     f.goalPitch=f.pitch;f.goalYaw=f.yaw;f.fov=cam.FieldOfView;f.velocity=Vector3.zero
+    f.shot=nil;f.wasPlaying=false;f.speedScale=1;table.clear(f.pad);f.resetMotion()
     f.params=RaycastParams.new();f.params.FilterType=Enum.RaycastFilterType.Exclude
     f.params.IgnoreWater=true;f.params.RespectCanCollide=true
     local excluded={wetRoot}
@@ -4255,7 +4375,9 @@ function Suite.Freecam.start()
         UIS.MouseBehavior=Enum.MouseBehavior.LockCenter;UIS.MouseIconEnabled=false
         launcher.Visible=false;PresetUI.toastGroup.Visible=false
         f.service:BindActionAtPriority(f.action,f.input,false,Enum.ContextActionPriority.High.Value,
-            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Q,Enum.KeyCode.E,Enum.KeyCode.Space)
+            Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Q,Enum.KeyCode.E,Enum.KeyCode.Space,
+            Enum.KeyCode.Up,Enum.KeyCode.Down,Enum.KeyCode.ButtonX,Enum.KeyCode.ButtonY,
+            Enum.KeyCode.ButtonR2,Enum.KeyCode.ButtonL2,Enum.KeyCode.Thumbstick1,Enum.KeyCode.Thumbstick2)
         RunService:BindToRenderStep(f.binding,Enum.RenderPriority.Camera.Value+1,function(dt)
             local success,reason=pcall(f.step,dt)
             if not success then Suite.LastVisualError=tostring(reason);f.stop("Freecam stopped after camera error") end
@@ -4264,6 +4386,10 @@ function Suite.Freecam.start()
     if not ok then Suite.LastVisualError=tostring(err);f.stop("Freecam unavailable");return end
     status="Freecam active • Shift+"..Suite.Creator.keys.toggle.." to exit";syncControls()
 end
+track(UIS.GamepadDisconnected:Connect(function()
+    local f=Suite.Freecam
+    table.clear(f.pad);f.keys[Enum.KeyCode.ButtonX]=nil;f.keys[Enum.KeyCode.ButtonY]=nil
+end))
 function Suite.Freecam.toggle()
     if Suite.Freecam.active then Suite.Freecam.stop("Freecam stopped") else Suite.Freecam.start() end
 end
@@ -4289,7 +4415,7 @@ do
         local f=Suite.Freecam
         if not f.active then f.start() end
         if not f.active then return end
-        f.velocity=Vector3.zero
+        f.shot=nil;f.velocity=Vector3.zero
         c.playing=true;c.segment=1;c.time=0
         c.origin={cf=Workspace.CurrentCamera.CFrame,fov=Workspace.CurrentCamera.FieldOfView}
         if (c.origin.cf.Position-c.points[1].cf.Position).Magnitude<.01 then c.segment=2 end
@@ -4359,7 +4485,7 @@ do
     end
     if Suite.V4.allowed() then
         local shortcuts=section(pages.keybinds,"CAMERA SHORTCUTS")
-        for _,entry in ipairs({{"toggle","Shift + "},{"mark","Add point • "},{"play","Play / stop • "}}) do
+        for _,entry in ipairs({{"toggle","Shift + "},{"mark","Add point • "},{"play","Play / stop • "},{"center","Recenter • "},{"angle","Cycle angle • "}}) do
             local action,prefix=entry[1],entry[2]
             local button=rowButton(shortcuts,prefix.."change key",function()
                 local current=table.find(c.keyOptions,c.keys[action])
@@ -4405,6 +4531,16 @@ do
     rowButton(focus,"Pull focus B to A",function() c.focus(true) end)
     rowButton(focus,"Return to autofocus",function() c.rack=nil;S.cameraAutoFocus=true;changed("camera") end)
     if Suite.V4.allowed() then
+        local angles=section(pages.creator,"FREECAM • AVATAR ANGLES")
+        local hint=make("TextLabel",angles,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,
+            TextWrapped=true,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub})
+        redraw[#redraw+1]=function()
+            hint.Text=c.keys.center.." centers and levels • "..c.keys.angle.." next • Shift+"..c.keys.angle.." previous. Move or pan to release follow."
+        end
+        rowButton(angles,"Center avatar & level horizon",function() Suite.Freecam.selectAngle(nil) end)
+        for i,spec in ipairs(Suite.Freecam.angles) do
+            rowButton(angles,string.format("%02d • %s",i,spec[1]),function() Suite.Freecam.selectAngle(i) end)
+        end
         local lens=section(pages.creator,"FREECAM • LENS & ROLL")
         slider(lens,"Dutch angle (degrees)","shotRoll",-45,45,"creator")
         slider(lens,"Field of view","freecamFov",20,100,"creator")
@@ -4536,6 +4672,14 @@ track(UIS.InputBegan:Connect(function(input,processed)
         else creator.capture(false);PresetUI.setMenuOpen(true);syncControls() end
         return
     end
+    if Suite.Freecam.active and input.KeyCode.Name==creator.keys.center then Suite.Freecam.selectAngle(nil);return end
+    if Suite.Freecam.active and input.KeyCode.Name==creator.keys.angle then
+        local f=Suite.Freecam
+        local reverse=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
+        local current=f.angleIndex or (if reverse then 1 else 0)
+        f.selectAngle((current-1+(if reverse then -1 else 1))%#f.angles+1)
+        return
+    end
     if Suite.Freecam.active and input.KeyCode.Name==creator.keys.mark then creator.mark();return end
     if Suite.Freecam.active and input.KeyCode.Name==creator.keys.play then
         if creator.playing then creator.playing=false else creator.play() end
@@ -4572,7 +4716,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.3"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.4"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -4583,7 +4727,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.3.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.4.0"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -4854,4 +4998,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.3.0] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.4.0] Menu key: "..S.menuKey)
