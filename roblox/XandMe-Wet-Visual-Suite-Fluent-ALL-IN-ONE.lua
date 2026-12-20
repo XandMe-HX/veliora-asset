@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.2.0 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.3.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -500,8 +500,83 @@ local function applySnapshot(data)
     if S.quality=="Off" then S.enabled=false end
     return true
 end
+-- Store scene values as plain JSON. Camera points are only restored on the same owned place.
+function Suite.Creator.pack()
+    local out=table.clone(Suite.Creator.pendingScenes or {})
+    for id,scene in pairs(Suite.Creator.scenes) do
+        local row={data=scene.data,profile=scene.profile,place=scene.place,points={}}
+        for _,p in ipairs(scene.points) do
+            local x,y,z=p.cf:ToOrientation()
+            local pos=p.cf.Position
+            table.insert(row.points,{pos.X,pos.Y,pos.Z,x,y,z,p.fov})
+        end
+        local lock=scene.lock
+        if lock then
+            row.lock={lock.ev,lock.brightness}
+            local g=lock.grade
+            if g then row.grade={g.Brightness,g.Contrast,g.Saturation,g.TintColor.R,g.TintColor.G,g.TintColor.B} end
+        end
+        out[tostring(id)]=row
+    end
+    return out
+end
+function Suite.Creator.unpackScene(row)
+    if type(row)~="table" then return end
+    local settings=PresetUI.validate(row.data)
+    if not settings or settings.enabled~=true or settings.quality=="Off" then return end
+    local function valid(values,count,limit)
+        if type(values)~="table" or #values~=count then return false end
+        for i=1,count do
+            local n=values[i]
+            if type(n)~="number" or n~=n or math.abs(n)>limit then return false end
+        end
+        return true
+    end
+    local scene={data=settings,points={},place=row.place}
+    if row.profile=="Portrait" or row.profile=="Photography" then scene.profile=row.profile end
+    if valid(row.lock,2,10) and settings.exposureLock then
+        scene.lock={ev=math.clamp(row.lock[1],-5,5),brightness=math.clamp(row.lock[2],0,10)}
+        local g=row.grade
+        if valid(g,6,1) and math.min(g[4],g[5],g[6])>=0 then
+            scene.lock.grade={Brightness=g[1],Contrast=g[2],Saturation=g[3],TintColor=Color3.new(g[4],g[5],g[6])}
+        end
+    end
+    if type(row.points)=="table" and #row.points<=24 then
+        for _,p in ipairs(row.points) do
+            if valid(p,7,1e6) and p[7]>=1 and p[7]<=120 then
+                table.insert(scene.points,{cf=CFrame.new(p[1],p[2],p[3])*CFrame.fromOrientation(p[4],p[5],p[6]),fov=p[7]})
+            end
+        end
+    end
+    return scene
+end
+Suite.Creator.keys={toggle="P",mark="K",play="L"}
+Suite.Creator.keyOptions={"P","K","L","J","U","I","O","B","N","M"}
+function Suite.Creator.bind(action,key)
+    local c=Suite.Creator
+    if not c.keys[action] or not table.find(c.keyOptions,key) then return false end
+    for other,value in pairs(c.keys) do if other~=action and value==key then return false end end
+    c.keys[action]=key
+    return true
+end
 local function importSaved(container)
     if type(container)~="table" then return end
+    local c=Suite.Creator
+    if type(container.cameraKeys)=="table" then
+        local k=container.cameraKeys
+        if table.find(c.keyOptions,k.toggle) and table.find(c.keyOptions,k.mark) and table.find(c.keyOptions,k.play)
+            and k.toggle~=k.mark and k.toggle~=k.play and k.mark~=k.play then
+            c.keys={toggle=k.toggle,mark=k.mark,play=k.play}
+        end
+    end
+    c.pendingScenes={}
+    if type(container.scenes)=="table" then
+        for id=1,4 do
+            local ok,scene=pcall(c.unpackScene,container.scenes[tostring(id)])
+            if ok and scene then c.scenes[id]=scene
+            elseif type(container.scenes[tostring(id)])=="table" then c.pendingScenes[tostring(id)]=container.scenes[tostring(id)] end
+        end
+    end
     local src=container.slots
     if type(src)=="table" then
         for i=1,PresetUI.slotCount do
@@ -540,11 +615,12 @@ if not dataRead then
     importSaved(rawget(_G,"XandMeWetVisualSuiteSaved"))
 end
 local function saveContainer()
-    local out={version=3,slots=savedSlots,selectedSlot=selectedSlot,autoLoad=true}
+    local out={version=4,slots=savedSlots,selectedSlot=selectedSlot,autoLoad=true,
+        cameraKeys=table.clone(Suite.Creator.keys),scenes=Suite.Creator.pack()}
     _G.XandMeWetVisualSuiteSaved=out
     if diskSaveAvailable then
         local ok,encoded=pcall(function()return HttpService:JSONEncode(out)end)
-        if ok then
+        if ok and #encoded<=262144 then
             local written,response=pcall(fileWrite,FILE_PATH,encoded)
             if written and response~=false then return true end
         end
@@ -1039,12 +1115,17 @@ function gradeState.sync(profile)
     end
     local color=owned or getEffect("ColorCorrectionEffect","XWM_Color")
     color.Enabled=true
-    if S.exposureLock and Suite.Creator.lock and Suite.Creator.lock.cc then color.Brightness=Suite.Creator.lock.cc end
-    queueColorGrade(color,profile)
+    if S.exposureLock and Suite.Creator.lock then
+        local lock=Suite.Creator.lock
+        if not lock.grade then lock.grade=computeColorTarget(profile) end
+        for key,value in pairs(lock.grade) do color[key]=value end
+        gradeState.effect=color;gradeState.target=lock.grade
+    else queueColorGrade(color,profile) end
     gradeState.status="Suite color correction"
 end
 local function stepColorGrade(dt)
     if not (Suite.Alive and S.enabled and S.lightingEnabled) then return end
+    if S.exposureLock then return end
     local color=gradeState.effect
     local target=gradeState.target
     if not color or color.Parent~=Lighting or not color.Enabled or not target then return end
@@ -1182,7 +1263,7 @@ local function updateDynamicLighting()
     end
     if S.exposureLock then
         targets.ExposureCompensation=nil
-        targets.Brightness=nil
+        targets.Brightness=nil;targets.Ambient=nil;targets.OutdoorAmbient=nil
     end
     for key,target in pairs(targets) do
         local current=safeGet(Lighting,key)
@@ -2010,16 +2091,32 @@ local function applyCharacter(model)
         end
     end
 end
-local function scanCharacters()
-    local seen={}
-    for _,player in ipairs(Players:GetPlayers())do
-        local ch=player.Character
-        if ch then seen[ch]=true;applyCharacter(ch)end
+-- Seed once, then maintain membership even when the suite is disabled.
+Suite.MapIndex={parts={},humanoids={},ready=false}
+function Suite.MapIndex.add(obj)
+    if obj:IsA("BasePart") then Suite.MapIndex.parts[obj]=true
+    elseif obj:IsA("Humanoid") then Suite.MapIndex.humanoids[obj]=true end
+end
+function Suite.MapIndex.seed()
+    local index=Suite.MapIndex
+    if index.ready then return end
+    for _,obj in ipairs(Workspace:GetDescendants()) do
+        if (obj:IsA("BasePart") or obj:IsA("Humanoid")) and not obj:IsDescendantOf(wetRoot) then index.add(obj) end
     end
-    for _,obj in ipairs(Workspace:GetDescendants())do
-        if obj:IsA("Model") and not seen[obj]
-            and obj:FindFirstChildOfClass("Humanoid") then
-            applyCharacter(obj)
+    index.ready=true
+end
+local function scanCharacters()
+    if not S.charEnabled then return end
+    Suite.MapIndex.seed()
+    local seen={}
+    for _,player in ipairs(Players:GetPlayers()) do
+        local ch=player.Character
+        if ch then seen[ch]=true;applyCharacter(ch) end
+    end
+    for humanoid in pairs(Suite.MapIndex.humanoids) do
+        local model=humanoid.Parent
+        if model and model:IsA("Model") and not seen[model] then
+            seen[model]=true;applyCharacter(model)
         end
     end
 end
@@ -2306,7 +2403,10 @@ local function scanWet()
             ensureWetRoot()
             local generation=wetGeneration
             local count=0
-            for _,obj in ipairs(Workspace:GetDescendants()) do
+            Suite.MapIndex.seed()
+            local candidates={}
+            for part in pairs(Suite.MapIndex.parts) do candidates[#candidates+1]=part end
+            for _,obj in ipairs(candidates) do
                 if not (Suite.Alive and S.enabled and S.varnishEnabled and S.wetFilmEnabled
                     and generation==wetGeneration) then break end
                 if layerCount>=Performance.budget() then break end
@@ -2556,7 +2656,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.2.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.3.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -2709,9 +2809,9 @@ PresetUI.noMatch=make("TextLabel",nav,{LayoutOrder=999,Size=UDim2.new(1,0,0,25),
 function PresetUI.isBasicTab(name)
     return name=="looks" or name=="creator" or name=="presets" or name=="optics" or name=="system" or name=="keybinds"
 end
-function PresetUI.index(holder,label)
+function PresetUI.index(holder,label,row)
     local data=PresetUI.holderIndex[holder]
-    if data then data.keywords..=" "..string.lower(label) end
+    if data then data.rows[row]=string.lower(label) end
 end
 function PresetUI.filter()
     local query=string.lower(PresetUI.search.Text):match("^%s*(.-)%s*$") or ""
@@ -2723,7 +2823,27 @@ function PresetUI.filter()
         local tabMatch=query=="" or string.find(string.lower(label.." "..group),query,1,true)~=nil
         local found=tabMatch
         for _,data in ipairs(PresetUI.sections[key] or {}) do
-            local matches=tabMatch or string.find(data.keywords,query,1,true)~=nil
+            local direct=false
+            if query~="" then
+                for _,keyword in pairs(data.rows) do
+                    if string.find(keyword,query,1,true) then direct=true;break end
+                end
+            end
+            local all=query=="" or (not direct and (tabMatch or string.find(data.keywords,query,1,true)~=nil))
+            local matches=all
+            for row,keyword in pairs(data.rows) do
+                local hit=all or string.find(keyword,query,1,true)~=nil
+                row.Visible=hit
+                matches=matches or hit
+            end
+            for frame,columns in pairs(data.grids) do
+                local n=0
+                for _,child in ipairs(frame:GetChildren()) do
+                    if child:IsA("TextButton") and child.Visible then n+=1 end
+                end
+                frame.Visible=n>0
+                frame.Size=UDim2.new(1,0,0,math.ceil(n/columns)*40)
+            end
             data.box.Visible=matches
             found=found or matches
         end
@@ -2783,7 +2903,7 @@ local function section(page,label)
         LayoutOrder=2,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1
     })
     make("UIListLayout",holder,{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
-    local data={box=box,keywords=string.lower(label)}
+    local data={box=box,keywords=string.lower(label),rows={},grids={}}
     PresetUI.sections[page.Name]=PresetUI.sections[page.Name] or {}
     table.insert(PresetUI.sections[page.Name],data);PresetUI.holderIndex[holder]=data
     return holder
@@ -2805,7 +2925,9 @@ local function changed(kind)
         S.quality="Custom"
     end
     if kind=="creatorLock" then
-        Suite.Creator.lock=if S.exposureLock then {ev=Lighting.ExposureCompensation,brightness=Lighting.Brightness,cc=gradeState.effect and gradeState.effect.Brightness} else nil
+        local fx=gradeState.effect
+        Suite.Creator.lock=if S.exposureLock then {ev=Lighting.ExposureCompensation,brightness=Lighting.Brightness,
+            grade=if fx then {Brightness=fx.Brightness,Contrast=fx.Contrast,Saturation=fx.Saturation,TintColor=fx.TintColor} else nil} else nil
         if not S.exposureLock and S.enabled and S.lightingEnabled then applyLighting() end
     elseif kind=="uiInput" then
         PresetUI.syncCursor()
@@ -2852,7 +2974,6 @@ local function changed(kind)
     syncControls()
 end
 local function rowButton(holder,label,callback,tint)
-    PresetUI.index(holder,label)
     local btn=make("TextButton",holder,{
         Size=UDim2.new(1,0,0,34),BackgroundColor3=tint or PresetUI.theme.button,
         Text=label,Font=Enum.Font.BuilderSansMedium,TextSize=13,
@@ -2860,6 +2981,7 @@ local function rowButton(holder,label,callback,tint)
     })
     corner(btn,6)
     make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1})
+    PresetUI.index(holder,label,btn)
     track(btn.Activated:Connect(callback))
     track(btn.MouseEnter:Connect(function()
         TweenService:Create(btn,TweenInfo.new(.12),{BackgroundTransparency=.15}):Play()
@@ -2870,8 +2992,8 @@ local function rowButton(holder,label,callback,tint)
     return btn
 end
 local function toggle(holder,label,key,kind)
-    PresetUI.index(holder,label)
     local row=make("Frame",holder,{Size=UDim2.new(1,0,0,36),BackgroundColor3=PresetUI.theme.button,BorderSizePixel=0})
+    PresetUI.index(holder,label,row)
     corner(row,6)
     make("UIStroke",row,{Color=PresetUI.theme.border,Thickness=1})
     make("TextLabel",row,{
@@ -2903,8 +3025,8 @@ local function toggle(holder,label,key,kind)
     draw()
 end
 local function slider(holder,label,key,minValue,maxValue,kind)
-    PresetUI.index(holder,label)
     local row=make("Frame",holder,{Size=UDim2.new(1,0,0,57),BackgroundTransparency=1})
+    PresetUI.index(holder,label,row)
     make("TextLabel",row,{
         Size=UDim2.new(1,-94,0,22),Text=label,TextTruncate=Enum.TextTruncate.AtEnd,
         BackgroundTransparency=1,TextColor3=fg,
@@ -2983,7 +3105,6 @@ local function slider(holder,label,key,minValue,maxValue,kind)
 end
 
 local function optionGrid(holder,values,field,callback,columns)
-    for _,label in ipairs(values) do PresetUI.index(holder,label) end
     local rows=math.ceil(#values/columns)
     local frame=make("Frame",holder,{
         Size=UDim2.new(1,0,0,rows*40),
@@ -2994,6 +3115,7 @@ local function optionGrid(holder,values,field,callback,columns)
         CellPadding=UDim2.fromOffset(7,6),
         SortOrder=Enum.SortOrder.LayoutOrder
     })
+    PresetUI.holderIndex[holder].grids[frame]=columns
     for index,label in ipairs(values)do
         local btn=make("TextButton",frame,{
             Size=UDim2.new(1/columns,-7,0,34),
@@ -3003,6 +3125,7 @@ local function optionGrid(holder,values,field,callback,columns)
             LayoutOrder=index,AutoButtonColor=false
         })
         corner(btn,6)
+        PresetUI.index(holder,label,btn)
         local function draw()
             local on=S[field]==label
             btn.BackgroundColor3=if on then blue else PresetUI.theme.button
@@ -3261,8 +3384,8 @@ rowButton(colorSection,"Reset Color Grading",function()
 end,PresetUI.theme.button)
 
 if Suite.V4.allowed() then
-    PresetUI.freecamSection=section(pages.optics,"CINEMATIC FREECAM • SHIFT + P")
-    rowButton(PresetUI.freecamSection,"Toggle Freecam (Shift + P)",function() Suite.Freecam.toggle() end)
+    PresetUI.freecamSection=section(pages.optics,"CINEMATIC FREECAM")
+    rowButton(PresetUI.freecamSection,"Toggle Freecam • see Keybinds",function() Suite.Freecam.toggle() end)
     slider(PresetUI.freecamSection,"Camera Travel Speed","freecamSpeed",4,64,"freecam")
     slider(PresetUI.freecamSection,"Movement Smoothness","freecamSmoothness",0,1,"freecam")
     slider(PresetUI.freecamSection,"Camera FOV","freecamFov",20,100,"freecam")
@@ -3697,7 +3820,7 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.2.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.3.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
@@ -3974,7 +4097,7 @@ rowButton(PresetUI.keySection,"Reset Menu Shortcut",function()
 end)
 make("TextLabel",PresetUI.keySection,{Size=UDim2.new(1,0,0,58),BackgroundTransparency=1,TextWrapped=true,
     Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,TextXAlignment=Enum.TextXAlignment.Left,
-    Text="One active menu key at a time. Right Ctrl is reserved for VD Hub. Shift+P remains the owner-only camera shortcut. The launcher also opens the menu."})
+    Text="One active menu key at a time. Right Ctrl is reserved for VD Hub. Camera shortcuts are separate. The launcher also opens the menu."})
 local d=section(pages.system,"SYSTEM")
 rowButton(d,"Open Keybind Settings",function()
     PresetUI.search.Text="";showTab("keybinds");syncControls()
@@ -4139,7 +4262,7 @@ function Suite.Freecam.start()
         end)
     end)
     if not ok then Suite.LastVisualError=tostring(err);f.stop("Freecam unavailable");return end
-    status="Freecam active • Shift+P to exit";syncControls()
+    status="Freecam active • Shift+"..Suite.Creator.keys.toggle.." to exit";syncControls()
 end
 function Suite.Freecam.toggle()
     if Suite.Freecam.active then Suite.Freecam.stop("Freecam stopped") else Suite.Freecam.start() end
@@ -4169,7 +4292,14 @@ do
         f.velocity=Vector3.zero
         c.playing=true;c.segment=1;c.time=0
         c.origin={cf=Workspace.CurrentCamera.CFrame,fov=Workspace.CurrentCamera.FieldOfView}
-        if c.origin.cf==c.points[1].cf and math.abs(c.origin.fov-c.points[1].fov)<.01 then c.segment=2 end
+        if (c.origin.cf.Position-c.points[1].cf.Position).Magnitude<.01 then c.segment=2 end
+        c.approach=if c.segment==1 then c.origin else nil
+    end
+    -- Cubic Hermite with shared tangents. Only the first and last points ease to rest.
+    function c.curve(prev,a,b,nextValue,t)
+        local m0=if prev then (b-prev)*.5 else (b-a)*0
+        local m1=if nextValue then (nextValue-a)*.5 else (b-a)*0
+        return a+(b-a)*(t*t*(3-2*t))+m0*(t*(1-t)*(1-t))+m1*(t*t*(t-1))
     end
     function c.pathStep(f,cam,dt)
         local b=c.points[c.segment]
@@ -4177,8 +4307,15 @@ do
         local a=if c.segment==1 then c.origin else c.points[c.segment-1]
         c.time+=math.min(dt,.1)
         local t=clamp(c.time/S.segmentSeconds,0,1)
-        local u=t*t*(3-2*t)
-        local pose=a.cf:Lerp(b.cf,u)
+        local i=c.segment
+        local prev=if i==2 then c.approach elseif i>2 then c.points[i-2] else nil
+        local following=c.points[i+1]
+        local pos=c.curve(prev and prev.cf.Position,a.cf.Position,b.cf.Position,following and following.cf.Position,t)
+        local u=t
+        if not prev and not following then u=t*t*(3-2*t)
+        elseif not prev then u=t*t*(2-t)
+        elseif not following then u=t+t*t*(1-t) end
+        local pose=CFrame.new(pos)*a.cf.Rotation:Lerp(b.cf.Rotation,u)
         local delta=pose.Position-f.pos
         if delta.Magnitude>.00001 and Workspace:Raycast(f.pos,delta.Unit*(delta.Magnitude+.35),f.params) then
             c.playing=false;status="Path stopped at solid geometry";return
@@ -4186,10 +4323,10 @@ do
         f.pos=pose.Position;f.pitch,f.yaw,f.roll=pose:ToOrientation()
         f.goalPitch=f.pitch;f.goalYaw=f.yaw
         S.shotRoll=clamp(math.deg(f.roll),-45,45)
-        f.fov=clamp(a.fov+(b.fov-a.fov)*u,20,100);S.freecamFov=f.fov
+        f.fov=clamp(c.curve(prev and prev.fov,a.fov,b.fov,following and following.fov,t),20,100);S.freecamFov=f.fov
         cam.CFrame=pose;cam.Focus=pose*CFrame.new(0,0,-16);cam.FieldOfView=f.fov
         if t>=1 then
-            c.time=0;c.segment+=1
+            c.time=math.max(0,c.time-S.segmentSeconds);c.segment+=1
             if c.segment>#c.points then c.playing=false;status="Path complete" end
         end
     end
@@ -4203,14 +4340,37 @@ do
     function c.compare()
         if c.before then
             local saved=c.before;c.before=nil
-            applySnapshot(saved.data);c.lock=saved.lock
-            fullApply();CameraEngine.setProfile(saved.profile)
+            S.enabled=true
+            if S.lightingEnabled then applyLighting();CameraEngine.setProfile(saved.profile) end
+            for _,layer in pairs(layers) do safeSet(layer,"LocalTransparencyModifier",0) end
+            if S.charEnabled then scanCharacters() end
+            if c.dirty then task.spawn(scanWet) end
+            c.dirty=false;Performance.resetWindow()
             status="After • Visual Suite restored"
         elseif S.enabled then
-            c.before={data=snapshot(),profile=CameraEngine.profile,lock=c.lock}
-            restoreAll();status="Before • press menu key to restore"
+            c.before={profile=CameraEngine.profile}
+            c.dirty=scanRunning
+            S.enabled=false;wetGeneration+=1
+            for _,layer in pairs(layers) do safeSet(layer,"LocalTransparencyModifier",1) end
+            restoreCharacterOnly();restoreLighting()
+            status="Before • press menu key to restore"
         else status="Enable Visual Suite first";syncControls();return end
         c.capture(true)
+    end
+    if Suite.V4.allowed() then
+        local shortcuts=section(pages.keybinds,"CAMERA SHORTCUTS")
+        for _,entry in ipairs({{"toggle","Shift + "},{"mark","Add point • "},{"play","Play / stop • "}}) do
+            local action,prefix=entry[1],entry[2]
+            local button=rowButton(shortcuts,prefix.."change key",function()
+                local current=table.find(c.keyOptions,c.keys[action])
+                for offset=1,#c.keyOptions do
+                    if c.bind(action,c.keyOptions[(current+offset-1)%#c.keyOptions+1]) then break end
+                end
+                status=if saveContainer() then "Camera keys saved" else "Camera keys changed for this session"
+                syncControls()
+            end)
+            redraw[#redraw+1]=function() button.Text=prefix..c.keys[action].."  •  click to cycle" end
+        end
     end
     local tools=section(pages.creator,"CAPTURE • MENU KEY RETURNS TO CONTROLS")
     toggle(tools,"Lock Suite exposure and brightness","exposureLock","creatorLock")
@@ -4222,7 +4382,7 @@ do
     rowButton(tools,"Before / After • original view",c.compare)
     make("TextLabel",tools,{Size=UDim2.new(1,0,0,52),BackgroundTransparency=1,TextWrapped=true,
         Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
-        Text="In Before view, press the menu key once to restore effects, twice to reopen. Clean capture hides guides too. Regain controls with the menu key or by switching windows."})
+        Text="In Before view, press the menu key once to restore effects, twice to reopen. Clean capture hides guides too. Use your menu key to exit capture. Alt+Tab keeps capture active."})
     local focus=section(pages.creator,"RACK FOCUS • DISTANCE IN STUDS")
     slider(focus,"Start distance","focusA",1,200,"creator")
     slider(focus,"End distance","focusB",1,200,"creator")
@@ -4253,11 +4413,11 @@ do
                 S.freecamFov=spec[2];S.freecamSpeed=spec[3];status=spec[1].." lens selected";syncControls()
             end)
         end
-        local path=section(pages.creator,"CAMERA PATH • SESSION ONLY")
+        local path=section(pages.creator,"CAMERA PATH • SAVE WITH SCENE")
         local pathInfo=make("TextLabel",path,{Size=UDim2.new(1,0,0,45),BackgroundTransparency=1,
             TextWrapped=true,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub})
         redraw[#redraw+1]=function()
-            pathInfo.Text=#c.points.."/24 points • In freecam: K adds a point, L plays or stops. A clear approach to the first point is required."
+            pathInfo.Text=#c.points.."/24 points • "..c.keys.mark.." adds a point, "..c.keys.play.." plays or stops. Save a scene to keep the path."
         end
         slider(path,"Seconds per segment","segmentSeconds",.5,15,"creator")
         rowButton(path,"Add current camera",c.mark)
@@ -4265,13 +4425,21 @@ do
         rowButton(path,"Undo last point",function() if #c.points>0 then table.remove(c.points) end;syncControls() end)
         rowButton(path,"Clear path",function() table.clear(c.points);syncControls() end)
     end
-    local scene=section(pages.creator,"SCENES • SESSION ONLY")
+    local scene=section(pages.creator,"SCENES • SAVE AND LOAD")
+    local sceneInfo=make("TextLabel",scene,{Size=UDim2.new(1,0,0,36),BackgroundTransparency=1,TextWrapped=true,
+        Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub})
+    redraw[#redraw+1]=function()
+        local slots={}
+        for id=1,4 do if c.scenes[id] then table.insert(slots,tostring(id)) end end
+        sceneInfo.Text=(if diskSaveAvailable then "Local storage" else "Session only").." • Saved slots: "..(#slots>0 and table.concat(slots,", ") or "none")
+    end
     for index=1,4 do
         local id=index
         rowButton(scene,"Save scene "..id,function()
             if not S.enabled then status="Enable Visual Suite first";syncControls();return end
-            c.scenes[id]={data=snapshot(),profile=CameraEngine.profile,lock=c.lock,points=table.clone(c.points)}
-            status="Saved scene "..id;syncControls()
+            c.scenes[id]={data=snapshot(),profile=CameraEngine.profile,lock=c.lock,place=tostring(game.PlaceId),points=table.clone(c.points)}
+            status=if saveContainer() then "Saved scene "..id.." locally" else "Scene "..id.." saved for session only"
+            syncControls()
         end)
         rowButton(scene,"Load scene "..id,function()
             local saved=c.scenes[id]
@@ -4279,7 +4447,7 @@ do
             local key,cursor,scaleValue=S.menuKey,S.freeCursor,S.uiScale
             restoreAll();applySnapshot(saved.data);c.lock=saved.lock
             S.menuKey=key;S.freeCursor=cursor;S.uiScale=scaleValue
-            c.points=table.clone(saved.points)
+            c.points=if Suite.V4.allowed() and saved.place==tostring(game.PlaceId) then table.clone(saved.points) else {}
             fullApply();CameraEngine.setProfile(saved.profile);status="Loaded scene "..id;syncControls()
         end)
     end
@@ -4351,10 +4519,7 @@ track(UIS.InputEnded:Connect(function(input)
 end))
 track(UIS.WindowFocusReleased:Connect(function()
     if Suite.Freecam.active then Suite.Freecam.stop("Freecam ended when window lost focus") end
-    if Suite.Creator.clean then
-        if Suite.Creator.before then Suite.Creator.compare() end
-        Suite.Creator.capture(false)
-    end
+    -- Keep capture and comparison state intact when switching to OBS.
     if activeSlider then
         local drag=activeSlider;activeSlider=nil
         if drag.page then drag.page.ScrollingEnabled=true end
@@ -4371,12 +4536,12 @@ track(UIS.InputBegan:Connect(function(input,processed)
         else creator.capture(false);PresetUI.setMenuOpen(true);syncControls() end
         return
     end
-    if Suite.Freecam.active and input.KeyCode==Enum.KeyCode.K then creator.mark();return end
-    if Suite.Freecam.active and input.KeyCode==Enum.KeyCode.L then
+    if Suite.Freecam.active and input.KeyCode.Name==creator.keys.mark then creator.mark();return end
+    if Suite.Freecam.active and input.KeyCode.Name==creator.keys.play then
         if creator.playing then creator.playing=false else creator.play() end
         return
     end
-    if input.KeyCode==Enum.KeyCode.P and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
+    if input.KeyCode.Name==creator.keys.toggle and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
         if Suite.V4.allowed() then Suite.Freecam.toggle() end
         return
     end
@@ -4407,7 +4572,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.2"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.3"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -4418,7 +4583,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.2.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.3.0"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -4513,6 +4678,8 @@ local function scheduleMapRecovery()
 end
 track(Workspace.DescendantRemoving:Connect(function(obj)
     if obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
+    if Suite.Creator.before and layers[obj] then Suite.Creator.dirty=true end
+    Suite.MapIndex.parts[obj]=nil;Suite.MapIndex.humanoids[obj]=nil
     pendingMapParts[obj]=nil
     if obj:IsA("BasePart") then
         -- The event runs before removal. Release the layer slot immediately,
@@ -4548,7 +4715,10 @@ track(Workspace.DescendantRemoving:Connect(function(obj)
     end
 end))
 track(Workspace.DescendantAdded:Connect(function(obj)
-    if not autoActive() or obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
+    if obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
+    if Suite.MapIndex.ready then Suite.MapIndex.add(obj) end
+    if Suite.Creator.before and obj:IsA("BasePart") then Suite.Creator.dirty=true end
+    if not autoActive() then return end
     if obj:IsA("BasePart") or obj:IsA("Humanoid") then
         queueMapPart(obj)
     elseif (obj.Name=="AccessoryWeld" or obj:IsA("SurfaceAppearance") or obj:IsA("WrapLayer")
@@ -4596,7 +4766,7 @@ task.spawn(function()
             if not ok then Suite.LastVisualError=tostring(err) end
         end
         if Suite.Alive and S.enabled and S.lightingEnabled then
-            if S.adaptiveAtmosphere then
+            if S.adaptiveAtmosphere and not S.exposureLock then
                 local ok,err=pcall(AtmosphereEngine.update,false)
                 if not ok then Suite.LastVisualError=tostring(err) end
             end
@@ -4606,7 +4776,7 @@ task.spawn(function()
                 local opticsOk,opticsErr=pcall(Suite.Optics.sync)
                 if not opticsOk then Suite.LastVisualError=tostring(opticsErr) end
             end
-            if Suite.V4.active() then
+            if Suite.V4.active() and not S.exposureLock then
                 local bloomOK,bloomErr=pcall(Performance.applyBloom)
                 if not bloomOK then Suite.LastVisualError=tostring(bloomErr) end
             end
@@ -4644,7 +4814,7 @@ end)
 task.spawn(function()
     while Suite.Alive do
         task.wait(2)
-        if Suite.Alive and next(layers) then
+        if Suite.Alive and S.enabled and next(layers) then
             local ok,err=pcall(ReflectionEngine.maintain)
             if not ok then Suite.LastVisualError=tostring(err) end
         end
@@ -4666,6 +4836,7 @@ function Suite:Destroy()
     S.enabled=false;PresetUI.setMenuOpen(false)
     scanRequested=false
     table.clear(pendingMapParts)
+    table.clear(Suite.MapIndex.parts);table.clear(Suite.MapIndex.humanoids)
     for _,conn in pairs(characterConnections) do conn:Disconnect() end
     table.clear(characterConnections)
     for _,conn in ipairs(connections)do pcall(function()conn:Disconnect()end)end
@@ -4683,4 +4854,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.2.0] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.3.0] Menu key: "..S.menuKey)
