@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.1.0 | Native Monochrome & Cinematic Camera
+-- XandMe Wet Visual Suite v4.1.1 | Independent Menu Controls
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -84,8 +84,14 @@ local S={
     terrainWaterReflectance=.22,terrainWaterTransparency=.25,
     terrainWaterWaveSize=.16,terrainWaterWaveSpeed=14,
     quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",advancedUI=true,uiScale=1,
+    menuKey="RightAlt",freeCursor=true,
 }
 Suite.Settings=S
+-- Independent visual-menu shortcuts; never acquire VD's RightControl or the Shift+P chord.
+Suite.MenuKeys={"RightAlt","F3","F6","F7","F8","Insert","Home","End"}
+function Suite.MenuKeyAllowed(name)
+    return type(name)=="string" and table.find(Suite.MenuKeys,name)~=nil
+end
 Suite.V4={name="Cinematic Reference V4",budgetFactors={1,.60,.28,0},
     glossCaps={metal=.30,polished=.18,plastic=.12,stone=.08,wood=.035,leather=.045},
     wetCaps={stone=.065,polished=.16,metal=.17},wetWeights={stone=.42,polished=1,metal=.85}}
@@ -321,6 +327,7 @@ end
 -- Saved presets only contain whitelisted visual parameters.
 local SAVE_FIELDS={
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","uiScale","performanceScaleOptics",
+    "menuKey","freeCursor",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
     "smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve",
@@ -426,6 +433,7 @@ function PresetUI.validate(data)
                 local bounds=FIELD_RANGES[key]
                 if not bounds or value~=value or math.abs(value)==math.huge
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
+            elseif key=="menuKey" and not Suite.MenuKeyAllowed(value) then return nil,"Invalid or reserved menu key"
             elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
             elseif key=="smartLook" and not Suite.SmartLooks[value] then return nil,"Smart correction look tidak dikenal"
@@ -462,6 +470,8 @@ local function applySnapshot(data)
             end
         elseif type(current)=="boolean" and type(value)=="boolean" then
             S[key]=value
+        elseif key=="menuKey" and Suite.MenuKeyAllowed(value) then
+            S.menuKey=value
         elseif key=="wetMode" and (value=="Original V9" or value=="Original V10" or value=="Adaptive") then
             S[key]=value
         elseif key=="mode" and type(value)=="string" and MODE_PROFILES[value] then
@@ -2394,7 +2404,7 @@ local function applyQuality(name)
     -- All quality presets start from one complete baseline. Session/UI
     -- preferences and user-selected time mode are kept unless overridden.
     local keep={enabled=true,autoApply=true,adaptivePerformance=true,targetFPS=true,
-        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,uiScale=true,quality=true,mode=true,wetMode=true,
+        performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,uiScale=true,menuKey=true,freeCursor=true,quality=true,mode=true,wetMode=true,
         freecamSpeed=true,freecamSmoothness=true,freecamFov=true,freecamSensitivity=true,
         charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true,
         shinyHair=true,shinyHeadAccessories=true,cinematicStrength=true}
@@ -2497,7 +2507,7 @@ make("UIStroke",main,{Color=PresetUI.theme.border,Thickness=1})
 local scale=make("UIScale",main,{Scale=1})
 local topbar=make("TextButton",main,{
     Size=UDim2.new(1,0,0,62),BackgroundColor3=dark,BorderSizePixel=0,Text="",
-    AutoButtonColor=false
+    AutoButtonColor=false,Modal=false
 })
 local brand=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,30),Position=UDim2.fromOffset(16,7),
@@ -2507,7 +2517,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.1.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.1.1",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -2557,9 +2567,24 @@ Performance.header=make("TextLabel",content,{Position=UDim2.fromOffset(14,31),
     Size=UDim2.new(1,-28,0,16),BackgroundTransparency=1,Text="FPS -- | -- ms",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
     TextTruncate=Enum.TextTruncate.AtEnd})
+-- Native GUI modal releases the pointer only while our menu is visible.
+-- No MouseBehavior heartbeat, no global cursor fighting, no VD dependency.
+function PresetUI.syncCursor()
+    local wantsModal=Suite.Alive and S.freeCursor and S.menuOpen and main.Visible
+    if topbar.Modal~=wantsModal then topbar.Modal=wantsModal end
+end
+function PresetUI.setMenuOpen(open)
+    open=open==true and Suite.Alive
+    if open and Suite.Freecam and Suite.Freecam.active then
+        Suite.Freecam.stop("Freecam stopped to open menu")
+    end
+    S.menuOpen=open
+    main.Visible=open
+    PresetUI.syncCursor()
+    if not open and PresetUI.toastGroup then PresetUI.toastGroup.Visible=false end
+end
 track(PresetUI.minimize.Activated:Connect(function()
-    S.menuOpen=false;main.Visible=false
-    if PresetUI.toastGroup then PresetUI.toastGroup.Visible=false end
+    PresetUI.setMenuOpen(false)
 end))
 track(closeButton.Activated:Connect(function() Suite:Destroy() end))
 local statusLabel=make("TextLabel",content,{
@@ -2605,7 +2630,7 @@ local names={
     {"color","Color Correction","RENDERING"},{"varnish","Reflection","RENDERING"},
     {"optics","Camera & Optics","RENDERING"},{"fog","Sky & Weather","RENDERING"},
     {"characters","Characters","RENDERING"},
-    {"performance","Performance","SYSTEM"},{"system","Settings","SYSTEM"},{"diagnostics","Diagnostics","SYSTEM"}
+    {"performance","Performance","SYSTEM"},{"system","Settings","SYSTEM"},{"keybinds","Keybinds","SYSTEM"},{"diagnostics","Diagnostics","SYSTEM"}
 }
 PresetUI.groups={};PresetUI.sections={};PresetUI.holderIndex={}
 do
@@ -2641,7 +2666,7 @@ end
 PresetUI.noMatch=make("TextLabel",nav,{LayoutOrder=999,Size=UDim2.new(1,0,0,25),BackgroundTransparency=1,
     Text="No matching settings",TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11,Visible=false})
 function PresetUI.isBasicTab(name)
-    return name=="looks" or name=="presets" or name=="optics" or name=="system"
+    return name=="looks" or name=="presets" or name=="optics" or name=="system" or name=="keybinds"
 end
 function PresetUI.index(holder,label)
     local data=PresetUI.holderIndex[holder]
@@ -2729,6 +2754,7 @@ local function syncControls()
     if PresetUI.switch.Text~=(if S.advancedUI then "Advanced" else "Basic") then showTab(S.selectedTab) end
     if PresetUI.resize and PresetUI.lastScale~=S.uiScale then PresetUI.resize() end
     statusLabel.Text=string.format("%s  |  %s · %s",status,if Suite.V4.active() and S.quality=="Custom" then "V4 Custom" else S.quality,S.mode)
+    PresetUI.syncCursor()
     PresetUI.notify(status)
     if not main.Visible then PresetUI.toastGroup.Visible=false end
     if Performance.draw then Performance.draw() end
@@ -2737,7 +2763,9 @@ local function changed(kind)
     if kind=="camera" or kind=="color" or kind=="materials" or kind=="char" or kind=="wet" or kind=="wetValues" or kind=="lighting" or kind=="fog" or kind=="gi" or kind=="optics" or kind=="weather" or kind=="weatherValues" then
         S.quality="Custom"
     end
-    if kind=="ui" then
+    if kind=="uiInput" then
+        PresetUI.syncCursor()
+    elseif kind=="ui" then
         if PresetUI.resize then PresetUI.resize() end
     elseif kind=="materials" then
         if S.enabled and S.charEnabled then refreshKnownCharacters() else restoreCharacterOnly() end
@@ -3225,7 +3253,7 @@ rowButton(focusSection,"Portrait Mode (4:5 guide)",function()
         status="Aktifkan suite dan lighting dahulu";syncControls();return
     end
     CameraEngine.setProfile("Portrait")
-    S.menuOpen=false;main.Visible=false
+    PresetUI.setMenuOpen(false)
     status="Portrait mode aktif";syncControls()
 end)
 rowButton(focusSection,"Photography Mode (2.39:1 guide)",function()
@@ -3233,7 +3261,7 @@ rowButton(focusSection,"Photography Mode (2.39:1 guide)",function()
         status="Aktifkan suite dan lighting dahulu";syncControls();return
     end
     CameraEngine.setProfile("Photography")
-    S.menuOpen=false;main.Visible=false
+    PresetUI.setMenuOpen(false)
     status="Photography mode aktif";syncControls()
 end)
 rowButton(focusSection,"Exit Photo Mode",function()
@@ -3621,9 +3649,10 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.1.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Version="4.1.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
         FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamAuthorized=Suite.V4.allowed(),
+        MenuKey=S.menuKey,FreeCursor=S.freeCursor,
         Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" else "Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
         GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
@@ -3880,7 +3909,26 @@ if RunService:IsStudio() then
         syncControls()
     end)
 end
+PresetUI.keySection=section(pages.keybinds,"MENU SHORTCUT")
+PresetUI.keyStatus=make("TextLabel",PresetUI.keySection,{Size=UDim2.new(1,0,0,30),BackgroundTransparency=1,
+    TextColor3=fg,Font=Enum.Font.BuilderSansMedium,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
+redraw[#redraw+1]=function()
+    PresetUI.keyStatus.Text="Open / close Visual Suite: "..S.menuKey
+end
+optionGrid(PresetUI.keySection,Suite.MenuKeys,"menuKey",function(key)
+    if Suite.MenuKeyAllowed(key) then S.menuKey=key;status="Menu key: "..key end
+end,2)
+toggle(PresetUI.keySection,"Free cursor while menu is open","freeCursor","uiInput")
+rowButton(PresetUI.keySection,"Reset Menu Shortcut",function()
+    S.menuKey="RightAlt";S.freeCursor=true;PresetUI.syncCursor();status="Menu shortcut reset";syncControls()
+end)
+make("TextLabel",PresetUI.keySection,{Size=UDim2.new(1,0,0,58),BackgroundTransparency=1,TextWrapped=true,
+    Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,TextXAlignment=Enum.TextXAlignment.Left,
+    Text="One active menu key at a time. Right Ctrl is reserved for VD Hub. Shift+P remains the owner-only camera shortcut. The launcher also opens the menu."})
 local d=section(pages.system,"SYSTEM")
+rowButton(d,"Open Keybind Settings",function()
+    PresetUI.search.Text="";showTab("keybinds");syncControls()
+end)
 slider(d,"Interface Scale","uiScale",.75,1.2,"ui")
 rowButton(d,"Center Window / Reset UI Scale",function()
     S.uiScale=1;if PresetUI.resize then PresetUI.resize() end;status="Interface reset";syncControls()
@@ -4028,8 +4076,9 @@ function Suite.Freecam.start()
     f.active=true
     local ok,err=pcall(function()
         cam.CameraType=Enum.CameraType.Scriptable
+        PresetUI.setMenuOpen(false)
         UIS.MouseBehavior=Enum.MouseBehavior.LockCenter;UIS.MouseIconEnabled=false
-        S.menuOpen=false;main.Visible=false;launcher.Visible=false;PresetUI.toastGroup.Visible=false
+        launcher.Visible=false;PresetUI.toastGroup.Visible=false
         f.service:BindActionAtPriority(f.action,f.input,false,Enum.ContextActionPriority.High.Value,
             Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Q,Enum.KeyCode.E,Enum.KeyCode.Space)
         RunService:BindToRenderStep(f.binding,Enum.RenderPriority.Camera.Value+1,function(dt)
@@ -4108,8 +4157,7 @@ track(UIS.InputEnded:Connect(function(input)
         local moved=launcherDrag.moved
         launcherDrag=nil
         if not moved then
-            S.menuOpen=not S.menuOpen
-            main.Visible=S.menuOpen
+            PresetUI.setMenuOpen(not S.menuOpen)
         end
     end
     if panelDrag and ((panelDrag.touch and input==panelDrag.input) or
@@ -4132,16 +4180,14 @@ track(UIS.InputBegan:Connect(function(input,processed)
         if Suite.V4.allowed() then Suite.Freecam.toggle() end
         return
     end
-    if input.KeyCode==Enum.KeyCode.RightAlt or input.KeyCode==Enum.KeyCode.F3 then
-        if Suite.Freecam.active then Suite.Freecam.stop("Freecam stopped to open menu") end
-        S.menuOpen=not S.menuOpen;main.Visible=S.menuOpen
+    if Suite.MenuKeyAllowed(S.menuKey) and input.KeyCode.Name==S.menuKey then
+        PresetUI.setMenuOpen(not S.menuOpen)
     end
 end))
 track(launcher.Activated:Connect(function()
     local t=UIS:GetLastInputType()
     if t==Enum.UserInputType.Keyboard or t==Enum.UserInputType.Gamepad1 then
-        S.menuOpen=not S.menuOpen
-        main.Visible=S.menuOpen
+        PresetUI.setMenuOpen(not S.menuOpen)
     end
 end))
 local function resize()
@@ -4172,7 +4218,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.1.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.1.1"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -4417,7 +4463,7 @@ function Suite:Destroy()
     if not self.Alive then return end
     self.Alive=false
     if Suite.Freecam then Suite.Freecam.stop("Suite closed") end
-    S.enabled=false;S.menuOpen=false
+    S.enabled=false;PresetUI.setMenuOpen(false)
     scanRequested=false
     table.clear(pendingMapParts)
     for _,conn in pairs(characterConnections) do conn:Disconnect() end
@@ -4437,4 +4483,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.1.0] Monochrome UI ready. RightAlt / F3.")
+print("[XandMe Wet Visual Suite v4.1.1] Menu key: "..S.menuKey)
