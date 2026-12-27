@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.6.0 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.7.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -60,6 +60,8 @@ local S={
     v4GlossBody=.55,v4GlossAccessory=.85,v4GlossHair=.30,v4BloomResponse=.70,
     directorInterval=.5,directorGloss=0,charEnabled=true,charReflectance=.30,shinyAccessories=true,shinyHead=false,
     shinyHair=false,shinyHeadAccessories=false,cinematicStrength=1,
+    enhancedCharGloss=false,glossBodyWeight=.75,glossAccessoryWeight=1,glossHairWeight=.30,glossHeadWeight=.25,
+    enhancedVegetation=true,enhancedWood=true,enhancedMetal=true,enhancedDecor=false,enhancedMapGloss=.75,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
     applyToNamedObjects=true,overlayReflectance=.01,
     overlayTransparency=.85,overlayDarkness=.12,overlayExpand=.04,
@@ -351,6 +353,8 @@ local SAVE_FIELDS={
     "v4GlossBody","v4GlossAccessory","v4GlossHair","v4BloomResponse",
     "enabled","autoApply","charEnabled","charReflectance","directorGloss","directorInterval","shinyHead",
     "shinyHair","shinyHeadAccessories","cinematicStrength",
+    "enhancedCharGloss","glossBodyWeight","glossAccessoryWeight","glossHairWeight","glossHeadWeight",
+    "enhancedVegetation","enhancedWood","enhancedMetal","enhancedDecor","enhancedMapGloss",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
     "overlayDarkness","overlayExpand","maxLayers","lightingEnabled",
@@ -372,7 +376,8 @@ local SAVE_FIELDS={
 }
 local FIELD_RANGES={
     shotRoll={-45,45},segmentSeconds={.5,15},rackSeconds={.25,10},focusA={1,200},focusB={1,200},
-    textureDetail={0,1},specularBalance={0,1},
+    textureDetail={0,1},specularBalance={0,1},enhancedMapGloss={0,1},
+    glossBodyWeight={0,1},glossAccessoryWeight={0,1},glossHairWeight={0,1},glossHeadWeight={0,1},
     v4ExposureStrength={0,1},v4WetResponse={0,1},v4GlossBody={0,1},
     v4GlossAccessory={0,1},v4GlossHair={0,1},v4BloomResponse={0,1},
     smartStrength={0,1},smartTone={0,1},smartColor={0,1},smartPreserve={0,1},
@@ -443,7 +448,7 @@ function PresetUI.validate(data)
                 if not bounds or value~=value or math.abs(value)==math.huge
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
             elseif key=="menuKey" and not Suite.MenuKeyAllowed(value) then return nil,"Invalid or reserved menu key"
-            elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
+            elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="V9 Enhanced" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
             elseif key=="mode" and not MODE_PROFILES[value] then return nil,"Mode tidak dikenal"
             elseif key=="smartLook" and not Suite.SmartLooks[value] then return nil,"Smart correction look tidak dikenal"
             elseif key=="giMode" and not Suite.GIBudgets[value] then return nil,"GI mode tidak dikenal"
@@ -481,7 +486,7 @@ local function applySnapshot(data)
             S[key]=value
         elseif key=="menuKey" and Suite.MenuKeyAllowed(value) then
             S.menuKey=value
-        elseif key=="wetMode" and (value=="Original V9" or value=="Original V10" or value=="Adaptive") then
+        elseif key=="wetMode" and (value=="Original V9" or value=="Original V10" or value=="V9 Enhanced" or value=="Adaptive") then
             S[key]=value
         elseif key=="mode" and type(value)=="string" and MODE_PROFILES[value] then
             S[key]=value
@@ -732,7 +737,8 @@ local function dropLayer(part)
     if not layer then return end
     layers[part]=nil
     layerCount=math.max(0,layerCount-1)
-    pcall(function()layer:Destroy()end)
+    if layer==part then restoreManaged(part,"Reflectance")
+    else pcall(function()layer:Destroy()end) end
 end
 local function clearLayers()
     wetGeneration+=1
@@ -2042,7 +2048,7 @@ function MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,he
         node=node.Parent
     end
     if not accessory then
-        if onHead then return if not headEnabled then nil elseif Suite.V4.active() then "head" else "body" end
+        if onHead then return if not headEnabled then nil elseif Suite.V4.active() or S.enhancedCharGloss then "head" else "body" end
         return "body"
     end
     local kind=accessory.AccessoryType.Name
@@ -2085,6 +2091,20 @@ function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled,hairE
         local reflectance=math.max(original,math.min(cap,requested*weight))
         if reflectance<=original+.001 then restorePart(part);return false end
         if not managedSet(part,"Reflectance",reflectance) then restorePart(part);return false end
+        partOriginals[part]=true
+        return true
+    end
+    if S.enhancedCharGloss then
+        restoreManaged(part,"Material")
+        if MaterialEngine.protectedSurface(part,true) or part.Transparency>.02 then restorePart(part);return false end
+        local class=MaterialEngine.classes[part.Material.Name]
+        local cap=({metal=.90,polished=.72,plastic=.62,stone=.42,wood=.32,leather=.26,fabric=.18,matte=.16,corroded=.36})[class] or 0
+        local weight=if target=="hair" then S.glossHairWeight elseif target=="head" then S.glossHeadWeight
+            elseif target=="body" then S.glossBodyWeight else S.glossAccessoryWeight
+        local original=managedBase(part,"Reflectance") or 0
+        local gloss=math.min(cap,clamp(requested,0,1)*weight)
+        if gloss<=original+.001 then restorePart(part);return false end
+        if not managedSet(part,"Reflectance",gloss) then restorePart(part);return false end
         partOriginals[part]=true
         return true
     end
@@ -2193,7 +2213,61 @@ local ReflectionEngine={
     caps={stone=.075,polished=.13,metal=.15,plastic=.045},
     weights={stone=.85,polished=1,metal=.85,plastic=.45},
 }
+-- Enhanced mode retains V9 on slabs, but irregular objects use native
+-- reflectance instead of duplicated transparent geometry.
+ReflectionEngine.vegetationTokens={tree=true,trees=true,trunk=true,bark=true,branch=true,branches=true,leaf=true,leaves=true,foliage=true,plant=true,plants=true,grass=true,flower=true,flowers=true,bush=true,pohon=true,daun=true,rumput=true}
+function ReflectionEngine.vegetation(part)
+    if part.Material==Enum.Material.Grass or part.Material==Enum.Material.LeafyGrass then return true end
+    local node=part
+    for _=1,4 do
+        if not node or node==Workspace then break end
+        local name=string.lower((node.Name:gsub("(%l)(%u)","%1 %2")))
+        for token in string.gmatch(name,"%a+") do
+            if ReflectionEngine.vegetationTokens[token] then return true end
+        end
+        node=node.Parent
+    end
+    return false
+end
+function ReflectionEngine.enhancedKind(part)
+    if ReflectionEngine.vegetation(part) then
+        return if S.enhancedVegetation then "vegetation" else nil
+    end
+    local class=MaterialEngine.classes[part.Material.Name]
+    if not class or class=="protected" then return nil end
+    if class=="wood" and not S.enhancedWood then return nil end
+    if (class=="metal" or class=="corroded") and not S.enhancedMetal then return nil end
+    local size,cf=part.Size,part.CFrame
+    local up=math.abs(cf.UpVector:Dot(Vector3.yAxis))
+    if up>.85 and size.X>4 and size.Z>4 and size.Y<=math.min(size.X,size.Z)*.4 then
+        return if S.applyToFloors then "floor" else nil
+    end
+    if up>.85 and size.Y>4 and (size.X<=math.min(size.Y,size.Z)*.25 or size.Z<=math.min(size.Y,size.X)*.25) then
+        return if S.applyToWalls then "wall" else nil
+    end
+    -- Use native reflectance for irregular meshes and sculpted decoration.
+    if class=="wood" then return "wood" end
+    if class=="metal" or class=="corroded" then return "metal" end
+    if S.applyToNamedObjects and (hasName(part.Name,floorNames) or hasName(part.Name,wallNames)) then
+        if hasName(part.Name,floorNames) and S.applyToFloors then return "decor" end
+        if hasName(part.Name,wallNames) and S.applyToWalls then return "decor" end
+    end
+    return if S.enhancedDecor then "decor" else nil
+end
+function ReflectionEngine.enhancedNative(part,kind)
+    local class=MaterialEngine.classes[part.Material.Name]
+    local cap=if kind=="vegetation" then (if class=="wood" then .20 else .12)
+        elseif kind=="wood" then .30 elseif kind=="metal" then .65
+        else ({stone=.24,polished=.45,plastic=.30,wood=.30,metal=.65,corroded=.28,matte=.08,fabric=.10,leather=.16})[class] or 0
+    return cap*clamp(S.enhancedMapGloss,0,1)*clamp(S.wetStrength,0,1)
+end
 function ReflectionEngine.face(part)
+    if S.wetMode=="V9 Enhanced" then
+        local kind=ReflectionEngine.enhancedKind(part)
+        if kind=="floor" then return ReflectionEngine.originalGeometry(part,"Original V9",true,false,false) end
+        if kind=="wall" then return ReflectionEngine.originalGeometry(part,"Original V10",false,true,false) end
+        return nil
+    end
     if S.wetMode~="Adaptive" then return ReflectionEngine.originalGeometry(part,S.wetMode,S.applyToFloors,S.applyToWalls,S.applyToNamedObjects) end
     local size=part.Size
     local cf=part.CFrame
@@ -2260,7 +2334,7 @@ function ReflectionEngine.originalValues(color,mode,transparency,reflectance,str
 end
 function ReflectionEngine.filmValues(source,class)
     if S.wetMode~="Adaptive" then
-        return ReflectionEngine.originalValues(source.Color,S.wetMode,S.overlayTransparency,S.overlayReflectance,S.wetStrength)
+        return ReflectionEngine.originalValues(source.Color,if S.wetMode=="V9 Enhanced" then "Original V9" else S.wetMode,S.overlayTransparency,S.overlayReflectance,S.wetStrength)
     end
     local cap=if S.manualWet then .40 else ReflectionEngine.caps[class] or 0
     local weight=if S.manualWet then 1 else ReflectionEngine.weights[class] or 0
@@ -2299,6 +2373,17 @@ local function wetCandidate(part)
     elseif not (part:IsA("Part") or part:IsA("MeshPart") or part:IsA("UnionOperation")) then return false end
     if not part.Anchored or part.Transparency>.02 then return false end
     if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
+    if S.wetMode=="V9 Enhanced" then
+        if MaterialEngine.protectedSurface(part,true) or part.LocalTransparencyModifier>.02 then return false end
+        local kind=ReflectionEngine.enhancedKind(part)
+        if not kind then return false end
+        if kind=="floor" or kind=="wall" then
+            local ok,variant=pcall(function() return MaterialEngine.service:GetBaseMaterialOverride(Enum.Material.Glass) end)
+            if ok and type(variant)=="string" and variant~="" then return false end
+            return ReflectionEngine.face(part)~=nil
+        end
+        return ReflectionEngine.enhancedNative(part,kind)>(managedBase(part,"Reflectance") or 0)+.001
+    end
     if S.wetMode~="Adaptive" then
         if part:GetAttribute("XWM_PreserveMaterial")==true or part.Material==Enum.Material.Glass then return false end
         local ok,variant=pcall(function() return MaterialEngine.service:GetBaseMaterialOverride(Enum.Material.Glass) end)
@@ -2358,6 +2443,18 @@ local function applyWetPart(part)
     if not part:IsDescendantOf(Workspace) or not wetCandidate(part) then dropLayer(part);return end
     ensureWetRoot()
     local layer=layers[part]
+    local kind=if S.wetMode=="V9 Enhanced" then ReflectionEngine.enhancedKind(part) else nil
+    local native=kind and kind~="floor" and kind~="wall"
+    if native then
+        if layer and layer~=part then dropLayer(part);layer=nil end
+        if not layer and layerCount>=Performance.budget() then return end
+        local reflectance=ReflectionEngine.enhancedNative(part,kind)
+        if managedSet(part,"Reflectance",reflectance) then
+            if not layer then layers[part]=part;layerCount+=1 end
+        else dropLayer(part) end
+        return
+    end
+    if layer==part then dropLayer(part);layer=nil end
     if layer and layer.Parent~=wetRoot then
         dropLayer(part)
         layer=nil
@@ -2385,10 +2482,10 @@ local function refreshLayers()
     for source,layer in pairs(layers)do
         if not S.enabled or not S.varnishEnabled
             or not source:IsDescendantOf(Workspace)
-            or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>Performance.budget() then
+            or (layer~=source and layer.Parent~=wetRoot) or not wetCandidate(source) or layerCount>Performance.budget() then
             dropLayer(source)
         else
-            updateLayer(source,layer)
+            applyWetPart(source)
         end
     end
 end
@@ -2407,10 +2504,10 @@ function ReflectionEngine.maintain()
             local ok,err=pcall(function()
                 if not S.varnishEnabled or not S.wetFilmEnabled
                     or not source:IsDescendantOf(Workspace)
-                    or layer.Parent~=wetRoot or not wetCandidate(source) or layerCount>Performance.budget() then
+                    or (layer~=source and layer.Parent~=wetRoot) or not wetCandidate(source) or layerCount>Performance.budget() then
                     dropLayer(source)
                 else
-                    updateLayer(source,layer)
+                    applyWetPart(source)
                 end
             end)
             if not ok then Suite.LastVisualError=tostring(err);dropLayer(source) end
@@ -2574,7 +2671,12 @@ local function applyQuality(name)
         performanceMonitor=true,performanceScaleOptics=true,advancedUI=true,uiScale=true,menuKey=true,freeCursor=true,quality=true,mode=true,wetMode=true,
         freecamSpeed=true,freecamSmoothness=true,freecamFov=true,freecamSensitivity=true,
         charEnabled=true,charReflectance=true,shinyAccessories=true,shinyHead=true,
-        shinyHair=true,shinyHeadAccessories=true,cinematicStrength=true}
+        shinyHair=true,shinyHeadAccessories=true,cinematicStrength=true,
+        enhancedCharGloss=true,glossBodyWeight=true,glossAccessoryWeight=true,glossHairWeight=true,glossHeadWeight=true,
+        enhancedVegetation=true,enhancedWood=true,enhancedMetal=true,enhancedDecor=true,enhancedMapGloss=true}
+    if S.wetMode=="V9 Enhanced" then
+        for _,key in ipairs({"applyToFloors","applyToWalls","applyToNamedObjects","wetStrength","overlayReflectance","overlayTransparency","manualWet","varnishEnabled","wetFilmEnabled"}) do keep[key]=true end
+    end
     for _,fields in ipairs({Suite.CelestialFields,Suite.GIFields,Suite.OpticsFields,Suite.WeatherFields}) do
         for _,key in ipairs(fields) do keep[key]=true end
     end
@@ -2598,7 +2700,7 @@ local function applyQuality(name)
         S.giLocalLights=false;S.motionBlurEnabled=false;S.lensFlareEnabled=false
     end
     -- Keep original Glass tuning when changing global quality profiles.
-    if S.wetMode~="Adaptive" then
+    if S.wetMode~="Adaptive" and S.wetMode~="V9 Enhanced" then
         S.overlayReflectance=.01;S.overlayTransparency=.85;S.wetStrength=1
         S.applyToFloors=true;S.applyToWalls=S.wetMode=="Original V10";S.applyToNamedObjects=true
     end
@@ -2684,7 +2786,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.6.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.7.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3223,13 +3325,23 @@ toggle(a,"Glossy Accessories","shinyAccessories","char")
 toggle(a,"Glossy Head (skin / mesh)","shinyHead","char")
 toggle(a,"Glossy Hair","shinyHair","char")
 toggle(a,"Glossy Head Accessories (hats / face)","shinyHeadAccessories","char")
+PresetUI.enhancedGloss=section(pages.characters,"ENHANCED CHARACTER GLOSS")
+toggle(PresetUI.enhancedGloss,"Material-preserving enhanced gloss","enhancedCharGloss","char")
+slider(PresetUI.enhancedGloss,"Body gloss","glossBodyWeight",0,1,"char")
+slider(PresetUI.enhancedGloss,"Accessory / hat gloss","glossAccessoryWeight",0,1,"char")
+slider(PresetUI.enhancedGloss,"Hair gloss (if enabled)","glossHairWeight",0,1,"char")
+slider(PresetUI.enhancedGloss,"Head gloss (if enabled)","glossHeadWeight",0,1,"char")
+rowButton(PresetUI.enhancedGloss,"Enhanced Gloss preset",function()
+    S.enhancedCharGloss=true;S.charReflectance=.72;S.directorGloss=0
+    changed("char");status="Enhanced gloss";syncControls()
+end)
 if Suite.V4.allowed() then
     slider(a,"V4 Body Gloss Weight","v4GlossBody",0,1,"char")
     slider(a,"V4 Accessory Gloss Weight","v4GlossAccessory",0,1,"char")
     slider(a,"V4 Hair Gloss Weight","v4GlossHair",0,1,"char")
 end
 rowButton(a,"Reset Original 0.3",function()
-    S.charReflectance=.3
+    S.enhancedCharGloss=false;S.charReflectance=.3
     changed("char");status="Original gloss 0.3";syncControls()
 end)
 rowButton(a,"Strong Gloss 0.5",function()
@@ -3246,13 +3358,13 @@ toggle(b,"Map Visual Fidelity","visualFidelity","wetValues")
 slider(b,"Natural Specular Balance (Adaptive Map)","specularBalance",0,1,"wetValues")
 toggle(b,"Aktifkan lapisan basah","varnishEnabled","wet")
 toggle(b,"Wet Overlay (off = native only)","wetFilmEnabled","wet")
-optionGrid(b,{"Original V9","Original V10","Adaptive"},"wetMode",function(mode)
+optionGrid(b,{"Original V9","Original V10","Adaptive","V9 Enhanced"},"wetMode",function(mode)
     if Suite.V4.active() and mode~="Adaptive" then status="V4 uses Adaptive wet mode; select another quality first";syncControls();return end
     S.wetMode=mode
     S.varnishEnabled=true;S.wetFilmEnabled=true
     if mode~="Adaptive" then
         S.overlayReflectance=.01;S.overlayTransparency=.85;S.wetStrength=1
-        S.applyToFloors=true;S.applyToWalls=mode=="Original V10";S.applyToNamedObjects=true
+        S.applyToFloors=true;S.applyToWalls=mode=="Original V10" or mode=="V9 Enhanced";S.applyToNamedObjects=true
     else
         S.overlayReflectance=.045;S.overlayTransparency=.94;S.wetStrength=.70
         S.overlayDarkness=.025;S.overlayExpand=.015
@@ -3272,6 +3384,12 @@ slider(b,"Reflectance overlay","overlayReflectance",0,.4,"wetValues")
 slider(b,"Transparansi overlay","overlayTransparency",.55,.98,"wetValues")
 slider(b,"Darkness overlay","overlayDarkness",0,.35,"wetValues")
 slider(b,"Ketebalan film","overlayExpand",.012,.05,"wetValues")
+PresetUI.enhancedMap=section(pages.varnish,"V9 ENHANCED OBJECT COVERAGE")
+toggle(PresetUI.enhancedMap,"Trees / leaves / plants","enhancedVegetation","wet")
+toggle(PresetUI.enhancedMap,"Wood objects","enhancedWood","wet")
+toggle(PresetUI.enhancedMap,"Metal objects","enhancedMetal","wet")
+toggle(PresetUI.enhancedMap,"Other decoration","enhancedDecor","wet")
+slider(PresetUI.enhancedMap,"Native object gloss","enhancedMapGloss",0,1,"wetValues")
 rowButton(b,"Native Reflections Only",function()
     S.wetFilmEnabled=false
     clearLayers()
@@ -3779,7 +3897,7 @@ rowButton(PresetUI.transfer,"Import & apply configuration",function()
 end)
 PresetUI.categories={
     {"Character & Materials",{"charEnabled","shinyAccessories","shinyHead","shinyHair","shinyHeadAccessories","charReflectance"}},
-    {"Reflection",{"smartMaterials","visualFidelity","textureDetail","specularBalance","varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
+    {"Reflection",{"enhancedVegetation","enhancedWood","enhancedMetal","enhancedDecor","enhancedMapGloss","smartMaterials","visualFidelity","textureDetail","specularBalance","varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"mode","cinematicStrength","lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve","colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
     {"Indirect GI",Suite.GIFields},
@@ -3929,7 +4047,7 @@ function Suite.installDirector()
         local soft=o.Soft and .68 or .42
         local p={quality="Custom",adaptivePerformance=true,performanceScaleOptics=true,
             bloomIntensity=({.05,.085,.115})[i]*(v.ExcessBloom and .5 or 1),bloomSize=10+6*i,bloomThreshold=1.18+.13*day,
-            sunRaysIntensity=(.05+.055*i)*day,adaptiveAtmosphere=true,atmosphereAdaptStrength=.44+.12*day,
+            adaptiveAtmosphere=true,atmosphereAdaptStrength=.44+.12*day,
             envSpecular=v.Plastic and .52 or .73,envDiffuse=.84,shadowSoftness=soft,
             highlightProtection=v.Clipping and .9 or .62+.17*day,highlightSoftness=.49,shadowDetail=o.Subject and .62 or .5,
             shadowLift=dark and math.min(.36,s.shadowLift) or .43+.13*inside,indoorLift=dark and .22 or .42+.11*inside,
@@ -3942,6 +4060,8 @@ function Suite.installDirector()
                 +(v.CastWarm and 180 or v.CastCool and -180 or 0),
             exposure=dark and math.min(s.exposure,0) or -.055*day+(v.Crushed and .065 or 0),
             brightness=clamp(s.brightness*(v.Clipping and .95 or 1),.5,4)}
+        -- Roof coverage alone cannot measure sunlight entering windows. Preserve the authored/user ray intensity.
+        if inside<.25 and s.sunRaysEnabled then p.sunRaysIntensity=math.max(s.sunRaysIntensity,(.05+.055*i)*day) end
         p.directorInterval=i==1 and .85 or i==2 and .65 or .5
         if v.Clipping then p.exposure=math.max(-.5,p.exposure-.075) end
         if s.fogEnabled then
@@ -3953,13 +4073,13 @@ function Suite.installDirector()
             p.motionBlurEnabled=false;p.lensFlareEnabled=false;p.dofEnabled=false
         end
         if i==1 then p.giEnabled=false end
-        if o.Wet and s.wetFilmEnabled and s.varnishEnabled and not s.manualWet then
+        if o.Wet and s.wetFilmEnabled and s.varnishEnabled and not s.manualWet and s.wetMode~="V9 Enhanced" then
             p.wetMode="Adaptive";p.smartMaterials=true;p.applyToWalls=false;p.applyToNamedObjects=false
             p.wetStrength=v.Plastic and .48 or .76;p.overlayReflectance=.075;p.overlayTransparency=.89
             p.reflectionBalance=.72;p.specularBalance=.6
             p.maxLayers=math.min(s.maxLayers,({180,380,650})[i])
         end
-        if o.Gloss and s.charEnabled and s.shinyAccessories then p.directorGloss=v.Plastic and .06 or .12 end
+        if o.Gloss and s.charEnabled and s.shinyAccessories and not s.enhancedCharGloss then p.directorGloss=v.Plastic and .06 or .12 end
         for key in pairs(j.locks) do p[key]=nil end
         if not s.colorCorrectionEnabled then
             for k in ("adaptiveGrade adaptiveStrength smartCorrectionEnabled smartStrength smartPreserve respectSceneColor autoWhiteBalance whiteBalanceStrength colorSmoothness contrast saturation colorTint gradeHighlight gradeShadow colorTemperature"):gmatch("%S+") do p[k]=nil end
@@ -4297,17 +4417,19 @@ end)
 -- Phase 12: diagnostics read the current client state on demand.
 -- No player names, account IDs, positions, file paths or network calls.
 function Suite:GetVisualReport()
-    local report={Version="4.6.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local nativeSlots=0
+    for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
+    local report={NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="4.7.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
         FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamAuthorized=Suite.FreecamAllowed(),
         MenuKey=S.menuKey,FreeCursor=S.freeCursor,
-        Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" else "Direct",GlossRequested=S.charReflectance,
+        Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" elseif S.enhancedCharGloss then "Enhanced" else "Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
         GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
-        OriginalMaterial=if Suite.V4.active() then "Preserved" else "SmoothPlastic",WetMode=S.wetMode,
+        OriginalMaterial=if Suite.V4.active() or S.enhancedCharGloss then "Preserved" else "SmoothPlastic",WetMode=S.wetMode,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
@@ -4343,7 +4465,8 @@ function Suite:RunStudioChecks()
     if not RunService:IsStudio() then return nil,"Studio only" end
     -- Validate legacy fixtures against the legacy path, even if V4 was selected.
     local selectedV4=S.cinematicV4
-    S.cinematicV4=false
+    local selectedEnhanced=S.enhancedCharGloss
+    S.cinematicV4=false;S.enhancedCharGloss=false
     local results={Passed=0,Failed=0,Tests={}}
     local fixtures={}
     local function makeFixture(class,parent,name)
@@ -4529,7 +4652,26 @@ function Suite:RunStudioChecks()
         assert(Suite.V4.wetCaps.polished>Suite.V4.wetCaps.stone)
         assert(Suite.V4.glossCaps.fabric==nil and Suite.V4.budgetFactors[4]==0)
     end)
-    S.cinematicV4=selectedV4
+    check("Enhanced classification, settings and gloss preservation",function()
+        assert(PresetUI.validate({wetMode="V9 Enhanced",enhancedCharGloss=true,enhancedMapGloss=.8}))
+        assert(PresetUI.validate({enhancedMapGloss=2})==nil)
+        local tree=makeFixture("Model",nil,"OakTree")
+        local leaf=makeFixture("Part",tree,"Leaf001")
+        local road=makeFixture("Part",nil,"Street001")
+        assert(ReflectionEngine.vegetation(leaf) and not ReflectionEngine.vegetation(road))
+        local metal=makeFixture("Part",model,"RightHand");metal.Material=Enum.Material.Metal
+        S.enhancedCharGloss=true
+        local oldWeight=S.glossBodyWeight;S.glossBodyWeight=1
+        local ok,err=pcall(function()
+            assert(MaterialEngine.applyDirect(metal,model,1,true,false))
+            assert(metal.Material==Enum.Material.Metal and metal.Reflectance>0)
+            restorePart(metal)
+            assert(metal.Material==Enum.Material.Metal and near(metal.Reflectance,0))
+        end)
+        S.enhancedCharGloss=false;S.glossBodyWeight=oldWeight
+        assert(ok,err)
+    end)
+    S.cinematicV4=selectedV4;S.enhancedCharGloss=selectedEnhanced
     check("Overlay count within current budget",function()
         assert(layerCount>=0 and layerCount<=Performance.budget())
     end)
@@ -4935,7 +5077,9 @@ do
             local saved=c.before;c.before=nil
             S.enabled=true
             if S.lightingEnabled then applyLighting();CameraEngine.setProfile(saved.profile) end
-            for _,layer in pairs(layers) do safeSet(layer,"LocalTransparencyModifier",0) end
+            for source,layer in pairs(layers) do
+                if layer==source then applyWetPart(source) else safeSet(layer,"LocalTransparencyModifier",0) end
+            end
             if S.charEnabled then scanCharacters() end
             if c.dirty then task.spawn(scanWet) end
             c.dirty=false;Performance.resetWindow()
@@ -4944,7 +5088,9 @@ do
             c.before={profile=CameraEngine.profile}
             c.dirty=scanRunning
             S.enabled=false;wetGeneration+=1
-            for _,layer in pairs(layers) do safeSet(layer,"LocalTransparencyModifier",1) end
+            for source,layer in pairs(layers) do
+                if layer==source then restoreManaged(source,"Reflectance") else safeSet(layer,"LocalTransparencyModifier",1) end
+            end
             restoreCharacterOnly();restoreLighting()
             status="Before • press menu key to restore"
         else status="Enable Visual Suite first";syncControls();return end
@@ -5225,7 +5371,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.6.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.7.0"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -5333,7 +5479,9 @@ track(Workspace.DescendantRemoving:Connect(function(obj)
         end
         if layer or partOriginals[obj] then
             task.defer(function()
-                if layer then pcall(function() layer:Destroy() end) end
+                if layer==obj then
+                    if layers[obj]~=obj then restoreManaged(obj,"Reflectance") end
+                elseif layer then pcall(function() layer:Destroy() end) end
                 if partOriginals[obj] and not obj:IsDescendantOf(Workspace) then
                     restorePart(obj)
                 end
@@ -5496,4 +5644,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.6.0] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.7.0] Menu key: "..S.menuKey)
