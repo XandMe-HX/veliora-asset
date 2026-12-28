@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.8.2 | Content Creator Edition
+-- XandMe Wet Visual Suite v5.0.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -43,11 +43,12 @@ local S={
     adaptivePerformance=true,targetFPS=60,performanceMonitor=true,performanceScaleOptics=true,
     adaptiveGrade=true,adaptiveStrength=.75,smartMaterials=true,
     visualFidelity=false,textureDetail=.55,specularBalance=.45,
+    preserveTextures=true,clarityStrength=.15,
     colorCorrectionEnabled=true,respectSceneColor=true,
     smartCorrectionEnabled=true,smartLook="Natural",smartStrength=.70,
     smartTone=.60,smartColor=.55,smartPreserve=.78,
     giEnabled=false,giMode="Balanced",giStrength=.55,giColorBleed=.65,giDistance=32,
-    giLocalLights=false,giLightRange=16,
+    giLocalLights=false,giLightRange=16,giResponse=.65,
     lensFlareEnabled=false,lensFlareStrength=.42,lensFlareSize=.75,
     motionBlurEnabled=false,motionBlurStrength=.48,motionBlurMax=5,motionBlurSmoothness=.65,
     weatherEnabled=false,weatherMode="Fair",cloudCover=.42,cloudDensity=.55,cloudTint=0,
@@ -64,6 +65,7 @@ local S={
     enhancedVegetation=true,enhancedWood=true,enhancedMetal=true,enhancedDecor=false,enhancedMapGloss=.75,
     foliageGloss=.8,woodGloss=.85,metalGloss=1,decorGloss=.65,
     shaftEnabled=false,shaftAutoWindows=true,shaftIntensity=.38,shaftSoftness=.8,shaftLength=48,shaftDistance=160,shaftBudget=6,
+    waterLightGuard=true,waterGuardStrength=.85,waterOverride=false,
     displayLook="Off",displayStrength=.65,displayShadowGuard=.75,
     varnishEnabled=true,applyToFloors=true,applyToWalls=true,
     applyToNamedObjects=true,overlayReflectance=.01,
@@ -78,7 +80,7 @@ local S={
     dofEnabled=false,dofFocusDistance=24,dofInFocusRadius=20,
     dofNearIntensity=0,dofFarIntensity=.12,
     cameraAutoFocus=true,cameraAdaptiveDOF=true,focusSpeed=.60,focusRange=160,cameraGuides=true,
-    focusLocalAvatar=true,
+    focusLocalAvatar=true,protectAvatarFocus=true,
     fogEnabled=true,atmosphereDensity=.32,atmosphereHaze=1.50,
     atmosphereGlare=.13,atmosphereOffset=.04,fogDistance=.52,fogTint=.45,
     sunRaysEnabled=true,sunRaysIntensity=.55,sunRaysSpread=.89,
@@ -93,7 +95,7 @@ local S={
     menuKey="RightAlt",freeCursor=true,
 }
 Suite.Settings=S
-Suite.Creator={points={},samples={},sampleIndex=0,scenes={},playing=false,clean=false}
+Suite.Creator={points={},samples={},sampleIndex=0,scenes={},playing=false,clean=false,freecamArmed=false}
 S.shotRoll=0;S.segmentSeconds=3;S.rackSeconds=2;S.focusA=8;S.focusB=32
 S.verticalGuide=false;S.exposureLock=false
 -- Independent visual-menu shortcuts; never acquire VD's RightControl or the Shift+P chord.
@@ -324,7 +326,7 @@ Suite.CelestialFields={"celestialEnabled","celestialOverrideOrbit","celestialTim
 -- Original visual look data, independent of third-party shader code/assets.
 Suite.GIBudgets={Performance=4,Balanced=8,Ultra=16,Cinematic=24}
 Suite.GIOrder={"Performance","Balanced","Ultra","Cinematic"}
-Suite.GIFields={"giEnabled","giMode","giStrength","giColorBleed","giDistance","giLocalLights","giLightRange"}
+Suite.GIFields={"giEnabled","giMode","giStrength","giColorBleed","giDistance","giLocalLights","giLightRange","giResponse"}
 Suite.OpticsFields={"lensFlareEnabled","lensFlareStrength","lensFlareSize","motionBlurEnabled","motionBlurStrength","motionBlurMax","motionBlurSmoothness"}
 Suite.WeatherProfiles={Fair={cover=.42,density=.55,tint=0},Clear={cover=.10,density=.35,tint=.12},
     Overcast={cover=.78,density=.70,tint=-.15},["Rainy Sky"]={cover=.88,density=.82,tint=-.30},
@@ -343,9 +345,9 @@ local SAVE_FIELDS={
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","uiScale","performanceScaleOptics",
     "menuKey","freeCursor",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
-    "visualFidelity","textureDetail","specularBalance","colorCorrectionEnabled","respectSceneColor",
+    "visualFidelity","textureDetail","specularBalance","preserveTextures","clarityStrength","colorCorrectionEnabled","respectSceneColor",
     "smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve",
-    "giEnabled","giMode","giStrength","giColorBleed","giDistance","giLocalLights","giLightRange",
+    "giEnabled","giMode","giStrength","giColorBleed","giDistance","giLocalLights","giLightRange","giResponse",
     "lensFlareEnabled","lensFlareStrength","lensFlareSize","motionBlurEnabled","motionBlurStrength","motionBlurMax","motionBlurSmoothness",
     "weatherEnabled","weatherMode","cloudCover","cloudDensity","cloudTint",
     "wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode",
@@ -361,6 +363,7 @@ local SAVE_FIELDS={
     "enhancedVegetation","enhancedWood","enhancedMetal","enhancedDecor","enhancedMapGloss",
     "foliageGloss","woodGloss","metalGloss","decorGloss",
     "shaftEnabled","shaftAutoWindows","shaftIntensity","shaftSoftness","shaftLength","shaftDistance","shaftBudget",
+    "waterLightGuard","waterGuardStrength","waterOverride",
     "displayLook","displayStrength","displayShadowGuard",
     "shinyAccessories","varnishEnabled","applyToFloors","applyToWalls",
     "applyToNamedObjects","overlayReflectance","overlayTransparency",
@@ -370,7 +373,7 @@ local SAVE_FIELDS={
     "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail","shadowTone","specularRetention",
     "freecamSpeed","freecamSmoothness","freecamFov","freecamSensitivity",
     "dofEnabled","dofFocusDistance","dofInFocusRadius",
-    "cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","focusLocalAvatar",
+    "cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","focusLocalAvatar","protectAvatarFocus",
     "dofNearIntensity","dofFarIntensity","fogEnabled",
     "atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset",
     "fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread",
@@ -383,7 +386,7 @@ local SAVE_FIELDS={
 }
 local FIELD_RANGES={
     shotRoll={-45,45},segmentSeconds={.5,15},rackSeconds={.25,10},focusA={1,200},focusB={1,200},
-    textureDetail={0,1},specularBalance={0,1},enhancedMapGloss={0,1},
+    textureDetail={0,1},specularBalance={0,1},enhancedMapGloss={0,1},clarityStrength={0,1},waterGuardStrength={0,1},giResponse={0,1},
     glossBodyWeight={0,1},glossAccessoryWeight={0,1},glossHairWeight={0,1},glossHeadWeight={0,1},
     foliageGloss={0,1},woodGloss={0,1},metalGloss={0,1},decorGloss={0,1},
     shaftIntensity={0,1},shaftSoftness={0,1},shaftLength={8,100},shaftDistance={30,250},shaftBudget={1,12},
@@ -682,7 +685,7 @@ function Performance.sample(dt)
     if Suite.Benchmark and Suite.Benchmark.job then Suite.Benchmark.frame(dt) end
     if Suite.Recommend and Suite.Recommend.job then Suite.Recommend.frame(dt) end
     local c=Suite.Creator
-    c.sampleIndex=c.sampleIndex%240+1
+    c.sampleIndex=c.sampleIndex%1024+1
     c.samples[c.sampleIndex]=dt*1000
     Performance.frames+=1
     Performance.total+=dt
@@ -691,6 +694,7 @@ function Performance.sample(dt)
 end
 function Performance.resetWindow()
     Performance.frames=0;Performance.total=0;Performance.slow=0;Performance.peak=0
+    table.clear(Suite.Creator.samples);Suite.Creator.sampleIndex=0
 end
 local function safeGet(obj,key)
     local ok,value=pcall(function()return obj[key]end)
@@ -769,6 +773,46 @@ local function ensureWetRoot()
     wetRoot.Parent=Workspace
 end
 local Terrain=Workspace.Terrain
+-- Native SunRays/Bloom are global, not per-material shaders. Sample the
+-- visible environment at low frequency and attenuate only suite-authored additions.
+Suite.Water={coverage=0,last=-math.huge,valid=0,camera=nil}
+function Suite.Water.factor(coverage,strength)
+    return 1-.72*clamp(coverage,0,1)*clamp(strength,0,1)
+end
+function Suite.Water.sample()
+    local w=Suite.Water
+    if not S.waterLightGuard or not (S.sunRaysEnabled or S.bloomIntensity>0 or S.shaftEnabled or S.giEnabled) then w.coverage=0;w.valid=0;return 1 end
+    local camera=Workspace.CurrentCamera
+    if not camera or camera.ViewportSize.X<=0 or camera.ViewportSize.Y<=0 then return 1 end
+    if w.camera~=camera then w.camera=camera;w.last=-math.huge;w.coverage=0 end
+    local now=os.clock()
+    if now-w.last>=(({.8,1.05,1.5,2})[Performance.opticalLevel()+1]) then
+        w.last=now
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        local excluded={wetRoot,camera}
+        if LocalPlayer.Character then excluded[#excluded+1]=LocalPlayer.Character end
+        params.FilterDescendantsInstances=excluded;params.IgnoreWater=false
+        local water,valid=0,0
+        local size=camera.ViewportSize
+        for _,uv in ipairs({{.5,.5},{.2,.68},{.5,.82},{.8,.68},{.5,.28}}) do
+            local ray=camera:ViewportPointToRay(size.X*uv[1],size.Y*uv[2])
+            local hit=Workspace:Raycast(ray.Origin,ray.Direction*240,params)
+            if hit then
+                valid+=1
+                if hit.Material==Enum.Material.Water then water+=1 end
+            end
+        end
+        w.valid=valid
+        -- Misses are unknown; fixed screen sample count avoids overstating coverage.
+        local target=water/5
+        w.coverage=w.coverage+(target-w.coverage)*.55
+    end
+    return Suite.Water.factor(w.coverage,S.waterGuardStrength)
+end
+function Suite.Water.reset()
+    local w=Suite.Water;w.coverage=0;w.valid=0;w.last=-math.huge;w.camera=nil
+end
 -- Identity-based ownership: never destroy or reuse another script's effect
 -- just because its name happens to match our own.
 local function findOwnedEffect(name)
@@ -897,7 +941,8 @@ end
 -- scans, no renderer access. The general client mode changes tint only.
 -- Local bounce sources are allowed only in experiences owned by this user
 -- (or while developing in Studio); no third-party game visibility override.
-Suite.GI={samples={},lights={},cursor=0,anchor=nil,camera=nil,tint=Color3.new(1,1,1),root=nil}
+Suite.GI={samples={},lights={},cursor=0,anchor=nil,camera=nil,tint=Color3.new(1,1,1),root=nil,
+    materialWeights={Concrete=.90,Brick=.85,Wood=.72,WoodPlanks=.72,Fabric=.65,Grass=.55,LeafyGrass=.55,Metal=.32,DiamondPlate=.32,CorrodedMetal=.48,Marble=.65,Asphalt=.45}}
 function Suite.GI.localAuthorized()
     return RunService:IsStudio() or (game.CreatorType==Enum.CreatorType.User and game.CreatorId==LocalPlayer.UserId)
 end
@@ -969,7 +1014,7 @@ function Suite.GI.lightAt(index,sample)
     local light=existing.light
     light.Color=Color3.new(1,1,1):Lerp(sample.color,clamp(S.giColorBleed,0,1)*.70)
     light.Range=clamp(S.giLightRange,6,24)
-    light.Brightness=clamp(sample.energy*S.giStrength*.32,0,.32)
+    light.Brightness=clamp(sample.energy*S.giStrength*(.28+.18*S.giResponse),0,.40)
     light.Enabled=light.Brightness>.004
 end
 function Suite.GI.tintFromColor(color,strength)
@@ -978,7 +1023,7 @@ function Suite.GI.tintFromColor(color,strength)
     local peak=math.max(color.R,color.G,color.B)
     if peak<.06 then return Color3.new(1,1,1) end
     local tint=Color3.new(clamp(color.R/peak,.55,1),clamp(color.G/peak,.55,1),clamp(color.B/peak,.55,1))
-    return Color3.new(1,1,1):Lerp(tint,clamp(strength,0,.22))
+    return Color3.new(1,1,1):Lerp(tint,clamp(strength,0,.54))
 end
 function Suite.GI.update()
     local g=Suite.GI
@@ -990,6 +1035,9 @@ function Suite.GI.update()
     local count=Suite.GI.budget()
     local owns=(S.giLocalLights and Suite.GI.localAuthorized() and Performance.level()<3)
     if not owns and g.root then Suite.GI.releaseLights() end
+    if not owns and not S.colorCorrectionEnabled then
+        Suite.GI.reset();Suite.GIDiagnostics={Budget=0,ValidSamples=0,ActiveLights=0,ColorOnly=true,GradeApplied=false,MaxChannelAttenuation=0};return
+    end
     for index in pairs(g.samples) do if index>count then g.samples[index]=nil end end
     for index,item in pairs(g.lights) do
         if index>count then pcall(function()item.part:Destroy()end);g.lights[index]=nil end
@@ -1028,6 +1076,7 @@ function Suite.GI.update()
                 local obstruction=Workspace:Raycast(hit.Position+hit.Normal*.18,sunlight*80,params)
                 if not obstruction then energy=clamp(energy+facing*sunlight.Y*.65,0,1) end
             end
+            energy=energy*(g.materialWeights[hit.Material.Name] or .65)
             local proximity=1-.65*clamp(hit.Distance/distance,0,1)
             local weight=math.max(.05,proximity*(.4+energy))
             sample={color=color,energy=energy,weight=weight,position=hit.Position+hit.Normal*1.8}
@@ -1043,12 +1092,13 @@ function Suite.GI.update()
         end
     end
     local confidence=math.min(1,h/4)
-    local target=if totalWeight>0 then Suite.GI.tintFromColor(Color3.new(sumR/totalWeight,sumG/totalWeight,sumB/totalWeight),S.giStrength*S.giColorBleed*.22*confidence) else Color3.new(1,1,1)
+    local target=if totalWeight>0 then Suite.GI.tintFromColor(Color3.new(sumR/totalWeight,sumG/totalWeight,sumB/totalWeight),S.giStrength*S.giColorBleed*(.22+.32*S.giResponse)*confidence) else Color3.new(1,1,1)
     g.tint=g.tint:Lerp(target,.35)
     local active=0
     for _,item in pairs(g.lights) do if item.light.Parent and item.light.Enabled then active+=1 end end
     Suite.GIDiagnostics={Budget=count,ValidSamples=h,ActiveLights=active,OwnerLighting=owns,
-        ColorOnly=not owns,Strength=S.giStrength}
+        ColorOnly=not owns,Strength=S.giStrength,MaxChannelAttenuation=1-math.min(g.tint.R,g.tint.G,g.tint.B),
+        GradeApplied=S.colorCorrectionEnabled and gradeState~=nil and gradeState.effect~=nil and gradeState.effect.Enabled}
 end
 -- Display look is integrated into the existing grade, never a stacked post effect.
 Suite.Display={}
@@ -1115,8 +1165,11 @@ local function computeColorTarget(profile)
     end
     if S.giEnabled and Suite.GI.tint then
         local bounce=Suite.GI.tint
+        if S.waterLightGuard then bounce=Color3.new(1,1,1):Lerp(bounce,Suite.Water.factor(Suite.Water.coverage,S.waterGuardStrength)) end
         tint=Color3.new(tint.R*bounce.R,tint.G*bounce.G,tint.B*bounce.B)
     end
+    -- Clarity is a conservative global contrast adjustment, not pixel sharpening.
+    contrast=clamp(contrast+.035*S.clarityStrength*(1-.65*brightRisk)*(1-.65*shadowRisk),-.10,.4)
     local manual=manualColorTint(clamp(S.colorTemperature,3500,9500),clamp(S.colorTint,-1,1))
     tint=Color3.new(clamp(tint.R*manual.R,.60,1),clamp(tint.G*manual.G,.60,1),
         clamp(tint.B*manual.B,.60,1))
@@ -1381,8 +1434,13 @@ function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
         local solar=clamp(day+.30*twilight*(1-night),0,1)
         local visibility=(1-a)+a*solar*(1-.30*coverage)
         local scale=if state.owned then ({1,.75,.40,0})[Performance.opticalLevel()+1] else 1
-        return {Intensity=clamp(.78*(S.sunRaysIntensity^1.18)*modeStrength*scale
-            *(1-.18*S.highlightProtection)*visibility*(profile.rayFactor or 1),0,.82),
+        local intensity=clamp(.78*(S.sunRaysIntensity^1.18)*modeStrength*scale
+            *(1-.18*S.highlightProtection)*visibility*(profile.rayFactor or 1),0,.82)
+        if S.waterLightGuard then
+            local base=if state.owned then 0 else (state.base.Intensity or 0)
+            intensity=math.min(intensity,base)+math.max(0,intensity-base)*Suite.Water.factor(Suite.Water.coverage,S.waterGuardStrength)
+        end
+        return {Intensity=intensity,
             Spread=clamp(S.sunRaysSpread*(1-.18*a*coverage),0,1)}
     end
     local multiplier=(FOG_MODE_MULTIPLIER[activeMode] or 1)*(profile.fogFactor or 1)
@@ -1414,7 +1472,8 @@ function AtmosphereEngine.targets(state,profile,day,twilight,night,coverage)
     color=color:Lerp(profile.tint,.10*S.fogTint)
     local decay=baseDecay:Lerp(Color3.fromRGB(103,117,139):Lerp(
         Color3.fromRGB(74,88,120),night*nightTone),.36*S.fogTint*a)
-    local glow=if S.sunRaysEnabled then .34*S.sunlightGlow else 0
+    local guard=if S.waterLightGuard then Suite.Water.factor(Suite.Water.coverage,S.waterGuardStrength) else 1
+    local glow=if S.sunRaysEnabled then .34*S.sunlightGlow*guard else 0
     local glare=clamp((S.atmosphereGlare+glow)*((1-a)+a*clamp(day+.45*twilight,0,1))
         *(1-.45*a*coverage),0,1)
     return {Density=density,Haze=haze,Glare=glare,Offset=clamp(S.atmosphereOffset,-.35,.65),
@@ -1428,6 +1487,7 @@ function AtmosphereEngine.update(force)
     local tau=.35+2.15*clamp(S.atmosphereSmoothness,0,1)
     local alpha=if force then 1 else 1-math.exp(-dt/tau)
     local day,twilight,night,coverage=AtmosphereEngine.conditions()
+    Suite.Water.sample()
     local profile=Suite.GetModeProfile()
     for obj,state in pairs(AtmosphereEngine.states) do
         if obj.Parent~=Lighting then
@@ -1515,9 +1575,11 @@ function CameraEngine.computeTarget(camera)
     local distance=clamp(S.dofFocusDistance,1,200)
     local autofocus=S.cameraAutoFocus and not Suite.Creator.rack
     local avatarDistance,avatarRadius
+    if not Suite.Creator.rack and (S.protectAvatarFocus or (autofocus and S.focusLocalAvatar)) then
+        avatarDistance,avatarRadius=CameraEngine.avatarDistance(camera)
+    end
     if autofocus then
-        if S.focusLocalAvatar then avatarDistance,avatarRadius=CameraEngine.avatarDistance(camera) end
-        local sample=avatarDistance or CameraEngine.sampleDistance(camera)
+        local sample=(S.focusLocalAvatar and avatarDistance) or CameraEngine.sampleDistance(camera)
         distance=sample or (CameraEngine.target and CameraEngine.target.FocusDistance) or distance
     end
     local radius=clamp(S.dofInFocusRadius,0,100)
@@ -1538,7 +1600,9 @@ function CameraEngine.computeTarget(camera)
         far=far*clamp(1-distance/300,.35,1)
         near=near*clamp(distance/15,0,1)
     end
-    radius=CameraEngine.focusEnvelope(distance,radius,avatarDistance,avatarRadius)
+    local covered
+    radius,covered=CameraEngine.focusEnvelope(distance,radius,avatarDistance,avatarRadius)
+    if not covered then near=0;far=0 end
     local scale=if Performance.opticalLevel()==2 then .45 elseif Performance.opticalLevel()==1 then .75 else 1
     return {FocusDistance=distance,InFocusRadius=radius,NearIntensity=near*scale,FarIntensity=far*scale,AvatarDistance=avatarDistance,AvatarRadius=avatarRadius}
 end
@@ -1576,7 +1640,7 @@ function CameraEngine.sync()
     CameraEngine.effect=fx
     CameraEngine.target=CameraEngine.computeTarget(camera)
     Suite.CameraDiagnostics={Mode=CameraEngine.profile or "Manual",Status="Active",
-        FocusTarget=if CameraEngine.target.AvatarDistance then "Local avatar" elseif S.cameraAutoFocus then "Screen center" else "Manual",
+        FocusTarget=if Suite.Creator.rack then "Rack focus" elseif CameraEngine.target.AvatarDistance and S.cameraAutoFocus and S.focusLocalAvatar then "Local avatar" elseif S.cameraAutoFocus then "Screen center" else "Manual",
         FocusDistance=CameraEngine.target.FocusDistance,InFocusRadius=CameraEngine.target.InFocusRadius}
 end
 function CameraEngine.setProfile(profile)
@@ -1616,7 +1680,8 @@ function CameraEngine.step(dt)
     local alpha=1-math.exp(-elapsed/tau)
     local nextDistance=fx.FocusDistance+(target.FocusDistance-fx.FocusDistance)*alpha
     local nextRadius=fx.InFocusRadius+(target.InFocusRadius-fx.InFocusRadius)*alpha
-    local protectedRadius,covered=CameraEngine.focusEnvelope(nextDistance,nextRadius,target.AvatarDistance,target.AvatarRadius)
+    local guardedDistance=if rack then nil else target.AvatarDistance
+    local protectedRadius,covered=CameraEngine.focusEnvelope(nextDistance,nextRadius,guardedDistance,target.AvatarRadius)
     if math.abs(fx.FocusDistance-nextDistance)>.0001 then safeSet(fx,"FocusDistance",nextDistance) end
     if math.abs(fx.InFocusRadius-protectedRadius)>.0001 then safeSet(fx,"InFocusRadius",protectedRadius) end
     for _,key in ipairs({"NearIntensity","FarIntensity"}) do
@@ -1630,12 +1695,14 @@ function Performance.applyBloom()
     if not bloom or not S.enabled or not S.lightingEnabled then return end
     local tier=Performance.opticalLevel()
     local profile=Suite.GetModeProfile()
-    local glow=if S.sunRaysEnabled then S.sunlightGlow else 0
+    local guard=if S.waterLightGuard then Suite.Water.factor(Suite.Water.coverage,S.waterGuardStrength) else 1
+    Suite.Water.lastBloomGuard=guard
+    local glow=if S.sunRaysEnabled then S.sunlightGlow*guard else 0
     local soft=S.highlightSoftness
     local protection=S.highlightProtection
     local scale=({1,.72,.38,0})[tier+1]
     bloom.Intensity=clamp(S.bloomIntensity*profile.bloom*(1-protection*.24)
-        *(1+.22*glow)*(1-.22*soft)*scale,0,.38)
+        *(1+.22*glow)*(1-.22*soft)*scale*guard,0,.38)
     bloom.Size=clamp((S.bloomSize+18*soft)*math.max(.50,scale),0,56)
     bloom.Threshold=clamp(S.bloomThreshold+.14*protection-.07*glow+.04*soft,.65,2)
     if Suite.V4.active() then
@@ -1879,6 +1946,13 @@ function Suite.Optics.step(dt)
         local speed=if o.lastLook then math.acos(clamp(look:Dot(o.lastLook),-1,1))/math.max(elapsed,1/120) else 0
         o.lastLook=look
         local target=clamp((speed-.16)/5,0,1)*clamp(S.motionBlurMax,0,8)*S.motionBlurStrength*factor
+        if S.protectAvatarFocus then
+            local root=LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if root and root:IsA("BasePart") then
+                local p,visible=camera:WorldToViewportPoint(root.Position)
+                if visible and p.Z>3 then target=0;o.blurSize=0 end
+            end
+        end
         local alpha=1-math.exp(-elapsed/(.055+.20*S.motionBlurSmoothness))
         o.blurSize+= (target-o.blurSize)*alpha
         blur.Size=if o.blurSize<.05 then 0 else o.blurSize
@@ -2018,15 +2092,20 @@ local function applyLighting()
     AtmosphereEngine.update(true)
     if Suite.Shafts then Suite.Shafts.safeUpdate() end
 
-    managedSet(Terrain,"WaterReflectance",S.terrainWaterReflectance)
-    managedSet(Terrain,"WaterTransparency",S.terrainWaterTransparency)
-    managedSet(Terrain,"WaterWaveSize",S.terrainWaterWaveSize)
-    managedSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
+    if S.waterOverride then
+        managedSet(Terrain,"WaterReflectance",S.terrainWaterReflectance)
+        managedSet(Terrain,"WaterTransparency",S.terrainWaterTransparency)
+        managedSet(Terrain,"WaterWaveSize",S.terrainWaterWaveSize)
+        managedSet(Terrain,"WaterWaveSpeed",S.terrainWaterWaveSpeed)
+    else
+        restoreManaged(Terrain)
+    end
 end
 local function restoreLighting()
     if Suite.Shafts then Suite.Shafts.clear() end
     CameraEngine.reset()
     AtmosphereEngine.reset()
+    Suite.Water.reset()
     resetColorGrade()
     resetDynamicLighting()
     Suite.CelestialSky.restore()
@@ -2104,7 +2183,7 @@ function MaterialEngine.directTarget(part,model,shiny,headEnabled,hairEnabled,he
         node=node.Parent
     end
     if not accessory then
-        if onHead then return if not headEnabled then nil elseif Suite.V4.active() or S.enhancedCharGloss then "head" else "body" end
+        if onHead then return if not headEnabled then nil elseif Suite.V4.active() or S.enhancedCharGloss or S.preserveTextures then "head" else "body" end
         return "body"
     end
     local kind=accessory.AccessoryType.Name
@@ -2150,11 +2229,11 @@ function MaterialEngine.applyDirect(part,model,requested,shiny,headEnabled,hairE
         partOriginals[part]=true
         return true
     end
-    if S.enhancedCharGloss then
+    if S.enhancedCharGloss or S.preserveTextures then
         restoreManaged(part,"Material")
         if MaterialEngine.protectedSurface(part,true) or part.Transparency>.02 then restorePart(part);return false end
         local class=MaterialEngine.classes[part.Material.Name]
-        local cap=({metal=.90,polished=.72,plastic=.62,stone=.42,wood=.32,leather=.26,fabric=.18,matte=.16,corroded=.36})[class] or 0
+        local cap=({metal=.76,polished=.62,plastic=.35,stone=.28,wood=.22,leather=.24,fabric=.13,matte=.12,corroded=.30})[class] or 0
         local weight=if target=="hair" then S.glossHairWeight elseif target=="head" then S.glossHeadWeight
             elseif target=="body" then S.glossBodyWeight else S.glossAccessoryWeight
         local original=managedBase(part,"Reflectance") or 0
@@ -2225,8 +2304,9 @@ function Suite.Shafts.cap(request,tier)
 end
 function Suite.Shafts.alpha(intensity,softness,day,index)
     local soft=clamp(softness,0,1)
-    local weight=({.08+.22*soft,.12+.20*soft,.75-.25*soft})[index] or 0
-    return clamp(intensity,0,1)*clamp(day,0,1)*weight*.55
+    local weight=({.12+.15*soft,.18+.14*soft,.55-.18*soft})[index] or 0
+    -- Bound total opacity; avoid a bright opaque sheet formed by three layers.
+    return clamp(intensity,0,1)*clamp(day,0,1)*weight*.38
 end
 function Suite.Shafts.drop(source)
     local entry=Suite.Shafts.entries[source]
@@ -2248,7 +2328,7 @@ function Suite.Shafts.build(source)
     for i=1,3 do
         local beam=Instance.new("Beam")
         beam.Attachment0=a;beam.Attachment1=b;beam.FaceCamera=true
-        beam.LightEmission=.65;beam.LightInfluence=0;beam.Segments=8
+        beam.LightEmission=.26;beam.LightInfluence=.45;beam.Segments=12
         beam.Enabled=false;beam.Parent=part;e.beams[i]=beam
     end
     part.Parent=wetRoot
@@ -2256,13 +2336,16 @@ function Suite.Shafts.build(source)
     Suite.Shafts.entries[source]=e
     return e
 end
+function Suite.Shafts.hitLimit(length,distance,water)
+    return math.min(length,math.max(0,distance-(water and 1.5 or .25)))
+end
 function Suite.Shafts.segment(source,sun)
     local normal,thickness,width=Suite.Shafts.dimensions(source.Size,source.CFrame)
     if width<1 or thickness>width*.45 or math.abs(normal:Dot(sun))<.12 then return nil end
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances={wetRoot,source}
-    params.IgnoreWater=true
+    params.IgnoreWater=not S.waterLightGuard
     local center=source.Position
     local start=center-sun*(thickness/(2*math.abs(normal:Dot(sun)))+.08)
     -- Reject blocked exterior paths; shorten all rays to the nearest hit.
@@ -2272,13 +2355,18 @@ function Suite.Shafts.segment(source,sun)
     if side.Magnitude<.01 then side=sun:Cross(Vector3.xAxis) end
     side=side.Unit
     local length=S.shaftLength
+    local waterHit=false
     width=math.min(width*.72,14)
     for _,offset in ipairs({0,-.35,.35}) do
         local hit=Workspace:Raycast(start+side*width*offset,-sun*length,params)
-        if hit then length=math.min(length,math.max(0,hit.Distance-.25)) end
+        if hit then
+            local water=hit.Material==Enum.Material.Water
+            waterHit=waterHit or water
+            length=Suite.Shafts.hitLimit(length,hit.Distance,water)
+        end
     end
     if length<2 then return nil end
-    return start,start-sun*length,width
+    return start,start-sun*length,width,waterHit
 end
 function Suite.Shafts.update()
     local shafts=Suite.Shafts
@@ -2291,34 +2379,45 @@ function Suite.Shafts.update()
     Suite.MapIndex.seed()
     local candidates={}
     local pos=camera.CFrame.Position
+    local candidateCount=0
     for source in pairs(Suite.MapIndex.windows) do
         if source:IsDescendantOf(Workspace) and shafts.source(source) and not characterAncestor(source)
             and (S.shaftAutoWindows or source:GetAttribute("XWM_SunShaft")==true) then
             local distance=(source.Position-pos).Magnitude
-            if distance<=S.shaftDistance then candidates[#candidates+1]={source=source,distance=distance} end
+            if distance<=S.shaftDistance then
+                candidateCount+=1
+                local entry={source=source,distance=distance}
+                if #candidates<limit*3 then candidates[#candidates+1]=entry
+                else
+                    local far=1
+                    for j=2,#candidates do if candidates[j].distance>candidates[far].distance then far=j end end
+                    if distance<candidates[far].distance then candidates[far]=entry end
+                end
+            end
         end
     end
     table.sort(candidates,function(a,b)return a.distance<b.distance end)
-    local keep={};local active=0
+    local keep={};local active=0;local waterStops=0
     local daylight=clamp(sun.Y*3,0,1)
-    local color=Color3.fromRGB(255,197,132):Lerp(Color3.fromRGB(224,234,255),clamp(sun.Y*2,0,1))
+    local color=Color3.fromRGB(255,218,181):Lerp(Color3.fromRGB(239,243,255),clamp(sun.Y*2,0,1))
     for i=1,math.min(#candidates,limit*3) do
         if active>=limit then break end
         local item=candidates[i];local source=item.source
-        local start,finish,width=shafts.segment(source,sun)
+        local start,finish,width,waterHit=shafts.segment(source,sun)
         if start then
             local e=shafts.entries[source]
             if not e or e.part.Parent~=wetRoot then shafts.drop(source);e=shafts.build(source) end
             e.part.CFrame=CFrame.new(start)
             e.finish.Position=finish-start
             local fade=clamp((S.shaftDistance-item.distance)/math.max(8,S.shaftDistance*.2),0,1)
+            if waterHit then waterStops+=1;fade=fade*(1-.55*S.waterGuardStrength) end
             local layersCount=if Performance.opticalLevel()==0 then 3 elseif Performance.opticalLevel()==1 then 2 else 1
             for j,beam in ipairs(e.beams) do
                 local alpha=shafts.alpha(S.shaftIntensity,S.shaftSoftness,daylight,j)*fade
                 local extent=width*({1,.78,.48})[j]*(.82+.18*S.shaftSoftness)
                 beam.Width0=extent;beam.Width1=extent*.86
                 beam.Color=ColorSequence.new(color)
-                beam.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1-alpha*.7),NumberSequenceKeypoint.new(.16,1-alpha),NumberSequenceKeypoint.new(.7,1-alpha*.55),NumberSequenceKeypoint.new(1,1)})
+                beam.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1-alpha*.12),NumberSequenceKeypoint.new(.10,1-alpha*.68),NumberSequenceKeypoint.new(.24,1-alpha),NumberSequenceKeypoint.new(.6,1-alpha*.72),NumberSequenceKeypoint.new(.84,1-alpha*.32),NumberSequenceKeypoint.new(1,1)})
                 beam.Enabled=j>3-layersCount and alpha>.001
             end
             keep[source]=true;active+=1
@@ -2326,18 +2425,38 @@ function Suite.Shafts.update()
     end
     for source in pairs(shafts.entries) do if not keep[source] then shafts.drop(source) end end
     shafts.count=active
-    Suite.ShaftDiagnostics={Active=active,Candidates=#candidates,Budget=limit,Mode="World-space approximation"}
+    Suite.ShaftDiagnostics={Active=active,Candidates=candidateCount,Budget=limit,WaterStops=waterStops,Mode="World-space approximation"}
 end
 function Suite.Shafts.safeUpdate()
     local ok,err=pcall(Suite.Shafts.update)
     if not ok then Suite.Shafts.clear();Suite.LastVisualError=tostring(err) end
 end
-Suite.MapIndex={parts={},humanoids={},windows={},ready=false}
+Suite.MapIndex={parts={},humanoids={},windows={},partList={},partSlots={},wetCursor=0,ready=false}
 function Suite.MapIndex.add(obj)
     if obj:IsA("BasePart") then
-        Suite.MapIndex.parts[obj]=true
-        if Suite.Shafts.source(obj) then Suite.MapIndex.windows[obj]=true end
+        local index=Suite.MapIndex
+        if not index.parts[obj] then
+            index.parts[obj]=true;index.partList[#index.partList+1]=obj;index.partSlots[obj]=#index.partList
+        end
+        if Suite.Shafts.source(obj) then index.windows[obj]=true else index.windows[obj]=nil end
     elseif obj:IsA("Humanoid") then Suite.MapIndex.humanoids[obj]=true end
+end
+function Suite.MapIndex.remove(obj)
+    local index=Suite.MapIndex
+    local slot=index.partSlots[obj]
+    if slot then
+        local last=#index.partList;local moved=index.partList[last]
+        if slot~=last then index.partList[slot]=moved;index.partSlots[moved]=slot end
+        index.partList[last]=nil;index.partSlots[obj]=nil
+        if index.wetCursor> #index.partList then index.wetCursor=0 end
+    end
+    index.parts[obj]=nil;index.humanoids[obj]=nil;index.windows[obj]=nil
+end
+function Suite.MapIndex.nextWet()
+    local index=Suite.MapIndex;local size=#index.partList
+    if size==0 then return nil end
+    index.wetCursor=index.wetCursor%size+1
+    return index.partList[index.wetCursor]
 end
 function Suite.MapIndex.seed()
     local index=Suite.MapIndex
@@ -2461,7 +2580,8 @@ function ReflectionEngine.enhancedNative(part,kind)
         elseif kind=="wood" then .30 elseif kind=="metal" then .65
         else ({stone=.24,polished=.45,plastic=.30,wood=.30,metal=.65,corroded=.28,matte=.08,fabric=.10,leather=.16})[class] or 0
     local weight=if kind=="vegetation" then S.foliageGloss elseif kind=="wood" then S.woodGloss elseif kind=="metal" then S.metalGloss else S.decorGloss
-    return cap*clamp(weight,0,1)*clamp(S.enhancedMapGloss,0,1)*clamp(S.wetStrength,0,1)
+    local restraint=if S.preserveTextures and class~="metal" then .70+.30*S.specularBalance else 1
+    return cap*clamp(weight,0,1)*clamp(S.enhancedMapGloss,0,1)*clamp(S.wetStrength,0,1)*restraint
 end
 function ReflectionEngine.face(part)
     if S.wetMode=="V9 Enhanced" then
@@ -2540,7 +2660,12 @@ function ReflectionEngine.originalValues(color,mode,transparency,reflectance,str
 end
 function ReflectionEngine.filmValues(source,class)
     if S.wetMode~="Adaptive" then
-        return ReflectionEngine.originalValues(source.Color,if S.wetMode=="V9 Enhanced" then "Original V9" else S.wetMode,S.overlayTransparency,S.overlayReflectance,S.wetStrength)
+        local t,r,c=ReflectionEngine.originalValues(source.Color,if S.wetMode=="V9 Enhanced" then "Original V9" else S.wetMode,S.overlayTransparency,S.overlayReflectance,S.wetStrength)
+        -- Keep legacy Original V9 exact. Enhanced/V10 prioritize the original surface color.
+        if S.preserveTextures and S.wetMode~="Original V9" then
+            t=math.max(t,.86+.08*S.textureDetail);c=c:Lerp(source.Color,.45+.45*S.textureDetail)
+        end
+        return t,r,c
     end
     local cap=if S.manualWet then .40 else ReflectionEngine.caps[class] or 0
     local weight=if S.manualWet then 1 else ReflectionEngine.weights[class] or 0
@@ -2565,6 +2690,7 @@ function ReflectionEngine.filmValues(source,class)
     -- Cap it separately; make the film nearly clear and source-colored.
     local manual=S.manualWet and not Suite.V4.active()
     local opacity=clamp((1-S.overlayTransparency)*strength*weight*restraint,0,if manual then .45 elseif Suite.V4.active() then .065 else .12)
+    if S.preserveTextures and not manual then opacity=opacity*(1-.48*S.textureDetail) end
     if opacity<.001 and reflectance<.001 then return 1,0,source.Color end
     local transparency=clamp(1-math.max(opacity,.001),if manual then .55 else .88,.999)
     local darkness=clamp(S.overlayDarkness*strength*weight,0,if manual then .35 elseif Suite.V4.active() then .045 else .07)
@@ -2579,11 +2705,14 @@ local function wetCandidate(part)
     elseif not (part:IsA("Part") or part:IsA("MeshPart") or part:IsA("UnionOperation")) then return false end
     if not part.Anchored or part.Transparency>.02 then return false end
     if part:IsDescendantOf(wetRoot) or characterAncestor(part) then return false end
+    if part.Material==Enum.Material.Water or part.Material==Enum.Material.Neon or part.Material==Enum.Material.ForceField then return false end
+    if S.preserveTextures and S.wetMode~="Original V9" and MaterialEngine.protectedSurface(part,S.wetMode=="V9 Enhanced") then return false end
     if S.wetMode=="V9 Enhanced" then
         if MaterialEngine.protectedSurface(part,true) or part.LocalTransparencyModifier>.02 then return false end
         local kind=ReflectionEngine.enhancedKind(part)
         if not kind then return false end
         if kind=="floor" or kind=="wall" then
+            if S.preserveTextures and MaterialEngine.protectedSurface(part,false) then return false end
             local ok,variant=pcall(function() return MaterialEngine.service:GetBaseMaterialOverride(Enum.Material.Glass) end)
             if ok and type(variant)=="string" and variant~="" then return false end
             return ReflectionEngine.face(part)~=nil
@@ -2735,20 +2864,22 @@ local function scanWet()
             local generation=wetGeneration
             local count=0
             Suite.MapIndex.seed()
-            local candidates={}
-            for part in pairs(Suite.MapIndex.parts) do candidates[#candidates+1]=part end
-            for _,obj in ipairs(candidates) do
+            -- Persistent dense index: no full-map copy or repeated GetDescendants.
+            local remaining=#Suite.MapIndex.partList
+            for _=1,remaining do
+                local obj=Suite.MapIndex.nextWet()
+                if not obj then break end
                 if not (Suite.Alive and S.enabled and S.varnishEnabled and S.wetFilmEnabled
                     and generation==wetGeneration) then break end
                 if layerCount>=Performance.budget() then break end
-                if obj:IsA("BasePart") and obj:IsDescendantOf(Workspace)
+                if not layers[obj] and obj:IsA("BasePart") and obj:IsDescendantOf(Workspace)
                     and not obj:IsDescendantOf(wetRoot) then
                     local applied,message=pcall(applyWetPart,obj)
                     if not applied then Suite.LastVisualError=tostring(message) end
-                    count+=1
-                    local batch=if Performance.level()>=2 then 24 elseif Performance.level()==1 then 60 else 120
-                    if count%batch==0 then task.wait() end
                 end
+                count+=1
+                local batch=if Performance.level()>=2 then 24 elseif Performance.level()==1 then 60 else 120
+                if count%batch==0 then task.wait() end
             end
         end)
         if not ok then Suite.LastVisualError=tostring(err) end
@@ -2797,6 +2928,20 @@ function Performance.setTier(tier)
     if Suite.Shafts then Suite.Shafts.safeUpdate() end
     if tier<old and S.varnishEnabled and S.wetFilmEnabled then task.spawn(scanWet) end
 end
+function Performance.classifyWindow(fps,slow,p95,p99,n,target)
+    local budget=1000/target
+    local enough=n>=60
+    local bad=fps<target*.78 or (slow>.12 and fps<target*.95)
+        or (enough and (p95>1.35*budget or (p99>2.25*budget and (n>=120 or slow>.025))))
+    local good=fps>=target*.97 and slow<.04 and enough and p95<=1.16*budget and p99<=1.65*budget
+    return bad,good
+end
+function Performance.regressed(before,after,target)
+    return after.Stability<before.Stability-4 or after.P95Ms>math.max(1200/target,before.P95Ms*1.18)
+        or after.P99Ms>math.max(1800/target,before.P99Ms*1.25)
+        or after.SlowPercent>math.max(before.SlowPercent+4,7)
+        or after.FPS<math.min(target*.90,before.FPS*.90)
+end
 function Performance.evaluate()
     local frames,total=Performance.frames,Performance.total
     if frames<1 or total<=0 then return end
@@ -2804,7 +2949,8 @@ function Performance.evaluate()
     local ordered=table.clone(c.samples)
     if #ordered>0 then
         table.sort(ordered)
-        c.p50=ordered[math.ceil(#ordered*.50)]
+        c.sampleCount=#ordered
+        c.p50=(ordered[math.floor((#ordered+1)/2)]+ordered[math.ceil((#ordered+1)/2)])/2
         c.p95=ordered[math.ceil(#ordered*.95)]
         c.p99=ordered[math.ceil(#ordered*.99)]
         c.worst=ordered[#ordered]
@@ -2824,8 +2970,7 @@ function Performance.evaluate()
     if not S.adaptivePerformance then Performance.setTier(0)
     else
         local target=clamp(S.targetFPS,30,120)
-        local bad=fps<target*.78 or (slowRatio>.20 and fps<target*.93) or (#ordered>=90 and c.p95>1.4*1000/target and slowRatio>.10)
-        local good=fps>=target*.95 and slowRatio<.10 and (#ordered<90 or c.p95<=1.2*1000/target)
+        local bad,good=Performance.classifyWindow(fps,slowRatio,c.p95,c.p99,#ordered,target)
         Performance.bad=if bad then Performance.bad+1 else 0
         Performance.good=if good then Performance.good+1 else 0
         local elapsed=os.clock()-Performance.lastChange
@@ -2835,14 +2980,14 @@ function Performance.evaluate()
             Performance.setTier(Performance.tier+1)
         elseif Performance.bad>=3 and elapsed>=6 and Performance.tier<3 then
             Performance.setTier(Performance.tier+1)
-        elseif Performance.good>=3 and elapsed>=6 and Performance.tier>0 then
+        elseif Performance.good>=5 and elapsed>=10 and Performance.tier>0 then
             Performance.setTier(Performance.tier-1)
         end
     end
     Suite.PerformanceDiagnostics={FPS=fps,FrameTimeMs=Performance.lastMs,
         PeakFrameMs=peak*1000,MedianFrameMs=c.p50,P95FrameMs=c.p95,P99FrameMs=c.p99,SlowFrameRatio=slowRatio,MemoryMB=Performance.memory,
         Tier=Performance.names[Performance.level()+1],OverlayCount=layerCount,
-        OverlayBudget=Performance.budget(),TargetFPS=S.targetFPS}
+        OverlayBudget=Performance.budget(),TargetFPS=S.targetFPS,SampleCount=c.sampleCount,ClientOnly=true}
     if Performance.draw then Performance.draw() end
 end
 local function fullApply()
@@ -2864,6 +3009,7 @@ local function applyQuality(name)
     S.quality=name
     if preset.off then
         if Suite.Freecam then Suite.Freecam.stop("Visual Suite off") end
+        Suite.Creator.freecamArmed=false
         S.enabled=false
         Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
         Performance.lastFPS=nil;Performance.lastMs=nil;Performance.memory=nil;Performance.slowRatio=0
@@ -2886,7 +3032,9 @@ local function applyQuality(name)
         enhancedVegetation=true,enhancedWood=true,enhancedMetal=true,enhancedDecor=true,enhancedMapGloss=true,
         foliageGloss=true,woodGloss=true,metalGloss=true,decorGloss=true,
         shaftEnabled=true,shaftAutoWindows=true,shaftIntensity=true,shaftSoftness=true,shaftLength=true,shaftDistance=true,shaftBudget=true,
-        displayLook=true,displayStrength=true,displayShadowGuard=true,focusLocalAvatar=true}
+        displayLook=true,displayStrength=true,displayShadowGuard=true,focusLocalAvatar=true,protectAvatarFocus=true,
+        preserveTextures=true,clarityStrength=true,waterLightGuard=true,waterGuardStrength=true,waterOverride=true,
+        terrainWaterReflectance=true,terrainWaterTransparency=true,terrainWaterWaveSize=true,terrainWaterWaveSpeed=true}
     if S.wetMode=="V9 Enhanced" then
         for _,key in ipairs({"applyToFloors","applyToWalls","applyToNamedObjects","wetStrength","overlayReflectance","overlayTransparency","manualWet","varnishEnabled","wetFilmEnabled"}) do keep[key]=true end
     end
@@ -2944,6 +3092,7 @@ local function loadSelectedSlot()
 end
 local function restoreAll()
     if Suite.Freecam then Suite.Freecam.stop("Visual Suite restored") end
+    Suite.Creator.freecamArmed=false
     S.enabled=false
     Performance.tier=0;Performance.bad=0;Performance.good=0;Performance.resetWindow()
     Suite.PerformanceDiagnostics=nil
@@ -3000,7 +3149,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.8.2",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.0.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3118,7 +3267,7 @@ local navButtons={}
 local names={
     {"looks","Overview","GENERAL"},{"creator","Content Creator","GENERAL"},{"presets","My Presets","GENERAL"},
     {"lighting","Lighting","RENDERING"},{"gi","Global Illumination","RENDERING"},
-    {"color","Color Correction","RENDERING"},{"display","Display & Tone","RENDERING"},{"varnish","Reflection","RENDERING"},
+    {"color","Color Correction","RENDERING"},{"display","Display & Tone","RENDERING"},{"textures","Texture & Materials","RENDERING"},{"varnish","Reflection & Wet Surface","RENDERING"},{"water","Water & Light","RENDERING"},
     {"optics","Camera & Optics","RENDERING"},{"blur","Focus & Blur","RENDERING"},{"fog","Sky & Weather","RENDERING"},{"shafts","Volumetric Lighting","RENDERING"},
     {"characters","Characters","RENDERING"},
     {"director","AI Visual Director","SYSTEM"},{"performance","Performance","SYSTEM"},{"system","Settings","SYSTEM"},{"keybinds","Keybinds","SYSTEM"},{"diagnostics","Diagnostics","SYSTEM"}
@@ -3287,6 +3436,8 @@ local function changed(kind)
         if S.enabled and S.charEnabled then refreshKnownCharacters() else restoreCharacterOnly() end
         refreshLayers();task.spawn(scanWet)
         if S.enabled and S.lightingEnabled then applyLighting() end
+    elseif kind=="freecamGate" then
+        if not Suite.Creator.freecamArmed and Suite.Freecam then Suite.Freecam.stop("Freecam disarmed") end
     elseif kind=="char" then
         if S.enabled and S.charEnabled then refreshKnownCharacters()
         else restoreCharacterOnly() end
@@ -3581,8 +3732,17 @@ end)
 
 local b=section(pages.varnish,"ADVANCED REFLECTION ENGINE")
 toggle(b,"Smart Map Materials","smartMaterials","wetValues")
-toggle(b,"Map Visual Fidelity","visualFidelity","wetValues")
-slider(b,"Natural Specular Balance (Adaptive Map)","specularBalance",0,1,"wetValues")
+PresetUI.textureSection=section(pages.textures,"TEXTURE PRESERVATION & CLARITY")
+make("TextLabel",PresetUI.textureSection,{Size=UDim2.new(1,0,0,58),BackgroundTransparency=1,TextWrapped=true,TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=12,Text="Preserve authored materials, textures and PBR. Clarity adjusts global contrast only; no native sharpening, upscaling or new texture resolution."})
+toggle(PresetUI.textureSection,"Preserve original textures & materials","preserveTextures","materials")
+toggle(PresetUI.textureSection,"Map Visual Fidelity","visualFidelity","wetValues")
+slider(PresetUI.textureSection,"Wet coating detail preservation","textureDetail",0,1,"wetValues")
+slider(PresetUI.textureSection,"Natural specular balance","specularBalance",0,1,"wetValues")
+slider(PresetUI.textureSection,"Clarity (contrast approximation)","clarityStrength",0,1,"color")
+rowButton(PresetUI.textureSection,"Reset Texture & Materials",function()
+    for _,key in ipairs({"preserveTextures","visualFidelity","textureDetail","specularBalance","clarityStrength"}) do S[key]=PresetUI.defaults[key] end
+    changed("materials")
+end)
 toggle(b,"Aktifkan lapisan basah","varnishEnabled","wet")
 toggle(b,"Wet Overlay (off = native only)","wetFilmEnabled","wet")
 optionGrid(b,{"Original V9","Original V10","Adaptive","V9 Enhanced"},"wetMode",function(mode)
@@ -3673,6 +3833,7 @@ toggle(PresetUI.gi,"Indirect Color / GI","giEnabled","gi")
 optionGrid(PresetUI.gi,Suite.GIOrder,"giMode",function(name) S.giMode=name;S.giEnabled=true;changed("gi") end,2)
 slider(PresetUI.gi,"Indirect Strength","giStrength",0,1,"gi")
 slider(PresetUI.gi,"Color Bleeding","giColorBleed",0,1,"gi")
+slider(PresetUI.gi,"Indirect Color Response","giResponse",0,1,"gi")
 slider(PresetUI.gi,"Sample Distance","giDistance",12,64,"gi")
 toggle(PresetUI.gi,"Local Bounce Lights (owned places only)","giLocalLights","gi")
 slider(PresetUI.gi,"Bounce Light Range","giLightRange",6,24,"gi")
@@ -3687,7 +3848,9 @@ function Suite.GI.draw()
     local mode=if Suite.GI.localAuthorized() then "Owner-local lights available" else "Color-only (no added world lights)"
     local diag=Suite.GIDiagnostics
     local counts=if diag then string.format(" | %d/%d samples | %d lights",diag.ValidSamples,diag.Budget,diag.ActiveLights) else " | budget "..Suite.GI.budget()
-    PresetUI.giStatus.Text=mode..counts.."\nColor grading must be active for color bounce. Simulated GI."
+    local response=if diag then string.format(" | tint %.1f%%",100*(diag.MaxChannelAttenuation or 0)) else ""
+    local grade=if diag and diag.GradeApplied then "Suite grade active" else "No active suite grade"
+    PresetUI.giStatus.Text=mode..counts..response.."\n"..grade.." • tint is not physical GI."
 end
 redraw[#redraw+1]=Suite.GI.draw
 PresetUI.fx=section(pages.optics,"LENS FLARE")
@@ -3760,8 +3923,19 @@ slider(c,"Environment Diffuse","envDiffuse",0,1,"lighting")
 slider(c,"Bloom","bloomIntensity",0,.4,"lighting")
 slider(c,"Bloom Radius","bloomSize",0,56,"lighting")
 slider(c,"Bloom Threshold","bloomThreshold",.5,2,"lighting")
-slider(c,"Terrain Water Reflection","terrainWaterReflectance",0,1,"lighting")
-slider(c,"Terrain Water Clarity","terrainWaterTransparency",0,1,"lighting")
+PresetUI.waterSection=section(pages.water,"WATER & LIGHT INTERACTION")
+make("TextLabel",PresetUI.waterSection,{Size=UDim2.new(1,0,0,66),BackgroundTransparency=1,TextWrapped=true,TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=12,Text="Preserve native water by default. Water Light Guard reduces added global bloom/rays when sampled water is visible and clips light shafts at water. Native post effects do not support per-pixel water masks."})
+toggle(PresetUI.waterSection,"Water Light Guard","waterLightGuard","lighting")
+slider(PresetUI.waterSection,"Water highlight / shaft protection","waterGuardStrength",0,1,"lighting")
+toggle(PresetUI.waterSection,"Override terrain water properties","waterOverride","lighting")
+slider(PresetUI.waterSection,"Water reflection (override only)","terrainWaterReflectance",0,1,"lighting")
+slider(PresetUI.waterSection,"Water transparency (override only)","terrainWaterTransparency",0,1,"lighting")
+slider(PresetUI.waterSection,"Wave size (override only)","terrainWaterWaveSize",0,1,"lighting")
+slider(PresetUI.waterSection,"Wave speed (override only)","terrainWaterWaveSpeed",0,40,"lighting")
+PresetUI.waterStatus=make("TextLabel",PresetUI.waterSection,{Size=UDim2.new(1,0,0,38),BackgroundTransparency=1,TextWrapped=true,TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11})
+rowButton(PresetUI.waterSection,"Restore original water",function()
+    S.waterOverride=false;S.waterLightGuard=true;S.waterGuardStrength=PresetUI.defaults.waterGuardStrength;changed("lighting")
+end)
 rowButton(c,"Terapkan pencahayaan",function()
     applyLighting();status="Pencahayaan diperbarui";syncControls()
 end)
@@ -3796,7 +3970,21 @@ end,PresetUI.theme.button)
 
 if Suite.FreecamAllowed() then
     PresetUI.freecamSection=section(pages.optics,"CINEMATIC FREECAM")
-    rowButton(PresetUI.freecamSection,"Toggle Freecam • see Keybinds",function() Suite.Freecam.toggle() end)
+    do
+        local arm=rowButton(PresetUI.freecamSection,"Enable Freecam • OFF",function()
+            Suite.Creator.freecamArmed=not Suite.Creator.freecamArmed
+            if not Suite.Creator.freecamArmed and Suite.Freecam then Suite.Freecam.stop("Freecam disarmed") end
+            status=if Suite.Creator.freecamArmed then "Freecam enabled for this session" else "Freecam shortcuts disabled"
+            syncControls()
+        end)
+        redraw[#redraw+1]=function()
+            arm.Text=if Suite.Creator.freecamArmed then "Enable Freecam • ON" else "Enable Freecam • OFF"
+            arm.BackgroundColor3=if Suite.Creator.freecamArmed then blue else PresetUI.theme.button
+            arm.TextColor3=if Suite.Creator.freecamArmed then dark else fg
+        end
+    end
+    rowButton(PresetUI.freecamSection,"Start / Stop • enabled only",function() Suite.Freecam.toggle() end)
+    rowButton(PresetUI.freecamSection,"Release Suite Camera",function() Suite.Freecam.stop("Suite camera released");syncControls() end)
     slider(PresetUI.freecamSection,"Camera Travel Speed","freecamSpeed",4,64,"freecam")
     slider(PresetUI.freecamSection,"Movement Smoothness","freecamSmoothness",0,1,"freecam")
     slider(PresetUI.freecamSection,"Camera FOV","freecamFov",20,100,"freecam")
@@ -3813,14 +4001,15 @@ if Suite.FreecamAllowed() then
     end)
     make("TextLabel",PresetUI.freecamSection,{Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,
         TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
-        Text="WASD move • Q/E down/up • Shift slow • mouse look • wheel zoom. Available in any experience; respects solid walls."})
+        Text="Enable manually before using shortcuts. If the game already owns the camera, Suite will not take control. Built-in shortcuts can still conflict while enabled."})
 end
 local focusSection=section(pages.blur,"DEPTH OF FIELD • SELECTIVE DISTANCE BLUR")
 focusSection.Parent.LayoutOrder=1
-make("TextLabel",focusSection,{LayoutOrder=0,Size=UDim2.new(1,0,0,62),BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,Text="Focus Distance sets the sharp plane; larger Radius keeps more in focus. Near/Far Blur affect closer/farther objects. Avatar focus prioritizes your visible character."})
+make("TextLabel",focusSection,{LayoutOrder=0,Size=UDim2.new(1,0,0,62),BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,Text="DOF blurs by distance, not object mask. Avatar protection expands the sharp zone and suppresses suite whole-frame blur when the avatar is visible. Rack focus intentionally moves focus."})
 toggle(focusSection,"Depth of Field (DOF)","dofEnabled","camera")
 toggle(focusSection,"Auto Focus","cameraAutoFocus","camera")
 toggle(focusSection,"Prioritize local avatar (Auto Focus)","focusLocalAvatar","camera")
+toggle(focusSection,"Protect avatar from blur","protectAvatarFocus","camera")
 toggle(focusSection,"Adaptive Depth of Field","cameraAdaptiveDOF","camera")
 slider(focusSection,"Focus Speed","focusSpeed",0,1,"camera")
 slider(focusSection,"Focus Range (studs)","focusRange",20,200,"camera")
@@ -4177,6 +4366,8 @@ PresetUI.categories={
     {"Reflection",{"foliageGloss","woodGloss","metalGloss","decorGloss","enhancedVegetation","enhancedWood","enhancedMetal","enhancedDecor","enhancedMapGloss","smartMaterials","visualFidelity","textureDetail","specularBalance","varnishEnabled","wetFilmEnabled","wetStrength","reflectionBalance","manualWet","wetMode","applyToFloors","applyToWalls","applyToNamedObjects","overlayReflectance","overlayTransparency","overlayDarkness","overlayExpand","maxLayers"}},
     {"Lighting",{"mode","cinematicStrength","lightingEnabled","dynamicLighting","lightingAdaptStrength","indoorLift","lightingAdaptSpeed","brightness","envSpecular","envDiffuse","exposure","shadowSoftness","shadowLift","highlightProtection","highlightSoftness","shadowDetail","shadowTone","specularRetention","bloomIntensity","bloomSize","bloomThreshold","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Color Correction",{"smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve","colorCorrectionEnabled","respectSceneColor","adaptiveGrade","adaptiveStrength","autoWhiteBalance","whiteBalanceStrength","colorTemperature","colorTint","naturalSaturation","gradeHighlight","gradeShadow","colorSmoothness","ccBrightness","contrast","saturation"}},
+    {"Texture & Materials",{"preserveTextures","clarityStrength","textureDetail","specularBalance","visualFidelity"}},
+    {"Water & Light",{"waterLightGuard","waterGuardStrength","waterOverride","terrainWaterReflectance","terrainWaterTransparency","terrainWaterWaveSize","terrainWaterWaveSpeed"}},
     {"Display Look",{"displayLook","displayStrength","displayShadowGuard"}},
     {"Light Shafts",{"shaftEnabled","shaftAutoWindows","shaftIntensity","shaftSoftness","shaftLength","shaftDistance","shaftBudget"}},
     {"Indirect GI",Suite.GIFields},
@@ -4184,7 +4375,7 @@ PresetUI.categories={
     {"Weather",Suite.WeatherFields},
     {"Celestial Sky",Suite.CelestialFields},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
-    {"Camera",{"dofEnabled","cameraAutoFocus","focusLocalAvatar","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
+    {"Camera",{"dofEnabled","cameraAutoFocus","focusLocalAvatar","protectAvatarFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
     {"Performance",{"adaptivePerformance","targetFPS","performanceMonitor","performanceScaleOptics"}},
 }
 PresetUI.resetSection=section(pages.system,"RESET BY CATEGORY")
@@ -4195,6 +4386,7 @@ for _,category in ipairs(PresetUI.categories) do
         S.quality=if S.enabled then "Custom" else "Off"
         if S.enabled then
             if label=="Character & Materials" then changed("materials")
+            elseif label=="Texture & Materials" then changed("materials")
             elseif label=="Reflection" then changed("wet")
             elseif label=="Color Correction" or label=="Display Look" then changed("color")
             elseif label=="Light Shafts" then changed("shaft")
@@ -4328,7 +4520,10 @@ function Suite.installDirector()
             Gloss=has("gloss","aksesoris","accessor") and not has("no gloss","jangan glossy"),
             Shaft=has("volumetric","volumetrik","light shaft","cahaya jendela","god ray") and not has("no volumetric","jangan volumetric"),
             OLED=has("amoled","oled") and not has("no oled","jangan amoled"),
-            Unsupported=has("ray trac","4k","dlss","resolusi","resolution","dpi")}
+            GI=has("global illumination","bounce light","indirect light","cahaya pantul") and not has("no gi","tanpa gi"),
+             Water=has("water","lake","kolam","danau") or string.find(t,"%f[%a]air%f[%A]")~=nil,
+             Clarity=has("sharp","tajam","clarity","tekstur","texture"),
+             Unsupported=has("ray trac","4k","dlss","resolusi","resolution","dpi")}
     end
     local function choose(a,o)
         local pressure=math.max(a.TargetFPS/a.FPS,a.P95Ms*a.TargetFPS/1100,a.P99Ms*a.TargetFPS/1600)
@@ -4360,6 +4555,11 @@ function Suite.installDirector()
         -- Roof coverage alone cannot measure sunlight entering windows. Preserve the authored/user ray intensity.
         if inside<.25 and s.sunRaysEnabled then p.sunRaysIntensity=math.max(s.sunRaysIntensity,(.05+.055*i)*day) end
         p.directorInterval=i==1 and .85 or i==2 and .65 or .5
+        if o.Record or o.Subject then p.protectAvatarFocus=true end
+        if o.Natural or o.Film or o.Record or o.Wet then p.preserveTextures=true end
+        if o.Water or o.Record or o.Wet then p.waterLightGuard=true;p.waterGuardStrength=.85 end
+        if o.Clarity then p.clarityStrength=(v.Clipping or v.Crushed) and .12 or .30 end
+        if s.wetFilmEnabled and s.varnishEnabled and (i==1 or o.Record) then p.maxLayers=math.min(s.maxLayers,({200,400,650})[i]) end
         if v.Clipping then p.exposure=math.max(-.5,p.exposure-.075) end
         if s.fogEnabled then
             p.atmosphereDensity=clamp(s.atmosphereDensity,.05,.38)
@@ -4369,25 +4569,27 @@ function Suite.installDirector()
         if i==1 or o.Record then
             p.motionBlurEnabled=false;p.lensFlareEnabled=false;p.dofEnabled=false
         end
-        if i==1 then p.giEnabled=false end
+        if i==1 then p.giEnabled=false
+        elseif o.GI or s.giEnabled then p.giEnabled=true;p.giResponse=.65 end
         if o.Wet and s.wetFilmEnabled and s.varnishEnabled and not s.manualWet and s.wetMode=="Adaptive" then
             p.wetMode="Adaptive";p.smartMaterials=true;p.applyToWalls=false;p.applyToNamedObjects=false
             p.wetStrength=v.Plastic and .48 or .76;p.overlayReflectance=.075;p.overlayTransparency=.89
             p.reflectionBalance=.72;p.specularBalance=.6
-            p.maxLayers=math.min(s.maxLayers,({180,380,650})[i])
+            p.maxLayers=math.min(p.maxLayers or s.maxLayers,({180,380,650})[i])
         end
         if o.Wet and s.wetMode=="V9 Enhanced" and s.wetFilmEnabled and s.varnishEnabled and not s.manualWet then
-            p.maxLayers=math.min(s.maxLayers,({220,450,800})[i])
+            p.maxLayers=math.min(p.maxLayers or s.maxLayers,({220,450,800})[i])
             if v.Plastic then p.enhancedMapGloss=math.min(s.enhancedMapGloss,.60) end
         end
         if o.Gloss and s.charEnabled and s.shinyAccessories then
-            if s.enhancedCharGloss then p.charReflectance=if v.Plastic then math.min(s.charReflectance,.55) else math.max(s.charReflectance,.65)
+            if s.enhancedCharGloss or s.preserveTextures or p.preserveTextures then p.charReflectance=if v.Plastic then math.min(s.charReflectance,.55) else math.max(s.charReflectance,.65)
             else p.directorGloss=v.Plastic and .06 or .12 end
         end
         if s.shaftEnabled or o.Shaft then
             if o.Shaft and e.SunY>.025 and e.ShaftCandidates and e.ShaftCandidates>0 then p.shaftEnabled=true end
             p.shaftBudget=math.min(s.shaftBudget,({2,4,8})[i])
             if o.Soft then p.shaftSoftness=math.max(s.shaftSoftness,.8) end
+            if o.Record or o.Water or v.ExcessBloom then p.shaftIntensity=math.min(s.shaftIntensity,.42) end
         end
         if o.OLED and s.colorCorrectionEnabled then
             p.displayLook="AMOLED Premium";p.displayStrength=if v.Crushed then .35 else .65
@@ -4395,7 +4597,7 @@ function Suite.installDirector()
         end
         for key in pairs(j.locks) do p[key]=nil end
         if not s.colorCorrectionEnabled then
-            for k in ("adaptiveGrade adaptiveStrength smartCorrectionEnabled smartStrength smartPreserve respectSceneColor autoWhiteBalance whiteBalanceStrength colorSmoothness contrast saturation colorTint gradeHighlight gradeShadow colorTemperature"):gmatch("%S+") do p[k]=nil end
+            for k in ("adaptiveGrade adaptiveStrength smartCorrectionEnabled smartStrength smartPreserve respectSceneColor autoWhiteBalance whiteBalanceStrength colorSmoothness contrast saturation colorTint gradeHighlight gradeShadow colorTemperature clarityStrength"):gmatch("%S+") do p[k]=nil end
         end
         return p
     end
@@ -4456,17 +4658,22 @@ function Suite.installDirector()
             if refill then task.spawn(scanWet) end
         end
     end
+    local function changeKinds(key)
+        local rebuild=key=="wetMode"
+        local gloss=key=="directorGloss" or key=="charReflectance" or key=="preserveTextures"
+        local refill=rebuild or key=="wetStrength" or key=="applyToWalls" or key=="applyToNamedObjects" or key=="smartMaterials" or key=="maxLayers" or key=="preserveTextures"
+        return rebuild,gloss,refill
+    end
     local function rollback(j)
-        local wet,gloss,edited=false,false,false
+        local wet,gloss,edited,refill=false,false,false,false
         for k,v in pairs(j.written) do
             if S[k]==v then
-                if k=="wetMode" or k=="wetStrength" or k=="applyToWalls" or k=="applyToNamedObjects" or k=="smartMaterials" then wet=true end
-                if k=="directorGloss" or k=="charReflectance" then gloss=true end
+                local a,b,c=changeKinds(k);wet=wet or a;gloss=gloss or b;refill=refill or c
                 S[k]=j.initial[k]
             else edited=true end
         end
         if edited then S.quality="Custom" end
-        if next(j.written) then refresh(wet,gloss,j.written.maxLayers~=nil) end
+        if next(j.written) then refresh(wet,gloss,refill) end
         j.written={}
     end
     local function finish(msg)
@@ -4486,24 +4693,29 @@ function Suite.installDirector()
         local clean,reason=PresetUI.validate(p)
         assert(clean,reason)
         for k,v in pairs(p) do assert(clean[k]==v and not j.locks[k],"Invalid field "..k) end
-        local wet,gloss=false,false
+        -- A lower candidate must not inherit settings unique to a previous pass.
+        local effective=table.clone(p)
+        for k in pairs(j.written) do if effective[k]==nil then effective[k]=j.initial[k] end end
+        local wet,gloss,refill=false,false,false
         for step=1,3 do
             check(j)
-            for k,v in pairs(p) do
+            for k,v in pairs(effective) do
                 if S[k]~=v then
+                    local a,b,c=changeKinds(k);wet=wet or a;gloss=gloss or b;refill=refill or c
                     if type(v)=="number" and k~="maxLayers" and k~="directorGloss" and step<3 then
                         S[k]=S[k]+(v-S[k])/(4-step)
                     elseif step==3 then
-                        if k=="wetMode" or k=="wetStrength" or k=="applyToWalls" or k=="applyToNamedObjects" or k=="smartMaterials" then wet=true end
-                        if k=="directorGloss" or k=="charReflectance" then gloss=true end
                         S[k]=v
                     end
                     j.written[k]=S[k]
                 end
             end
-            if step<3 then applyLighting();task.wait(.12) end
+            if step<3 then
+                -- Only grade/bloom preview here; defer lighting, shafts and material refresh to the final pass.
+                gradeState.sync(Suite.GetModeProfile());Performance.applyBloom();task.wait(.12)
+            end
         end
-        refresh(wet,gloss)
+        refresh(wet,gloss,refill)
     end
     local function summary(r)
         local a,b=r.Before,r.After
@@ -4529,7 +4741,7 @@ function Suite.installDirector()
             local trial=measure(j,"Checking pass "..pass,false)
             r.After=trial;r.Passes=pass;r.Profile=labels[index];r.Applied=p
             r.Trials[#r.Trials+1]={Profile=r.Profile,Metrics=trial}
-            local loss=trial.Stability<r.Before.Stability-4 or trial.P95Ms>math.max(1200/j.target,r.Before.P95Ms*1.22)
+            local loss=Performance.regressed(r.Before,trial,j.target)
             local stressed=choose(trial,{})==1
             if j.deep and pass<3 and index>1 and (loss or stressed) and (pass==1 or math.abs(old.Stability-trial.Stability)>1) then
                 index=index-1;old=trial
@@ -4555,6 +4767,8 @@ function Suite.installDirector()
             Confidence=(not e.Roof or a.JitterMs>1000/j.target) and "Low" or (v and j.deep and a.Frames>240 and j.count>=10 and "High" or "Medium"),
             Score=score(a,j.image),Observations=j.image,Intent=j.intent,Locks=j.locks,Note=why[idx]}
         if j.intent.Unsupported then r.Note=r.Note.." • No resolution or ray tracing control" end
+        if j.intent.Record then r.Note=r.Note.." • Client frame metrics only; OBS encoder not measured" end
+        if j.intent.GI and not Suite.GI.localAuthorized() then r.Note=r.Note.." • GI tint only" end
         if j.intent.Shaft and (not e.ShaftCandidates or e.ShaftCandidates==0) then r.Note=r.Note.." • No verified shaft source; enable scene scan manually" end
         if j.intent.OLED and S.respectSceneColor then r.Note=r.Note.." • Authored color correction may override display look" end
         if r.Score.Coverage<60 and r.Confidence=="High" then r.Confidence="Medium" end
@@ -4565,7 +4779,7 @@ function Suite.installDirector()
             assert(PresetUI.validate(p))
             r.Candidates[i]={Name=labels[i],Settings=p,Tradeoff=why[i]}
         end
-        if not j.intent.Cool and not j.intent.Warm and not j.intent.Natural and not j.intent.Film and not j.intent.Soft and not j.intent.Drama and not j.intent.Gloss and not j.intent.Wet and not j.intent.Record and not j.intent.Fast and not j.intent.Subject and not j.intent.Shaft and not j.intent.OLED then r.Note=r.Note.." • No recognized keywords" end
+        if not j.intent.Cool and not j.intent.Warm and not j.intent.Natural and not j.intent.Film and not j.intent.Soft and not j.intent.Drama and not j.intent.Gloss and not j.intent.Wet and not j.intent.Record and not j.intent.Fast and not j.intent.Subject and not j.intent.Shaft and not j.intent.OLED and not j.intent.GI and not j.intent.Water and not j.intent.Clarity then r.Note=r.Note.." • No recognized keywords" end
         j.measured=os.clock();j.index=idx;j.report=r;d.report=r;d.pending=j
         if j.auto then calibrate(j) else finish(summary(r)) end
     end
@@ -4629,6 +4843,12 @@ function Suite.installDirector()
         depth.Text=d.deep and "Deep Analysis • 6 s per sample, up to 3 passes" or "Quick Analysis • 3 s per sample"
     end
     slider(panel,"Target FPS","targetFPS",30,120,"performance")
+    rowButton(panel,"OBS 1080p60 • recording objective",function()
+        if d.job then return end
+        S.targetFPS=60;S.adaptivePerformance=true;S.performanceScaleOptics=true
+        request.Text="Film realistis, sedikit dingin, natural, bayangan lembut, jalan basah, warna air asli, tekstur tajam natural, detail wajah dan rambut, recording OBS 1080p60"
+        d.pending=nil;changed("performance");show("Recording objective set • Analyze Only or Analyze and Apply")
+    end)
     rowButton(panel,"Analyze and Apply",function() start(true) end)
     rowButton(panel,"Analyze Only",function() start(false) end)
     rowButton(panel,"Apply Recommendation",function()
@@ -4649,6 +4869,10 @@ function Suite.installDirector()
         d.undo=nil;d.pending=nil;finish("Undone • manual edits kept")
     end
     rowButton(panel,"Undo Recommendation",undo)
+    rowButton(panel,"Before / After • original vs current",function()
+        if d.job or not Suite.Creator.compare then return end
+        Suite.Creator.compare()
+    end)
     rowButton(panel,"Save Recommended Preset • empty slot",function()
         if d.job then return end
         local j=d.pending or d.undo
@@ -4708,7 +4932,11 @@ function Performance.draw()
         PresetUI.focusStatus.Text=if d and d.FocusDistance then string.format("Focus: %s | %.1f studs | radius %.1f",d.FocusTarget or d.Mode,d.FocusDistance,d.InFocusRadius) elseif d then "Focus: "..d.Status else "Focus: off"
     end
     if PresetUI.shaftStatus then
-        local d=Suite.ShaftDiagnostics or {};PresetUI.shaftStatus.Text=string.format("Active shafts: %d / %d",d.Active or 0,d.Budget or 0)
+        local d=Suite.ShaftDiagnostics or {};PresetUI.shaftStatus.Text=string.format("Shafts: %d / %d | water stops %d",d.Active or 0,d.Budget or 0,d.WaterStops or 0)
+    end
+    if PresetUI.waterStatus then
+        local w=Suite.Water
+        PresetUI.waterStatus.Text=string.format("%s | %d/5 scene hits | water estimate %.0f%%",S.waterOverride and "Manual water" or "Original water",w.valid or 0,100*w.coverage)
     end
     local label=Performance.label
     if not label or not label.Parent then return end
@@ -4728,7 +4956,7 @@ function Performance.draw()
         Performance.names[Performance.level()+1],layerCount,Performance.budget(),memory)
     local c=Suite.Creator
     if c.p95 then
-        label.Text..=string.format("\nP50 %.1f | P95 %.1f | P99 %.1f ms\nPeak %.1f ms | %d slow / %d samples",c.p50,c.p95,c.p99,c.worst,c.spikes,#c.samples)
+        label.Text..=string.format("\nP50 %.1f | P95 %.1f | P99 %.1f ms\nPeak %.1f ms | %d slow / %d samples",c.p50,c.p95,c.p99,c.worst,c.spikes,c.sampleCount or 0)
     end
 
 end
@@ -4750,7 +4978,7 @@ function Suite.Benchmark.stats(samples,target)
     end
     local list=table.clone(samples);table.sort(list)
     local n=#list
-    local r={Frames=n,Seconds=sum/1000,FPS=1000*n/sum,Median=list[math.ceil(n*.5)],P95=list[math.ceil(n*.95)],P99=list[math.ceil(n*.99)],Peak=list[n],SlowPercent=100*slow/n,Target=target}
+    local r={Frames=n,Seconds=sum/1000,FPS=1000*n/sum,Median=(list[math.floor((n+1)/2)]+list[math.ceil((n+1)/2)])/2,P95=list[math.ceil(n*.95)],P99=list[math.ceil(n*.99)],Peak=list[n],SlowPercent=100*slow/n,Target=target}
     r.Stable=r.FPS>=target*.95 and r.P95<=1200/target and r.P99<=1800/target and r.SlowPercent<=2
     return r
 end
@@ -4797,17 +5025,17 @@ rowButton(PresetUI.recordPerf,"Cancel benchmark",function() Suite.Benchmark.canc
 function Suite:GetVisualReport()
     local nativeSlots=0
     for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
-    local report={Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="4.8.2",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.0.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
-        FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
+        FrameP95Ms=Suite.Creator.p95,FrameP99Ms=Suite.Creator.p99,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
         CinematicV4=Suite.V4.active(),V4Authorized=Suite.V4.allowed(),V4Exposure=Suite.V4.exposure,
-        FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamAuthorized=Suite.FreecamAllowed(),
+        FreecamActive=Suite.Freecam~=nil and Suite.Freecam.active,FreecamArmed=Suite.Creator.freecamArmed,FreecamAuthorized=Suite.FreecamAllowed(),
         MenuKey=S.menuKey,FreeCursor=S.freeCursor,
-        Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" elseif S.enhancedCharGloss then "Enhanced" else "Direct",GlossRequested=S.charReflectance,
+        Preset=S.quality,GlossMode=if Suite.V4.active() then "Material preserving" elseif S.enhancedCharGloss or S.preserveTextures then "Material preserving" else "Direct",GlossRequested=S.charReflectance,
         GlossyHead=S.shinyHead,GlossyAccessories=S.shinyAccessories,
         GlossyHair=S.shinyHair,GlossyHeadAccessories=S.shinyHeadAccessories,LightingMode=S.mode,CinematicStrength=S.cinematicStrength,
-        OriginalMaterial=if Suite.V4.active() or S.enhancedCharGloss then "Preserved" else "SmoothPlastic",WetMode=S.wetMode,
+        OriginalMaterial=if Suite.V4.active() or S.enhancedCharGloss or S.preserveTextures then "Preserved" else "SmoothPlastic",WetMode=S.wetMode,
         VisualFidelity=S.visualFidelity,TextureDetail=S.textureDetail,SpecularBalance=S.specularBalance,
         LightingEnabled=S.lightingEnabled,EnvironmentSpecular=safeGet(Lighting,"EnvironmentSpecularScale"),
         ActualExposure=safeGet(Lighting,"ExposureCompensation"),ActualBrightness=safeGet(Lighting,"Brightness"),
@@ -4844,7 +5072,8 @@ function Suite:RunStudioChecks()
     -- Validate legacy fixtures against the legacy path, even if V4 was selected.
     local selectedV4=S.cinematicV4
     local selectedEnhanced=S.enhancedCharGloss
-    S.cinematicV4=false;S.enhancedCharGloss=false
+    local selectedPreserve=S.preserveTextures
+    S.cinematicV4=false;S.enhancedCharGloss=false;S.preserveTextures=false
     local results={Passed=0,Failed=0,Tests={}}
     local fixtures={}
     local function makeFixture(class,parent,name)
@@ -5079,7 +5308,44 @@ function Suite:RunStudioChecks()
         assert(not Suite.Benchmark.stats(stutter,60).Stable)
         assert(Suite.Benchmark.stats({10,20},60)==nil)
     end)
-    S.cinematicV4=selectedV4;S.enhancedCharGloss=selectedEnhanced
+    check("V5 water guard and settings validation",function()
+        assert(near(Suite.Water.factor(0,1),1))
+        assert(near(Suite.Water.factor(1,1),.28))
+        assert(PresetUI.validate({waterLightGuard=true,waterGuardStrength=.85,waterOverride=false,protectAvatarFocus=true,preserveTextures=true,clarityStrength=.2,giResponse=.65}))
+        assert(not PresetUI.validate({waterGuardStrength=2}))
+        assert(not PresetUI.validate({clarityStrength=0/0}))
+        assert(not PresetUI.validate({giResponse=math.huge}))
+    end)
+    check("V5 total beam opacity stays bounded",function()
+        for _,softness in ipairs({0,.5,1}) do
+            local sum=0
+            for i=1,3 do sum+=Suite.Shafts.alpha(1,softness,1,i) end
+            assert(sum<=.4)
+        end
+    end)
+    check("V5 performance decisions and rollback",function()
+        local bad,good=Performance.classifyWindow(60,0,16.67,16.67,120,60)
+        assert(not bad and good)
+        bad,good=Performance.classifyWindow(115,.04,12,70,200,60)
+        assert(bad and not good)
+        local before={FPS=60,Stability=98,P95Ms=17,P99Ms=20,SlowPercent=1}
+        assert(not Performance.regressed(before,before,60))
+        assert(Performance.regressed(before,{FPS=120,Stability=95,P95Ms=14,P99Ms=70,SlowPercent=6},60))
+    end)
+    check("V5 material-preserving character path",function()
+        S.preserveTextures=true
+        local oldWeight=S.glossBodyWeight;S.glossBodyWeight=1
+        local metal=makeFixture("Part",model,"LeftHand")
+        metal.Material=Enum.Material.Metal;metal.Reflectance=0
+        local ok,err=pcall(function()
+            assert(MaterialEngine.applyDirect(metal,model,.8,true,false,false,false))
+            assert(metal.Material==Enum.Material.Metal and metal.Reflectance>0)
+            restorePart(metal)
+            assert(metal.Material==Enum.Material.Metal and near(metal.Reflectance,0))
+        end)
+        S.glossBodyWeight=oldWeight;assert(ok,err)
+    end)
+    S.cinematicV4=selectedV4;S.enhancedCharGloss=selectedEnhanced;S.preserveTextures=selectedPreserve
     check("Overlay count within current budget",function()
         assert(layerCount>=0 and layerCount<=Performance.budget())
     end)
@@ -5250,7 +5516,7 @@ do
         return root.Position+Vector3.yAxis*.65,root
     end
     function f.selectAngle(index)
-        if not Suite.FreecamAllowed() then return end
+        if not Suite.FreecamAllowed() or not Suite.Creator.freecamArmed then status="Enable Freecam in UI first";syncControls();return end
         local target,root=f.subject()
         if not target then status="Avatar unavailable";syncControls();return end
         if not f.active then f.start() end
@@ -5344,7 +5610,7 @@ end
 function Suite.Freecam.step(dt)
     local f=Suite.Freecam
     local cam=f.saved and f.saved.camera
-    if not Suite.Alive or not S.enabled or not Suite.FreecamAllowed() or not cam
+    if not Suite.Alive or not S.enabled or not Suite.FreecamAllowed() or not Suite.Creator.freecamArmed or not cam
         or Workspace.CurrentCamera~=cam or cam.CameraType~=Enum.CameraType.Scriptable
         or UIS:GetFocusedTextBox() or S.menuOpen then
         f.stop("Freecam stopped; camera/input released");return
@@ -5400,7 +5666,7 @@ end
 function Suite.Freecam.start()
     local f=Suite.Freecam
     if f.active then return end
-    if not Suite.FreecamAllowed() then status="Freecam unavailable";syncControls();return end
+    if not Suite.FreecamAllowed() or not Suite.Creator.freecamArmed then status="Enable Freecam manually in the UI first";syncControls();return end
     if not Suite.Alive or not S.enabled or Suite.Creator.clean then status="Exit clean capture and enable Visual Suite first";syncControls();return end
     local cam=Workspace.CurrentCamera
     if not cam or cam.CameraType==Enum.CameraType.Scriptable then status="Camera unavailable or already controlled";syncControls();return end
@@ -5455,11 +5721,12 @@ do
     PresetUI.redrawCreator=syncControls
     function c.mark()
         local cam=Workspace.CurrentCamera
-        if not Suite.FreecamAllowed() or not cam or c.playing or #c.points>=24 then return end
+        if not Suite.FreecamAllowed() or not c.freecamArmed or not cam or c.playing or #c.points>=24 then return end
         table.insert(c.points,{cf=cam.CFrame,fov=cam.FieldOfView})
         status="Camera points: "..#c.points;syncControls()
     end
     function c.play()
+        if not c.freecamArmed then status="Enable Freecam in UI first";syncControls();return end
         if not Suite.FreecamAllowed() or #c.points<2 then status="Add at least two camera points";syncControls();return end
         local f=Suite.Freecam
         if not f.active then f.start() end
@@ -5520,7 +5787,9 @@ do
             for source,layer in pairs(layers) do
                 if layer==source then applyWetPart(source) else safeSet(layer,"LocalTransparencyModifier",0) end
             end
-            if S.charEnabled then scanCharacters() end
+            if S.charEnabled then
+                if c.dirty then scanCharacters() else refreshKnownCharacters() end
+            end
             if c.dirty then task.spawn(scanWet) end
             c.dirty=false;Performance.resetWindow()
             status="After • Visual Suite restored"
@@ -5540,7 +5809,7 @@ do
         local shortcuts=section(pages.keybinds,"CAMERA SHORTCUTS")
         make("TextLabel",shortcuts,{Size=UDim2.new(1,0,0,52),BackgroundTransparency=1,TextWrapped=true,
             Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
-            Text="Recenter and Cycle start Freecam automatically. Shift reverses Cycle. Select a shortcut, then press a key. WASD, Q and E are reserved."})
+            Text="Enable Freecam in Camera & Optics first. Recenter and Cycle then work; Shift reverses Cycle. Select a shortcut, then press a key."})
         for _,entry in ipairs({{"toggle","Shift + "},{"mark","Add point • "},{"play","Play / stop • "},{"center","Recenter • "},{"angle","Cycle angle • "}}) do
             local action,prefix=entry[1],entry[2]
             local button=rowButton(shortcuts,prefix.."change key",function()
@@ -5770,7 +6039,7 @@ track(UIS.InputBegan:Connect(function(input,processed)
         else creator.capture(false);PresetUI.setMenuOpen(true);syncControls() end
         return
     end
-    local cameraShortcut=input.UserInputType==Enum.UserInputType.Keyboard and not creator.clean
+    local cameraShortcut=creator.freecamArmed and input.UserInputType==Enum.UserInputType.Keyboard and not creator.clean
         and not UIS:IsKeyDown(Enum.KeyCode.LeftControl) and not UIS:IsKeyDown(Enum.KeyCode.RightControl)
         and not UIS:IsKeyDown(Enum.KeyCode.LeftAlt) and not UIS:IsKeyDown(Enum.KeyCode.RightAlt)
     if cameraShortcut and input.KeyCode.Name==creator.keys.center then Suite.Freecam.selectAngle(nil);return end
@@ -5786,7 +6055,7 @@ track(UIS.InputBegan:Connect(function(input,processed)
         if creator.playing then creator.playing=false else creator.play() end
         return
     end
-    if input.KeyCode.Name==creator.keys.toggle and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
+    if creator.freecamArmed and input.KeyCode.Name==creator.keys.toggle and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) then
         if Suite.FreecamAllowed() then Suite.Freecam.toggle() end
         return
     end
@@ -5819,7 +6088,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.8.2"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V5.0.0"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -5830,7 +6099,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.new(.24,0,0,63);content.Size=UDim2.new(.76,0,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.8.2"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.0.0"
         closeButton.Size=UDim2.fromOffset(60,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-78,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-118,.5,0)
@@ -5931,7 +6200,7 @@ end
 track(Workspace.DescendantRemoving:Connect(function(obj)
     if obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
     if Suite.Creator.before and layers[obj] then Suite.Creator.dirty=true end
-    Suite.MapIndex.parts[obj]=nil;Suite.MapIndex.humanoids[obj]=nil;Suite.MapIndex.windows[obj]=nil
+    Suite.MapIndex.remove(obj)
     if Suite.Shafts.entries[obj] then Suite.Shafts.drop(obj) end
     pendingMapParts[obj]=nil
     if obj:IsA("BasePart") then
@@ -5972,7 +6241,7 @@ end))
 track(Workspace.DescendantAdded:Connect(function(obj)
     if obj==wetRoot or obj:IsDescendantOf(wetRoot) then return end
     if Suite.MapIndex.ready then Suite.MapIndex.add(obj) end
-    if Suite.Creator.before and obj:IsA("BasePart") then Suite.Creator.dirty=true end
+    if Suite.Creator.before and (obj:IsA("BasePart") or obj:IsA("Humanoid")) then Suite.Creator.dirty=true end
     if not autoActive() then return end
     if obj:IsA("BasePart") or obj:IsA("Humanoid") then
         queueMapPart(obj)
@@ -6031,7 +6300,7 @@ task.spawn(function()
                 local opticsOk,opticsErr=pcall(Suite.Optics.sync)
                 if not opticsOk then Suite.LastVisualError=tostring(opticsErr) end
             end
-            if Suite.V4.active() and not S.exposureLock then
+            if (Suite.V4.active() or (S.waterLightGuard and math.abs(Suite.Water.factor(Suite.Water.coverage,S.waterGuardStrength)-(Suite.Water.lastBloomGuard or 1))>.025)) and not S.exposureLock then
                 local bloomOK,bloomErr=pcall(Performance.applyBloom)
                 if not bloomOK then Suite.LastVisualError=tostring(bloomErr) end
             end
@@ -6068,7 +6337,7 @@ end)
 -- Shaft maintenance is decoupled from RenderStepped and reuses indexed windows.
 task.spawn(function()
     while Suite.Alive do
-        task.wait(.65)
+        task.wait(({.65,.9,1.25,1.6})[Performance.opticalLevel()+1])
         if not Suite.Alive then break end
         if S.shaftEnabled or Suite.Shafts.count>0 then
             Suite.Shafts.safeUpdate()
@@ -6079,7 +6348,7 @@ end)
 -- Independent low-frequency maintenance; stops after Suite:Destroy().
 task.spawn(function()
     while Suite.Alive do
-        task.wait(2)
+        task.wait(2+Performance.level())
         if Suite.Alive and S.enabled and next(layers) then
             local ok,err=pcall(ReflectionEngine.maintain)
             if not ok then Suite.LastVisualError=tostring(err) end
@@ -6104,6 +6373,7 @@ function Suite:Destroy()
     scanRequested=false
     table.clear(pendingMapParts)
     table.clear(Suite.MapIndex.parts);table.clear(Suite.MapIndex.humanoids);table.clear(Suite.MapIndex.windows)
+    table.clear(Suite.MapIndex.partList);table.clear(Suite.MapIndex.partSlots);Suite.MapIndex.wetCursor=0
     for _,conn in pairs(characterConnections) do conn:Disconnect() end
     table.clear(characterConnections)
     for _,conn in ipairs(connections)do pcall(function()conn:Disconnect()end)end
@@ -6121,4 +6391,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.8.2] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v5.0.0] Menu key: "..S.menuKey)
