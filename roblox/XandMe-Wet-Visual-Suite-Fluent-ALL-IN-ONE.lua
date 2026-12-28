@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.8.1 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.8.2 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -2960,6 +2960,7 @@ gui.Name="XandMeWetVisualSuite"
 gui.ResetOnSpawn=false
 gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 gui.IgnoreGuiInset=false
+gui.DisplayOrder=9000 -- separate from VD, which uses 10000
 gui.Parent=LocalPlayer:WaitForChild("PlayerGui")
 
 local function make(class,parent,props)
@@ -2985,7 +2986,7 @@ local main=make("Frame",gui,{
     BackgroundColor3=dark,BorderSizePixel=0,ClipsDescendants=true,Visible=false
 })
 corner(main,12)
-make("UIStroke",main,{Color=PresetUI.theme.border,Thickness=1})
+make("UIStroke",main,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 local scale=make("UIScale",main,{Scale=1})
 local topbar=make("TextButton",main,{
     Size=UDim2.new(1,0,0,62),BackgroundColor3=dark,BorderSizePixel=0,Text="",
@@ -2999,37 +3000,41 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.8.1",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.8.2",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
 make("Frame",main,{Position=UDim2.fromOffset(0,62),Size=UDim2.new(1,0,0,1),BackgroundColor3=PresetUI.theme.border,BorderSizePixel=0})
 local closeButton=make("TextButton",topbar,{
-    Size=UDim2.fromOffset(54,30),AnchorPoint=Vector2.new(1,.5),
+    Size=UDim2.fromOffset(60,30),AnchorPoint=Vector2.new(1,.5),
     Position=UDim2.new(1,-12,.5,0),Text="Close",TextSize=12,
     BackgroundColor3=PresetUI.theme.danger,TextColor3=Color3.fromRGB(255,230,230),
     Font=Enum.Font.BuilderSansMedium,AutoButtonColor=true,BorderSizePixel=0
 })
 corner(closeButton,6)
+make("UIStroke",closeButton,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 PresetUI.minimize=make("TextButton",topbar,{
     Size=UDim2.fromOffset(34,30),AnchorPoint=Vector2.new(1,.5),
-    Position=UDim2.new(1,-72,.5,0),Text="−",TextSize=20,
+    Position=UDim2.new(1,-78,.5,0),Text="−",TextSize=12,
     BackgroundColor3=PresetUI.theme.button,TextColor3=fg,Font=Enum.Font.BuilderSansMedium,BorderSizePixel=0
 })
 corner(PresetUI.minimize,6)
+make("UIStroke",PresetUI.minimize,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 PresetUI.switch=make("TextButton",topbar,{Size=UDim2.fromOffset(86,30),AnchorPoint=Vector2.new(1,.5),
-    Position=UDim2.new(1,-112,.5,0),BackgroundColor3=PresetUI.theme.button,Text="Basic",TextSize=12,
+    Position=UDim2.new(1,-118,.5,0),BackgroundColor3=PresetUI.theme.button,Text="Basic",TextSize=12,
     TextColor3=fg,Font=Enum.Font.BuilderSansMedium,BorderSizePixel=0})
 corner(PresetUI.switch,6)
+make("UIStroke",PresetUI.switch,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 local sidebar=make("Frame",main,{
-    Position=UDim2.fromOffset(0,63),Size=UDim2.new(0,190,1,-63),
+    Position=UDim2.fromOffset(0,63),Size=UDim2.new(.24,0,1,-63),
     BackgroundColor3=PresetUI.theme.sidebar,BorderSizePixel=0
 })
 PresetUI.search=make("TextBox",sidebar,{Position=UDim2.fromOffset(8,8),Size=UDim2.new(1,-16,0,30),
-    BackgroundColor3=PresetUI.theme.button,Text="",PlaceholderText="Search settings...",
+    BackgroundColor3=muted,Text="",PlaceholderText="Search settings...",
     TextColor3=fg,PlaceholderColor3=sub,Font=Enum.Font.BuilderSans,TextSize=12,
     ClearTextOnFocus=false,BorderSizePixel=0})
-corner(PresetUI.search,6)
+corner(PresetUI.search,7)
+make("UIStroke",PresetUI.search,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 local nav=make("ScrollingFrame",sidebar,{
     Position=UDim2.fromOffset(8,46),Size=UDim2.new(1,-16,1,-54),BackgroundTransparency=1,
     BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,
@@ -3037,11 +3042,11 @@ local nav=make("ScrollingFrame",sidebar,{
 })
 local navLayout=make("UIListLayout",nav,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
 local content=make("Frame",main,{
-    Position=UDim2.fromOffset(190,63),Size=UDim2.new(1,-190,1,-63),BackgroundTransparency=1
+    Position=UDim2.new(.24,0,0,63),Size=UDim2.new(.76,0,1,-63),BackgroundTransparency=1
 })
 local title=make("TextLabel",content,{
     Position=UDim2.fromOffset(14,7),Size=UDim2.new(1,-28,0,25),
-    BackgroundTransparency=1,Text="Overview",TextSize=21,
+    BackgroundTransparency=1,Text="Overview",TextSize=23,
     Font=Enum.Font.BuilderSansMedium,TextColor3=fg,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3067,6 +3072,7 @@ function PresetUI.setMenuOpen(open)
     main.Visible=open
     PresetUI.syncCursor()
     if not open and PresetUI.toastGroup then PresetUI.toastGroup.Visible=false end
+    if PresetUI.updateLauncher then PresetUI.updateLauncher() end
 end
 track(PresetUI.minimize.Activated:Connect(function()
     PresetUI.setMenuOpen(false)
@@ -3130,12 +3136,13 @@ do
             PresetUI.groups[group]=groupLabel
         end
         local btn=make("TextButton",nav,{
-            Size=UDim2.new(1,0,0,32),BackgroundColor3=PresetUI.theme.button,BackgroundTransparency=0,
-            Text=label,LayoutOrder=index*2,Font=Enum.Font.BuilderSansMedium,TextSize=12,
-            TextColor3=sub,AutoButtonColor=true,BorderSizePixel=0,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
+            Size=UDim2.new(1,0,0,32),BackgroundColor3=PresetUI.theme.sidebar,BackgroundTransparency=0,
+            Text=label,LayoutOrder=index*2,Font=Enum.Font.BuilderSansMedium,TextSize=11,
+            TextColor3=sub,AutoButtonColor=true,BorderSizePixel=0,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Center
         })
         corner(btn,6)
-        make("UIPadding",btn,{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,4)})
+        make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+        make("UIPadding",btn,{PaddingLeft=UDim.new(0,5),PaddingRight=UDim.new(0,5)})
         navButtons[key]=btn
         local page=make("ScrollingFrame",content,{
             Name=key,Position=UDim2.fromOffset(14,53),Size=UDim2.new(1,-28,1,-81),
@@ -3206,7 +3213,7 @@ local function showTab(name)
         local selected=key==name
         page.Visible=selected
         local button=navButtons[key]
-        button.BackgroundColor3=if selected then blue else PresetUI.theme.button
+        button.BackgroundColor3=if selected then blue else PresetUI.theme.sidebar
         button.TextColor3=if selected then dark else sub
     end
     for _,item in ipairs(names)do
@@ -3232,15 +3239,13 @@ end
 local function section(page,label)
     local box=make("Frame",page,{
         Size=UDim2.new(1,-1,0,0),AutomaticSize=Enum.AutomaticSize.Y,
-        BackgroundColor3=muted,BorderSizePixel=0
+        BackgroundTransparency=1,BorderSizePixel=0
     })
-    corner(box,7)
-    make("UIStroke",box,{Color=PresetUI.theme.border,Thickness=1})
-    make("UIPadding",box,{PaddingTop=UDim.new(0,10),PaddingBottom=UDim.new(0,10),PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)})
+    make("UIPadding",box,{PaddingTop=UDim.new(0,3),PaddingBottom=UDim.new(0,3),PaddingLeft=UDim.new(0,0),PaddingRight=UDim.new(0,1)})
     make("UIListLayout",box,{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
     make("TextLabel",box,{
-        LayoutOrder=1,Size=UDim2.new(1,0,0,24),BackgroundTransparency=1,Text=label,
-        Font=Enum.Font.BuilderSansMedium,TextSize=13,TextColor3=fg,TextXAlignment=Enum.TextXAlignment.Left,
+        LayoutOrder=1,Size=UDim2.new(1,0,0,26),BackgroundTransparency=1,Text=label,
+        Font=Enum.Font.BuilderSansMedium,TextSize=15,TextColor3=fg,TextXAlignment=Enum.TextXAlignment.Left,
         TextTruncate=Enum.TextTruncate.AtEnd
     })
     local holder=make("Frame",box,{
@@ -3262,6 +3267,7 @@ local function syncControls()
     PresetUI.syncCursor()
     PresetUI.notify(status)
     if not main.Visible then PresetUI.toastGroup.Visible=false end
+    if PresetUI.updateLauncher then PresetUI.updateLauncher() end
     if Performance.draw then Performance.draw() end
 end
 local function changed(kind)
@@ -3327,7 +3333,7 @@ local function rowButton(holder,label,callback,tint)
         TextColor3=fg,BorderSizePixel=0,AutoButtonColor=false
     })
     corner(btn,6)
-    make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1})
+    make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     PresetUI.index(holder,label,btn)
     track(btn.Activated:Connect(callback))
     track(btn.MouseEnter:Connect(function()
@@ -3339,25 +3345,26 @@ local function rowButton(holder,label,callback,tint)
     return btn
 end
 local function toggle(holder,label,key,kind)
-    local row=make("Frame",holder,{Size=UDim2.new(1,0,0,36),BackgroundColor3=PresetUI.theme.button,BorderSizePixel=0})
+    local row=make("Frame",holder,{Size=UDim2.new(1,0,0,54),BackgroundColor3=muted,BorderSizePixel=0})
     PresetUI.index(holder,label,row)
-    corner(row,6)
-    make("UIStroke",row,{Color=PresetUI.theme.border,Thickness=1})
+    corner(row,8)
+    make("UIStroke",row,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     make("TextLabel",row,{
-        Position=UDim2.fromOffset(9,0),Size=UDim2.new(1,-88,1,0),Text=label,
-        BackgroundTransparency=1,TextColor3=fg,TextTruncate=Enum.TextTruncate.AtEnd,
-        Font=Enum.Font.BuilderSans,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left
+        Position=UDim2.fromOffset(10,0),Size=UDim2.new(1,-75,1,0),Text=label,
+        BackgroundTransparency=1,TextColor3=fg,TextWrapped=true,
+        Font=Enum.Font.BuilderSansMedium,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left
     })
     local btn=make("TextButton",row,{
-        Size=UDim2.fromOffset(58,24),AnchorPoint=Vector2.new(1,.5),
-        Position=UDim2.new(1,-7,.5,0),Text="",AutoButtonColor=false,BorderSizePixel=0,
+        Size=UDim2.fromOffset(43,30),AnchorPoint=Vector2.new(1,.5),
+        Position=UDim2.new(1,-10,.5,0),Text="",AutoButtonColor=false,BorderSizePixel=0,
         TextSize=12,Font=Enum.Font.BuilderSansMedium
     })
-    corner(btn,5)
+    corner(btn,6)
+    make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     local function draw()
         local on=S[key]
         btn.Text=if on then "ON" else "OFF"
-        btn.BackgroundColor3=if on then blue else PresetUI.theme.border
+        btn.BackgroundColor3=if on then blue else PresetUI.theme.button
         btn.TextColor3=if on then dark else sub
     end
     redraw[#redraw+1]=draw
@@ -3372,17 +3379,18 @@ local function toggle(holder,label,key,kind)
     draw()
 end
 local function slider(holder,label,key,minValue,maxValue,kind)
-    local row=make("Frame",holder,{Size=UDim2.new(1,0,0,57),BackgroundTransparency=1})
+    local row=make("Frame",holder,{Size=UDim2.new(1,0,0,76),BackgroundColor3=muted,BorderSizePixel=0})
+    corner(row,8);make("UIStroke",row,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     PresetUI.index(holder,label,row)
     make("TextLabel",row,{
-        Size=UDim2.new(1,-94,0,22),Text=label,TextTruncate=Enum.TextTruncate.AtEnd,
+        Position=UDim2.fromOffset(10,6),Size=UDim2.new(1,-100,0,32),Text=label,TextWrapped=true,
         BackgroundTransparency=1,TextColor3=fg,
-        Font=Enum.Font.BuilderSans,TextSize=13,
+        Font=Enum.Font.BuilderSansMedium,TextSize=13,
         TextXAlignment=Enum.TextXAlignment.Left
     })
     local numeric=make("TextBox",row,{
         Size=UDim2.fromOffset(76,25),AnchorPoint=Vector2.new(1,0),
-        Position=UDim2.fromScale(1,0),Text="",ClearTextOnFocus=false,
+        Position=UDim2.new(1,-10,0,10),Text="",ClearTextOnFocus=false,
         BackgroundColor3=PresetUI.theme.button,BackgroundTransparency=0,BorderSizePixel=0,
         TextColor3=fg,Font=Enum.Font.BuilderSansMedium,TextSize=12,
         TextXAlignment=Enum.TextXAlignment.Center
@@ -3390,7 +3398,7 @@ local function slider(holder,label,key,minValue,maxValue,kind)
     corner(numeric,5)
     make("UIStroke",numeric,{Thickness=1,Color=PresetUI.theme.border,Transparency=0})
     local trackFrame=make("Frame",row,{
-        Position=UDim2.fromOffset(7,33),Size=UDim2.new(1,-14,0,7),
+        Position=UDim2.fromOffset(12,53),Size=UDim2.new(1,-24,0,8),
         BackgroundColor3=PresetUI.theme.border,BorderSizePixel=0
     })
     corner(trackFrame,4)
@@ -4789,7 +4797,7 @@ rowButton(PresetUI.recordPerf,"Cancel benchmark",function() Suite.Benchmark.canc
 function Suite:GetVisualReport()
     local nativeSlots=0
     for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
-    local report={Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="4.8.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="4.8.2",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
@@ -5124,7 +5132,7 @@ rowButton(d,"Open Keybind Settings",function()
 end)
 slider(d,"Interface Scale","uiScale",.75,1.2,"ui")
 rowButton(d,"Center Window / Reset UI Scale",function()
-    S.uiScale=1;if PresetUI.resize then PresetUI.resize() end;status="Interface reset";syncControls()
+    S.uiScale=1;if PresetUI.resize then PresetUI.resize() end;if PresetUI.centerWindow then PresetUI.centerWindow() end;status="Interface reset";syncControls()
 end)
 toggle(d,"Aktifkan suite","enabled","system")
 toggle(d,"Objek baru otomatis","autoApply","system")
@@ -5168,7 +5176,39 @@ local launcher=make("TextButton",gui,{
     AutoButtonColor=false
 })
 corner(launcher,6)
-make("UIStroke",launcher,{Thickness=1,Color=PresetUI.theme.border})
+make("UIStroke",launcher,{Thickness=1,Color=PresetUI.theme.border,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+-- The panel is free-floating; the launcher is a recoverable viewport control.
+function PresetUI.isClipped(x,y,w,h,vw,vh)
+    return w>0 and h>0 and vw>0 and vh>0 and (x<0 or y<0 or x+w>vw or y+h>vh)
+end
+function PresetUI.headerClipped()
+    local p=topbar.AbsolutePosition-gui.AbsolutePosition
+    local size,vp=topbar.AbsoluteSize,gui.AbsoluteSize
+    return PresetUI.isClipped(p.X,p.Y,size.X,size.Y,vp.X,vp.Y)
+end
+function PresetUI.updateLauncher()
+    local blocked=not Suite.Alive or Suite.Creator.clean or (Suite.Freecam and Suite.Freecam.active)
+    local clipped=main.Visible and PresetUI.headerClipped()
+    launcher.Visible=not blocked and (not main.Visible or clipped)
+    launcher.Text=if main.Visible then "Center" else "XandMe."
+end
+function PresetUI.centerWindow()
+    main.AnchorPoint=Vector2.new(.5,.5)
+    main.Position=UDim2.fromScale(.5,.5)
+    PresetUI.updateLauncher()
+end
+function PresetUI.activateLauncher()
+    if main.Visible then
+        PresetUI.centerWindow()
+    else
+        if PresetUI.headerClipped() then PresetUI.centerWindow() end
+        PresetUI.setMenuOpen(true)
+    end
+end
+track(main:GetPropertyChangedSignal("AbsolutePosition"):Connect(PresetUI.updateLauncher))
+track(main:GetPropertyChangedSignal("AbsoluteSize"):Connect(PresetUI.updateLauncher))
+track(main:GetPropertyChangedSignal("Visible"):Connect(PresetUI.updateLauncher))
+track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(PresetUI.updateLauncher))
 -- Original camera component based on the supplied free-camera behavior.
 -- Camera/input ownership is local; no experience ownership restriction applies.
 -- No game-owned HUD or server state is modified.
@@ -5468,7 +5508,7 @@ do
     function c.capture(on)
         c.clean=on
         if on then PresetUI.setMenuOpen(false) end
-        launcher.Visible=not on and not Suite.Freecam.active
+        PresetUI.updateLauncher()
         PresetUI.toastGroup.Visible=false
         CameraEngine.drawGuide()
     end
@@ -5617,8 +5657,7 @@ end
 local launcherDrag=nil
 local panelDrag=nil
 local function positionClamped(obj,target)
-    local camera=Workspace.CurrentCamera
-    local vp=if camera then camera.ViewportSize else Vector2.new(1280,720)
+    local vp=gui.AbsoluteSize
     local size=obj.AbsoluteSize
     return Vector2.new(
         clamp(target.X,5,math.max(5,vp.X-size.X-5)),
@@ -5627,15 +5666,27 @@ end
 local function dragStart(input,obj)
     local kind=input.UserInputType
     if kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch then return nil end
+    local start=Vector2.new(input.Position.X,input.Position.Y)
+    local origin=obj.AbsolutePosition-gui.AbsolutePosition
+    if obj==main then
+        for _,button in ipairs({closeButton,PresetUI.minimize,PresetUI.switch}) do
+            local p,z=button.AbsolutePosition,button.AbsoluteSize
+            if button.Visible and start.X>=p.X and start.X<=p.X+z.X
+                and start.Y>=p.Y and start.Y<=p.Y+z.Y then return nil end
+        end
+        origin+=obj.AbsoluteSize*.5
+    end
     return {input=input,touch=kind==Enum.UserInputType.Touch,
-        origin=obj.AbsolutePosition,start=Vector2.new(input.Position.X,input.Position.Y),
-        object=obj,moved=false}
+        origin=origin,start=start,object=obj,moved=false}
 end
 track(launcher.InputBegan:Connect(function(input)
     if not launcherDrag then launcherDrag=dragStart(input,launcher)end
 end))
 track(topbar.InputBegan:Connect(function(input)
-    if not panelDrag then panelDrag=dragStart(input,main)end
+    if main.Visible and not panelDrag then panelDrag=dragStart(input,main)end
+end))
+track(main:GetPropertyChangedSignal("Visible"):Connect(function()
+    if not main.Visible then panelDrag=nil end
 end))
 track(UIS.InputChanged:Connect(function(input)
     if activeSlider then
@@ -5649,13 +5700,17 @@ track(UIS.InputChanged:Connect(function(input)
             (not drag.touch and input.UserInputType==Enum.UserInputType.MouseMovement)) then
             local delta=Vector2.new(input.Position.X,input.Position.Y)-drag.start
             if delta.Magnitude>6 then drag.moved=true end
-            local p=positionClamped(drag.object,drag.origin+delta)
-            if drag.object==launcher then
-                launcher.AnchorPoint=Vector2.new(0,0)
-            elseif drag.object==main then
-                main.AnchorPoint=Vector2.new(0,0)
+            if drag.moved then
+                local p=drag.origin+delta
+                if drag.object==launcher then
+                    launcher.AnchorPoint=Vector2.new(0,0)
+                    p=positionClamped(launcher,p)
+                else
+                    main.AnchorPoint=Vector2.new(.5,.5)
+                end
+                drag.object.Position=UDim2.fromOffset(p.X,p.Y)
+                PresetUI.updateLauncher()
             end
-            drag.object.Position=UDim2.fromOffset(p.X,p.Y)
         end
     end
 end))
@@ -5671,7 +5726,7 @@ track(UIS.InputEnded:Connect(function(input)
         local moved=launcherDrag.moved
         launcherDrag=nil
         if not moved then
-            PresetUI.setMenuOpen(not S.menuOpen)
+            PresetUI.activateLauncher()
         end
     end
     if panelDrag and ((panelDrag.touch and input==panelDrag.input) or
@@ -5742,17 +5797,19 @@ end))
 track(launcher.Activated:Connect(function()
     local t=UIS:GetLastInputType()
     if t==Enum.UserInputType.Keyboard or t==Enum.UserInputType.Gamepad1 then
-        PresetUI.setMenuOpen(not S.menuOpen)
+        PresetUI.activateLauncher()
     end
 end))
 local function resize()
     local camera=Workspace.CurrentCamera
     if not camera then return end
-    local vp=camera.ViewportSize
+    local vp=gui.AbsoluteSize
+    if vp.X<=0 or vp.Y<=0 then vp=camera.ViewportSize end
+    local wasCompact=PresetUI.compact
     local compact=vp.X<640
     local factor=if compact then math.min(.86,S.uiScale) else S.uiScale
-    local width=math.max(1,math.min(810,(vp.X-20)/factor))
-    local height=math.max(1,math.min(570,(vp.Y-45)/factor))
+    local width=math.max(1,math.min(810,(vp.X*.94)/factor))
+    local height=math.max(1,math.min(570,(vp.Y*.88)/factor))
     scale.Scale=factor;main.Size=UDim2.fromOffset(width,height);PresetUI.lastScale=S.uiScale
     PresetUI.compact=compact
     if compact then
@@ -5762,25 +5819,29 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.6"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V4.8.2"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
     else
-        sidebar.Position=UDim2.fromOffset(0,63);sidebar.Size=UDim2.new(0,190,1,-63)
+        sidebar.Position=UDim2.fromOffset(0,63);sidebar.Size=UDim2.new(.24,0,1,-63)
         nav.Position=UDim2.fromOffset(8,46);nav.Size=UDim2.new(1,-16,1,-54)
         navLayout.FillDirection=Enum.FillDirection.Vertical
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
-        content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.8.1"
-        closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
-        PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
-        PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
+        content.Position=UDim2.new(.24,0,0,63);content.Size=UDim2.new(.76,0,1,-63)
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.8.2"
+        closeButton.Size=UDim2.fromOffset(60,30);closeButton.Position=UDim2.new(1,-12,.5,0)
+        PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-78,.5,0)
+        PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-118,.5,0)
     end
-    nav.CanvasSize=UDim2.new();nav.CanvasPosition=Vector2.zero
+    if wasCompact~=compact then nav.CanvasSize=UDim2.new();nav.CanvasPosition=Vector2.zero end
     PresetUI.filter()
-    main.AnchorPoint=Vector2.new(.5,.5);main.Position=UDim2.fromScale(.5,.5)
+    if launcher.AnchorPoint==Vector2.zero then
+        local p=positionClamped(launcher,launcher.AbsolutePosition-gui.AbsolutePosition)
+        launcher.Position=UDim2.fromOffset(p.X,p.Y)
+    end
+    PresetUI.updateLauncher()
 end
 PresetUI.resize=resize
 local cameraConn=nil
@@ -6060,4 +6121,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.8.1] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.8.2] Menu key: "..S.menuKey)
