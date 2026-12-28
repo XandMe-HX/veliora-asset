@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v4.8.0 | Content Creator Edition
+-- XandMe Wet Visual Suite v4.8.1 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -78,6 +78,7 @@ local S={
     dofEnabled=false,dofFocusDistance=24,dofInFocusRadius=20,
     dofNearIntensity=0,dofFarIntensity=.12,
     cameraAutoFocus=true,cameraAdaptiveDOF=true,focusSpeed=.60,focusRange=160,cameraGuides=true,
+    focusLocalAvatar=true,
     fogEnabled=true,atmosphereDensity=.32,atmosphereHaze=1.50,
     atmosphereGlare=.13,atmosphereOffset=.04,fogDistance=.52,fogTint=.45,
     sunRaysEnabled=true,sunRaysIntensity=.55,sunRaysSpread=.89,
@@ -369,7 +370,7 @@ local SAVE_FIELDS={
     "contrast","saturation","ccBrightness","highlightSoftness","shadowDetail","shadowTone","specularRetention",
     "freecamSpeed","freecamSmoothness","freecamFov","freecamSensitivity",
     "dofEnabled","dofFocusDistance","dofInFocusRadius",
-    "cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides",
+    "cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","focusLocalAvatar",
     "dofNearIntensity","dofFarIntensity","fogEnabled",
     "atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset",
     "fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread",
@@ -1489,14 +1490,35 @@ function CameraEngine.sampleDistance(camera)
     -- An optical distance along the view axis, not a selected player target.
     return clamp((hit.Position-camera.CFrame.Position):Dot(camera.CFrame.LookVector),1,200)
 end
+-- Autofocus prioritizes the visible local avatar, never other players.
+function CameraEngine.avatarDistance(camera)
+    local character=LocalPlayer.Character
+    if not character or not character:IsDescendantOf(Workspace) then return nil end
+    local root=character:FindFirstChild("HumanoidRootPart")
+    if not root or not root:IsA("BasePart") then return nil end
+    local point,visible=camera:WorldToViewportPoint(root.Position)
+    if not visible or point.Z<3 or point.Z>200 then return nil end
+    local cf,size=character:GetBoundingBox()
+    local look=camera.CFrame.LookVector
+    local center=(cf.Position-camera.CFrame.Position):Dot(look)
+    local half=.5*(math.abs(cf.RightVector:Dot(look))*size.X+math.abs(cf.UpVector:Dot(look))*size.Y+math.abs(cf.LookVector:Dot(look))*size.Z)
+    if center~=center or half~=half or center<3 or center>200 or half>60 then return nil end
+    return center,math.max(3,half+2)
+end
+function CameraEngine.focusEnvelope(distance,radius,subjectDistance,subjectRadius)
+    if not subjectDistance then return radius,true end
+    local needed=math.abs(distance-subjectDistance)+subjectRadius
+    return math.min(100,math.max(radius,needed)),needed<=100
+end
 function CameraEngine.computeTarget(camera)
     local profile=CameraEngine.profile
     local distance=clamp(S.dofFocusDistance,1,200)
-    local autofocus=(S.cameraAutoFocus or profile~=nil) and not Suite.Creator.rack
+    local autofocus=S.cameraAutoFocus and not Suite.Creator.rack
+    local avatarDistance,avatarRadius
     if autofocus then
-        local sample=CameraEngine.sampleDistance(camera)
-        distance=sample or (CameraEngine.target and CameraEngine.target.FocusDistance)
-            or distance
+        if S.focusLocalAvatar then avatarDistance,avatarRadius=CameraEngine.avatarDistance(camera) end
+        local sample=avatarDistance or CameraEngine.sampleDistance(camera)
+        distance=sample or (CameraEngine.target and CameraEngine.target.FocusDistance) or distance
     end
     local radius=clamp(S.dofInFocusRadius,0,100)
     local near=clamp(S.dofNearIntensity,0,1)
@@ -1516,8 +1538,9 @@ function CameraEngine.computeTarget(camera)
         far=far*clamp(1-distance/300,.35,1)
         near=near*clamp(distance/15,0,1)
     end
+    radius=CameraEngine.focusEnvelope(distance,radius,avatarDistance,avatarRadius)
     local scale=if Performance.opticalLevel()==2 then .45 elseif Performance.opticalLevel()==1 then .75 else 1
-    return {FocusDistance=distance,InFocusRadius=radius,NearIntensity=near*scale,FarIntensity=far*scale}
+    return {FocusDistance=distance,InFocusRadius=radius,NearIntensity=near*scale,FarIntensity=far*scale,AvatarDistance=avatarDistance,AvatarRadius=avatarRadius}
 end
 function CameraEngine.sync()
     local camera=Workspace.CurrentCamera
@@ -1553,6 +1576,7 @@ function CameraEngine.sync()
     CameraEngine.effect=fx
     CameraEngine.target=CameraEngine.computeTarget(camera)
     Suite.CameraDiagnostics={Mode=CameraEngine.profile or "Manual",Status="Active",
+        FocusTarget=if CameraEngine.target.AvatarDistance then "Local avatar" elseif S.cameraAutoFocus then "Screen center" else "Manual",
         FocusDistance=CameraEngine.target.FocusDistance,InFocusRadius=CameraEngine.target.InFocusRadius}
 end
 function CameraEngine.setProfile(profile)
@@ -1590,10 +1614,15 @@ function CameraEngine.step(dt)
     end
     local tau=1.55-1.30*clamp(S.focusSpeed,0,1)
     local alpha=1-math.exp(-elapsed/tau)
-    for _,key in ipairs({"FocusDistance","InFocusRadius","NearIntensity","FarIntensity"}) do
+    local nextDistance=fx.FocusDistance+(target.FocusDistance-fx.FocusDistance)*alpha
+    local nextRadius=fx.InFocusRadius+(target.InFocusRadius-fx.InFocusRadius)*alpha
+    local protectedRadius,covered=CameraEngine.focusEnvelope(nextDistance,nextRadius,target.AvatarDistance,target.AvatarRadius)
+    if math.abs(fx.FocusDistance-nextDistance)>.0001 then safeSet(fx,"FocusDistance",nextDistance) end
+    if math.abs(fx.InFocusRadius-protectedRadius)>.0001 then safeSet(fx,"InFocusRadius",protectedRadius) end
+    for _,key in ipairs({"NearIntensity","FarIntensity"}) do
         local current=fx[key]
-        local difference=target[key]-current
-        if math.abs(difference)>.0001 then safeSet(fx,key,current+difference*alpha) end
+        local value=if covered then current+(target[key]-current)*alpha else 0
+        if math.abs(value-current)>.0001 then safeSet(fx,key,value) end
     end
 end
 function Performance.applyBloom()
@@ -2857,7 +2886,7 @@ local function applyQuality(name)
         enhancedVegetation=true,enhancedWood=true,enhancedMetal=true,enhancedDecor=true,enhancedMapGloss=true,
         foliageGloss=true,woodGloss=true,metalGloss=true,decorGloss=true,
         shaftEnabled=true,shaftAutoWindows=true,shaftIntensity=true,shaftSoftness=true,shaftLength=true,shaftDistance=true,shaftBudget=true,
-        displayLook=true,displayStrength=true,displayShadowGuard=true}
+        displayLook=true,displayStrength=true,displayShadowGuard=true,focusLocalAvatar=true}
     if S.wetMode=="V9 Enhanced" then
         for _,key in ipairs({"applyToFloors","applyToWalls","applyToNamedObjects","wetStrength","overlayReflectance","overlayTransparency","manualWet","varnishEnabled","wetFilmEnabled"}) do keep[key]=true end
     end
@@ -2970,7 +2999,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.8.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V4.8.1",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3084,7 +3113,7 @@ local names={
     {"looks","Overview","GENERAL"},{"creator","Content Creator","GENERAL"},{"presets","My Presets","GENERAL"},
     {"lighting","Lighting","RENDERING"},{"gi","Global Illumination","RENDERING"},
     {"color","Color Correction","RENDERING"},{"display","Display & Tone","RENDERING"},{"varnish","Reflection","RENDERING"},
-    {"optics","Camera & Optics","RENDERING"},{"fog","Sky & Weather","RENDERING"},{"shafts","Volumetric Lighting","RENDERING"},
+    {"optics","Camera & Optics","RENDERING"},{"blur","Focus & Blur","RENDERING"},{"fog","Sky & Weather","RENDERING"},{"shafts","Volumetric Lighting","RENDERING"},
     {"characters","Characters","RENDERING"},
     {"director","AI Visual Director","SYSTEM"},{"performance","Performance","SYSTEM"},{"system","Settings","SYSTEM"},{"keybinds","Keybinds","SYSTEM"},{"diagnostics","Diagnostics","SYSTEM"}
 }
@@ -3122,7 +3151,7 @@ end
 PresetUI.noMatch=make("TextLabel",nav,{LayoutOrder=999,Size=UDim2.new(1,0,0,25),BackgroundTransparency=1,
     Text="No matching settings",TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11,Visible=false})
 function PresetUI.isBasicTab(name)
-    return name=="looks" or name=="creator" or name=="presets" or name=="optics" or name=="system" or name=="keybinds"
+    return name=="looks" or name=="creator" or name=="presets" or name=="optics" or name=="blur" or name=="system" or name=="keybinds"
 end
 function PresetUI.index(holder,label,row)
     local data=PresetUI.holderIndex[holder]
@@ -3502,6 +3531,7 @@ rowButton(PresetUI.quick,"Open Weather / Sun & Moon",function() S.advancedUI=tru
 toggle(PresetUI.quick,"Adaptive Performance","adaptivePerformance","performance")
 toggle(PresetUI.quick,"Wet Reflections","varnishEnabled","wet")
 toggle(PresetUI.quick,"Atmosphere","fogEnabled","fog")
+rowButton(PresetUI.quick,"Open Focus & Blur",function() PresetUI.search.Text="";showTab("blur");syncControls() end)
 toggle(PresetUI.quick,"Depth of Field","dofEnabled","camera")
 slider(PresetUI.quick,"Character Gloss","charReflectance",0,1,"char")
 slider(PresetUI.quick,"Brightness","brightness",.5,4,"lighting")
@@ -3652,15 +3682,22 @@ function Suite.GI.draw()
     PresetUI.giStatus.Text=mode..counts.."\nColor grading must be active for color bounce. Simulated GI."
 end
 redraw[#redraw+1]=Suite.GI.draw
-PresetUI.fx=section(pages.optics,"CINEMATIC OPTICAL EFFECTS")
+PresetUI.fx=section(pages.optics,"LENS FLARE")
 toggle(PresetUI.fx,"Sun Lens Flare","lensFlareEnabled","optics")
 slider(PresetUI.fx,"Flare Strength","lensFlareStrength",0,1,"optics")
 slider(PresetUI.fx,"Flare Size","lensFlareSize",.25,1.5,"optics")
-toggle(PresetUI.fx,"Camera Motion Blur","motionBlurEnabled","optics")
-slider(PresetUI.fx,"Motion Blur Strength","motionBlurStrength",0,1,"optics")
-slider(PresetUI.fx,"Maximum Blur (pixels)","motionBlurMax",0,8,"optics")
-slider(PresetUI.fx,"Blur Smoothness","motionBlurSmoothness",0,1,"optics")
-rowButton(PresetUI.fx,"Cinematic Optics (subtle)",function()
+PresetUI.motion=section(pages.blur,"MOTION BLUR • WHOLE FRAME")
+PresetUI.motion.Parent.LayoutOrder=2
+make("TextLabel",PresetUI.motion,{LayoutOrder=0,Size=UDim2.new(1,0,0,44),BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,Text="Camera turns soften the whole frame, including the avatar. Strength and Maximum Blur control intensity; Smoothness controls fade time."})
+toggle(PresetUI.motion,"Camera Motion Blur","motionBlurEnabled","optics")
+slider(PresetUI.motion,"Motion Blur Strength","motionBlurStrength",0,1,"optics")
+slider(PresetUI.motion,"Maximum Blur (pixels)","motionBlurMax",0,8,"optics")
+slider(PresetUI.motion,"Blur Smoothness (fade time)","motionBlurSmoothness",0,1,"optics")
+rowButton(PresetUI.motion,"Reset Motion Blur",function()
+    S.motionBlurEnabled=false;S.motionBlurStrength=PresetUI.defaults.motionBlurStrength;S.motionBlurMax=PresetUI.defaults.motionBlurMax;S.motionBlurSmoothness=PresetUI.defaults.motionBlurSmoothness
+    changed("optics");status="Motion blur reset";syncControls()
+end)
+rowButton(PresetUI.fx,"Subtle Flare + Motion Blur",function()
     S.lensFlareEnabled=true;S.motionBlurEnabled=true;S.lensFlareStrength=.35;S.motionBlurStrength=.32;S.motionBlurMax=4
     changed("optics");status="Subtle optics applied";syncControls()
 end)
@@ -3670,7 +3707,7 @@ rowButton(PresetUI.fx,"Reset Optics",function()
 end)
 make("TextLabel",PresetUI.fx,{Size=UDim2.new(1,0,0,42),BackgroundTransparency=1,TextWrapped=true,
     TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=11,TextColor3=sub,
-    Text="Procedural glare and camera-speed Gaussian blur; no motion-vector access. Optics scale down with performance tier."})
+    Text="Sun glare is a procedural optical effect. Motion Blur is separate in Focus & Blur and affects the whole frame."})
 PresetUI.smart=section(pages.color,"SMART COLOR CORRECTION")
 toggle(PresetUI.smart,"Smart Correction (scene-aware)","smartCorrectionEnabled","color")
 optionGrid(PresetUI.smart,Suite.SmartLookOrder,"smartLook",function(name)
@@ -3770,18 +3807,33 @@ if Suite.FreecamAllowed() then
         TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
         Text="WASD move • Q/E down/up • Shift slow • mouse look • wheel zoom. Available in any experience; respects solid walls."})
 end
-local focusSection=section(pages.optics,"CINEMATIC CAMERA ENGINE")
+local focusSection=section(pages.blur,"DEPTH OF FIELD • SELECTIVE DISTANCE BLUR")
+focusSection.Parent.LayoutOrder=1
+make("TextLabel",focusSection,{LayoutOrder=0,Size=UDim2.new(1,0,0,62),BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,Text="Focus Distance sets the sharp plane; larger Radius keeps more in focus. Near/Far Blur affect closer/farther objects. Avatar focus prioritizes your visible character."})
 toggle(focusSection,"Depth of Field (DOF)","dofEnabled","camera")
 toggle(focusSection,"Auto Focus","cameraAutoFocus","camera")
+toggle(focusSection,"Prioritize local avatar (Auto Focus)","focusLocalAvatar","camera")
 toggle(focusSection,"Adaptive Depth of Field","cameraAdaptiveDOF","camera")
 slider(focusSection,"Focus Speed","focusSpeed",0,1,"camera")
 slider(focusSection,"Focus Range (studs)","focusRange",20,200,"camera")
 slider(focusSection,"Manual / Fallback Distance","dofFocusDistance",1,200,"camera")
 slider(focusSection,"In-Focus Radius (studs)","dofInFocusRadius",0,100,"camera")
-slider(focusSection,"Near Blur","dofNearIntensity",0,1,"camera")
-slider(focusSection,"Far Blur","dofFarIntensity",0,1,"camera")
-toggle(focusSection,"Framing Guides","cameraGuides","camera")
-rowButton(focusSection,"Portrait Mode (4:5 guide)",function()
+slider(focusSection,"Near Blur (foreground)","dofNearIntensity",0,1,"camera")
+slider(focusSection,"Far Blur (background)","dofFarIntensity",0,1,"camera")
+PresetUI.focusStatus=make("TextLabel",focusSection,{Size=UDim2.new(1,0,0,36),BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,Text="Focus: off"})
+rowButton(focusSection,"Sharp Avatar / Soft Background",function()
+    S.dofEnabled=true;S.cameraAutoFocus=true;S.focusLocalAvatar=true;S.cameraAdaptiveDOF=false
+    S.dofInFocusRadius=5;S.dofNearIntensity=0;S.dofFarIntensity=.25
+    S.motionBlurEnabled=false;Suite.Optics.resetMotion();CameraEngine.setProfile(nil)
+    changed("camera");status="Avatar focus • whole-frame blur off";syncControls()
+end)
+rowButton(focusSection,"Disable Suite Blur",function()
+    S.dofEnabled=false;S.motionBlurEnabled=false;Suite.Creator.rack=nil;CameraEngine.setProfile(nil)
+    changed("camera");changed("optics");status="Suite blur disabled";syncControls()
+end)
+PresetUI.photo=section(pages.optics,"PHOTO MODES & FRAMING")
+toggle(PresetUI.photo,"Framing Guides","cameraGuides","camera")
+rowButton(PresetUI.photo,"Portrait Mode (4:5 guide)",function()
     if not S.enabled or not S.lightingEnabled then
         status="Aktifkan suite dan lighting dahulu";syncControls();return
     end
@@ -3789,7 +3841,7 @@ rowButton(focusSection,"Portrait Mode (4:5 guide)",function()
     PresetUI.setMenuOpen(false)
     status="Portrait mode aktif";syncControls()
 end)
-rowButton(focusSection,"Photography Mode (2.39:1 guide)",function()
+rowButton(PresetUI.photo,"Photography Mode (2.39:1 guide)",function()
     if not S.enabled or not S.lightingEnabled then
         status="Aktifkan suite dan lighting dahulu";syncControls();return
     end
@@ -3797,13 +3849,13 @@ rowButton(focusSection,"Photography Mode (2.39:1 guide)",function()
     PresetUI.setMenuOpen(false)
     status="Photography mode aktif";syncControls()
 end)
-rowButton(focusSection,"Exit Photo Mode",function()
+rowButton(PresetUI.photo,"Exit Photo Mode",function()
     CameraEngine.setProfile(nil)
     S.verticalGuide=false;status="Mode foto nonaktif";syncControls()
 end,PresetUI.theme.danger)
 rowButton(focusSection,"Reset DOF",function()
-    S.dofEnabled=false;S.cameraAutoFocus=true;S.cameraAdaptiveDOF=true
-    S.focusSpeed=.60;S.focusRange=160;S.cameraGuides=true
+    S.dofEnabled=false;S.cameraAutoFocus=true;S.cameraAdaptiveDOF=true;S.focusLocalAvatar=true
+    S.focusSpeed=.60;S.focusRange=160
     S.dofFocusDistance=24;S.dofInFocusRadius=20
     S.dofNearIntensity=0;S.dofFarIntensity=.12
     CameraEngine.setProfile(nil)
@@ -4124,7 +4176,7 @@ PresetUI.categories={
     {"Weather",Suite.WeatherFields},
     {"Celestial Sky",Suite.CelestialFields},
     {"Atmosphere",{"fogEnabled","adaptiveAtmosphere","atmosphereAdaptStrength","distanceDetail","nightAtmosphere","atmosphereSmoothness","atmosphereDensity","atmosphereHaze","atmosphereGlare","atmosphereOffset","fogDistance","fogTint","sunRaysEnabled","sunRaysIntensity","sunRaysSpread","sunlightGlow"}},
-    {"Camera",{"dofEnabled","cameraAutoFocus","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
+    {"Camera",{"dofEnabled","cameraAutoFocus","focusLocalAvatar","cameraAdaptiveDOF","focusSpeed","focusRange","cameraGuides","dofFocusDistance","dofInFocusRadius","dofNearIntensity","dofFarIntensity"}},
     {"Performance",{"adaptivePerformance","targetFPS","performanceMonitor","performanceScaleOptics"}},
 }
 PresetUI.resetSection=section(pages.system,"RESET BY CATEGORY")
@@ -4643,6 +4695,10 @@ Performance.label=make("TextLabel",performanceSection,{
     TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center})
 function Performance.draw()
     if Suite.GI.draw then Suite.GI.draw() end
+    if PresetUI.focusStatus then
+        local d=Suite.CameraDiagnostics
+        PresetUI.focusStatus.Text=if d and d.FocusDistance then string.format("Focus: %s | %.1f studs | radius %.1f",d.FocusTarget or d.Mode,d.FocusDistance,d.InFocusRadius) elseif d then "Focus: "..d.Status else "Focus: off"
+    end
     if PresetUI.shaftStatus then
         local d=Suite.ShaftDiagnostics or {};PresetUI.shaftStatus.Text=string.format("Active shafts: %d / %d",d.Active or 0,d.Budget or 0)
     end
@@ -4733,7 +4789,7 @@ rowButton(PresetUI.recordPerf,"Cancel benchmark",function() Suite.Benchmark.canc
 function Suite:GetVisualReport()
     local nativeSlots=0
     for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
-    local report={Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="4.8.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="4.8.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
@@ -5000,6 +5056,13 @@ function Suite:RunStudioChecks()
         assert(Suite.Shafts.alpha(1,1,1,1)>Suite.Shafts.alpha(1,0,1,1))
         local normal,t,w=Suite.Shafts.dimensions(Vector3.new(8,10,.2),CFrame.new())
         assert(near(t,.2) and near(w,8) and near(math.abs(normal.Z),1))
+    end)
+    check("Avatar focus envelope preserves target during focus transition",function()
+        local radius,covered=CameraEngine.focusEnvelope(20,5,30,4)
+        assert(radius==14 and covered)
+        radius,covered=CameraEngine.focusEnvelope(1,2,180,4)
+        assert(radius==100 and not covered)
+        assert(CameraEngine.focusEnvelope(20,5,nil,nil)==5)
     end)
     check("Frame-time validation rejects stutter",function()
         local smooth,stutter={},{}
@@ -5470,7 +5533,10 @@ do
     make("TextLabel",tools,{Size=UDim2.new(1,0,0,52),BackgroundTransparency=1,TextWrapped=true,
         Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,
         Text="In Before view, press the menu key once to restore effects, twice to reopen. Clean capture hides guides too. Use your menu key to exit capture. Alt+Tab keeps capture active."})
-    local focus=section(pages.creator,"RACK FOCUS • DISTANCE IN STUDS")
+    rowButton(section(pages.creator,"FOCUS CONTROL"),"Open Rack Focus",function() PresetUI.search.Text="";showTab("blur");syncControls() end)
+    local focus=section(pages.blur,"RACK FOCUS • DISTANCE IN STUDS")
+    focus.Parent.LayoutOrder=3
+    make("TextLabel",focus,{Size=UDim2.new(1,0,0,42),BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub,Text="Shifts the sharp distance from A to B. This intentionally overrides autofocus until you return to it."})
     slider(focus,"Start distance","focusA",1,200,"creator")
     slider(focus,"End distance","focusB",1,200,"creator")
     slider(focus,"Transition (seconds)","rackSeconds",.25,10,"creator")
@@ -5482,8 +5548,7 @@ do
         local a,b=S.focusA,S.focusB
         if reverse then a,b=b,a end
         S.dofEnabled=true;S.cameraAutoFocus=false;S.dofFocusDistance=a
-        S.dofInFocusRadius=math.min(S.dofInFocusRadius,math.max(1,math.abs(a-b)*.15))
-        S.dofNearIntensity=math.max(.12,S.dofNearIntensity);S.dofFarIntensity=math.max(.22,S.dofFarIntensity)
+        -- Keep the user-selected blur intensity and focus radius; only animate distance.
         CameraEngine.setProfile(nil)
         c.rack={start=os.clock(),duration=S.rackSeconds,a=a,b=b}
         c.capture(true)
@@ -5708,7 +5773,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.fromOffset(190,63);content.Size=UDim2.new(1,-190,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.8.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V4.8.1"
         closeButton.Size=UDim2.fromOffset(54,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-72,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-112,.5,0)
@@ -5995,4 +6060,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v4.8.0] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v4.8.1] Menu key: "..S.menuKey)
