@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v5.1.1 | Content Creator Edition
+-- XandMe Wet Visual Suite v5.1.2 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -3529,7 +3529,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-302,0,16),Position=UDim2.fromOffset(85,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.1.1",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.1.2",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -5507,7 +5507,7 @@ rowButton(PresetUI.recordPerf,"Cancel benchmark",function() Suite.Benchmark.canc
 function Suite:GetVisualReport()
     local nativeSlots=0
     for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
-    local report={Rain={Enabled=S.rainEnabled,Active=Suite.Rain.active,Coverage=Suite.Rain.coverage,Wetness=Suite.Rain.wetness},LensRain={Enabled=S.lensRainEnabled,Sync=S.lensRainSync,Pool=#Suite.LensRain.drops},Appearance={Theme=S.uiTheme,Motion=S.uiMotion,Compact=S.uiCompact},Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.1.1",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Rain={Enabled=S.rainEnabled,Active=Suite.Rain.active,Coverage=Suite.Rain.coverage,Wetness=Suite.Rain.wetness},LensRain={Enabled=S.lensRainEnabled,Sync=S.lensRainSync,Pool=#Suite.LensRain.drops},Appearance={Theme=S.uiTheme,Motion=S.uiMotion,Compact=S.uiCompact},Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.1.2",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,FrameP99Ms=Suite.Creator.p99,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
@@ -6090,17 +6090,270 @@ do
 end
 PresetUI.brandFooter=Suite.Brand.place(nav,{Name="SidebarBrand",LayoutOrder=9998,Size=UDim2.new(1,0,0,40),ZIndex=1},"clean",.34)
 Suite.Brand.stage("Interface controls ready",.55,true)
-local launcher=make("TextButton",gui,{
-    Name="Launcher",Size=UDim2.fromOffset(112,34),
-    AnchorPoint=Vector2.new(1,.5),Position=UDim2.new(1,-14,.5,0),
-    BackgroundColor3=PresetUI.theme.button,Text="XandMe.",
-    TextColor3=fg,Font=Enum.Font.BuilderSansMedium,TextSize=12,
-    AutoButtonColor=false
-})
-corner(launcher,6)
-Suite.Brand.place(launcher,{Name="BrandMark",Position=UDim2.fromOffset(5,4),Size=UDim2.fromOffset(35,26),ZIndex=2},"clean",.9)
-make("UIPadding",launcher,{PaddingLeft=UDim.new(0,36)})
-make("UIStroke",launcher,{Thickness=1,Color=PresetUI.theme.border,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+-- XandMe Living Notch: cosmetic GUI only; no gameplay or external data access.
+function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialEdge, sampleVisual)
+    local UIS=game:GetService("UserInputService")
+    local Tween=game:GetService("TweenService")
+    local function new(class,parent,props)
+        local o=Instance.new(class)
+        for k,v in pairs(props) do o[k]=v end
+        o.Parent=parent
+        return o
+    end
+    local function round(o,r)
+        new("UICorner",o,{CornerRadius=UDim.new(0,r)})
+    end
+    local function rect(parent,name,z,color)
+        return new("Frame",parent,{Name=name,BackgroundColor3=color,BorderSizePixel=0,ZIndex=z,Active=false})
+    end
+    local black=Color3.fromRGB(9,9,12)
+    local white=Color3.fromRGB(242,244,250)
+    local button=new("TextButton",host,{Name="XandMeLivingNotch",Size=UDim2.fromOffset(152,44),
+        Text="",BackgroundTransparency=1,BorderSizePixel=0,AutoButtonColor=false,Visible=false,
+        Selectable=true,Active=true,ZIndex=35})
+    local shape=new("Frame",button,{Name="Contour",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,ZIndex=35})
+    local rows={}
+    local depth=44
+    for i=1,depth do rows[i]=rect(shape,"ContourRow",35,black) end
+    local face=new("Frame",button,{Name="Face",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+        Size=UDim2.fromOffset(36,33),BackgroundTransparency=1,ZIndex=37})
+    local eyes={}
+    for i=1,2 do
+        local eye=rect(face,"Eye"..i,38,white)
+        eye.AnchorPoint=Vector2.new(.5,.5);eye.Size=UDim2.fromOffset(7,15);eye.Position=UDim2.fromOffset(i==1 and 10 or 26,13);round(eye,8);eyes[i]=eye
+    end
+    local mouth=rect(face,"Mouth",38,white)
+    mouth.AnchorPoint=Vector2.new(.5,.5);mouth.Size=UDim2.fromOffset(7,2);mouth.Position=UDim2.fromOffset(18,26);round(mouth,6)
+    local smiles={}
+    for i=1,2 do
+        local s=rect(face,"Smile"..i,38,white);s.AnchorPoint=Vector2.new(.5,.5);s.Size=UDim2.fromOffset(6,2);round(s,2);s.Visible=false;smiles[i]=s
+    end
+    local status=new("TextLabel",face,{Name="ExpressionAccent",BackgroundTransparency=1,
+        Text="",TextSize=11,TextColor3=Color3.fromRGB(167,190,245),Font=Enum.Font.BuilderSansBold,
+        Size=UDim2.fromOffset(20,20),Position=UDim2.fromOffset(28,-5),ZIndex=39})
+    local modes={
+        idle={7,15,0,0,0,0,7,2,""},
+        friendly={9,10,-8,0,8,0,10,3,""},
+        happy={10,5,-20,-1,20,-1,12,4,""},
+        excited={9,9,45,-1,45,-1,11,5,"+"},
+        proud={8,11,-8,-1,8,-2,10,3,"+"},
+        curious={8,13,0,0,0,-3,6,3,"?"},
+        confused={9,14,-9,-1,12,3,8,2,"?"},
+        surprised={11,17,0,-2,0,-2,6,7,"!"},
+        nervous={7,16,-8,0,8,0,8,2,"!"},
+        scared={8,19,-12,0,12,0,6,5,"!"},
+        relieved={11,5,-12,0,12,0,10,3,""},
+        bored={10,4,0,1,0,1,6,2,""},
+        sleepy={8,4,0,1,0,1,5,2,"z"},
+        sleep={10,2,0,2,0,2,0,0,"Z"},
+        wink={8,12,0,0,0,0,11,3,""},
+        thinking={7,10,0,-2,0,2,5,2,"..."},
+        dizzy={8,7,45,0,-45,0,5,3,"~"},
+        scanning={8,5,0,0,0,0,8,2,""},
+        sad={8,10,14,1,-14,1,5,2,""},
+        error={8,8,45,0,-45,0,6,3,"!"},
+    }
+    local edge=initialEdge or "Top"
+    local along=.5
+    local drag=nil
+    local moveTween=nil
+    local lastActive=os.clock()
+    local lastBlink=lastActive+2.5
+    local blinkUntil=0
+    local override=nil
+    local untilTime=0
+    local hovered=false
+    local previousDark=nil
+    local darkSamples=0
+    local slowSamples=0
+    local nextIdle=lastActive+6
+    local nextSample=lastActive
+    local look=Vector2.zero
+    local rng=Random.new()
+    local controller={Button=button}
+    local function dimensions(side)
+        if side=="Left" or side=="Right" then return 44,152 end
+        return 152,44
+    end
+    local function contour(side)
+        local vertical=side=="Left" or side=="Right"
+        if side=="Floating" then vertical=false end
+        for i,row in ipairs(rows) do
+            local d=i-.5
+            local half
+            if side=="Floating" then
+                local dy=math.abs(d-depth*.5)
+                half=54+math.sqrt(math.max(0,22*22-dy*dy))
+            elseif d<16 then
+                half=60+16-math.sqrt(math.max(0,16*16-(16-d)^2))
+            elseif d>30 then
+                half=46+math.sqrt(math.max(0,14*14-(d-30)^2))
+            else half=60 end
+            local span=math.floor(2*half+.5)
+            local offset=math.floor((152-span)/2)
+            local index=((side=="Right" or side=="Bottom") and depth-i or i-1)
+            row.Size=vertical and UDim2.fromOffset(1,span) or UDim2.fromOffset(span,1)
+            row.Position=vertical and UDim2.fromOffset(index,offset) or UDim2.fromOffset(offset,index)
+        end
+    end
+    local function place(animate)
+        local v=host.AbsoluteSize
+        if v.X<1 or v.Y<1 then return end
+        local w,h=dimensions(edge)
+        button.Size=UDim2.fromOffset(w,h)
+        local x,y
+        if edge=="Left" or edge=="Right" then
+            x=edge=="Left" and 0 or math.max(0,v.X-w)
+            y=math.clamp(along*v.Y-h/2,0,math.max(0,v.Y-h))
+        else
+            x=math.clamp(along*v.X-w/2,0,math.max(0,v.X-w))
+            y=edge=="Bottom" and math.max(0,v.Y-h) or 0
+        end
+        if moveTween then moveTween:Cancel();moveTween=nil end
+        contour(edge)
+        local goal=UDim2.fromOffset(x,y)
+        if animate and getMotion()~="Performance" then
+            moveTween=Tween:Create(button,TweenInfo.new(.22,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),{Position=goal})
+            moveTween:Play()
+        else button.Position=goal end
+    end
+    function controller:React(name,seconds)
+        if modes[name] then override=name;untilTime=os.clock()+(seconds or 1) end
+    end
+    local function resetActivity()
+        lastActive=os.clock()
+        nextIdle=lastActive+6
+    end
+    local function snap(point)
+        local v=host.AbsoluteSize
+        if v.X<1 or v.Y<1 then return end
+        local p=point-host.AbsolutePosition
+        local distances={Top=math.abs(p.Y),Bottom=math.abs(v.Y-p.Y),Left=math.abs(p.X),Right=math.abs(v.X-p.X)}
+        local best="Top"
+        for _,name in ipairs({"Bottom","Left","Right"}) do if distances[name]<distances[best] then best=name end end
+        edge=best;along=math.clamp((edge=="Left" or edge=="Right") and p.Y/v.Y or p.X/v.X,0,1)
+        place(true)
+    end
+    subscribe(host:GetPropertyChangedSignal("AbsoluteSize"),function() if not drag then place(false) end end)
+    subscribe(button:GetPropertyChangedSignal("Visible"),function()
+        if button.Visible then resetActivity();controller:React("friendly",.8);place(false)
+        else drag=nil;hovered=false end
+    end)
+    subscribe(button.MouseEnter,function()
+        hovered=true;resetActivity();controller:React("curious",.7)
+    end)
+    subscribe(button.MouseLeave,function() hovered=false end)
+    subscribe(button.InputBegan,function(input)
+        local kind=input.UserInputType
+        if kind~=Enum.UserInputType.Touch and kind~=Enum.UserInputType.MouseButton1 then return end
+        if not button.Visible then return end
+        resetActivity()
+        if moveTween then moveTween:Cancel();moveTween=nil end
+        drag={input=input,touch=kind==Enum.UserInputType.Touch,start=Vector2.new(input.Position.X,input.Position.Y),
+            origin=button.AbsolutePosition-host.AbsolutePosition,moved=false}
+        controller:React("excited",.55)
+    end)
+    subscribe(UIS.InputChanged,function(input)
+        if not drag then return end
+        if not ((drag.touch and input==drag.input) or (not drag.touch and input.UserInputType==Enum.UserInputType.MouseMovement)) then return end
+        local p=Vector2.new(input.Position.X,input.Position.Y)
+        local delta=p-drag.start
+        if delta.Magnitude>7 then drag.moved=true end
+        if drag.moved then
+            contour("Floating")
+            button.Size=UDim2.fromOffset(152,44)
+            local v=host.AbsoluteSize
+            local localPoint=p-host.AbsolutePosition
+            button.Position=UDim2.fromOffset(math.clamp(localPoint.X-76,0,math.max(0,v.X-152)),math.clamp(localPoint.Y-22,0,math.max(0,v.Y-44)))
+            controller:React("surprised",.2)
+        end
+    end)
+    subscribe(UIS.InputEnded,function(input)
+        if not drag then return end
+        if not ((drag.touch and input==drag.input) or (not drag.touch and input.UserInputType==Enum.UserInputType.MouseButton1)) then return end
+        local moved=drag.moved;drag=nil
+        resetActivity()
+        if moved then snap(Vector2.new(input.Position.X,input.Position.Y));controller:React("proud",1.2)
+        else controller:React("happy",.8);onOpen() end
+    end)
+    subscribe(UIS.WindowFocusReleased,function() if drag then drag=nil;place(false) end end)
+    subscribe(button.Activated,function()
+        local t=UIS:GetLastInputType()
+        if t==Enum.UserInputType.Keyboard or t==Enum.UserInputType.Gamepad1 then onOpen() end
+    end)
+    function controller:SetPosition(side,fraction)
+        if side~="Top" and side~="Bottom" and side~="Left" and side~="Right" then return end
+        edge=side;along=math.clamp(tonumber(fraction) or .5,0,1);place(false)
+    end
+    place(false)
+    task.spawn(function()
+        while button.Parent do
+            task.wait(button.Visible and (getMotion()=="Performance" and .16 or .08) or .4)
+            if not button.Parent then break end
+            if not button.Visible then continue end
+            local now=os.clock()
+            local elapsed=now-lastActive
+            local perf=getMotion()=="Performance"
+            local expression="idle"
+            if sampleVisual and not perf and now>=nextSample then
+                nextSample=now+.5
+                local ok,dark,slow=pcall(sampleVisual)
+                if ok then
+                    darkSamples=dark and math.min(darkSamples+1,4) or math.max(darkSamples-1,0)
+                    slowSamples=slow and math.min(slowSamples+1,4) or math.max(slowSamples-1,0)
+                    if darkSamples>=3 and previousDark~=true then previousDark=true;controller:React("scared",2)
+                    elseif darkSamples==0 and previousDark==true then previousDark=false;controller:React("relieved",1.5) end
+                end
+            end
+            if override and now<untilTime then expression=override
+            elseif drag then expression="surprised"
+            elseif hovered then expression="curious"
+            elseif elapsed>32 then expression="sleep"
+            elseif elapsed>15 then expression="sleepy"
+            elseif slowSamples>=3 then expression="dizzy"
+            elseif darkSamples>=3 then expression="nervous"
+            elseif now>=nextIdle and not perf then
+                local opts={"wink","friendly","thinking","bored","excited"}
+                controller:React(opts[rng:NextInteger(1,#opts)],rng:NextNumber(.6,1.1))
+                nextIdle=now+rng:NextNumber(5,10);expression=override
+            end
+            if now>=lastBlink then
+                blinkUntil=now+.12;lastBlink=now+rng:NextNumber(2.3,5.8)
+            end
+            local m=modes[expression] or modes.idle
+            local p=UIS:GetMouseLocation()-(button.AbsolutePosition+button.AbsoluteSize/2)
+            local desired=Vector2.new(math.clamp(p.X/65,-3,3),math.clamp(p.Y/65,-2,2))
+            if not hovered or perf or expression=="sleep" then desired=Vector2.zero end
+            look=look:Lerp(desired,.38)
+            local blink=not perf and now<blinkUntil
+            for i,eye in ipairs(eyes) do
+                local h=(blink or (expression=="wink" and i==2)) and 2 or m[2]
+                local x=i==1 and 10 or 26
+                eye.Size=eye.Size:Lerp(UDim2.fromOffset(m[1],h),perf and 1 or .58)
+                eye.Position=eye.Position:Lerp(UDim2.fromOffset(x+look.X,13+look.Y+(i==1 and m[4] or m[6])),perf and 1 or .55)
+                eye.Rotation=i==1 and m[3] or m[5]
+            end
+            local smiling=expression=="happy" or expression=="friendly" or expression=="proud" or expression=="excited" or expression=="relieved" or expression=="wink"
+            for i,s in ipairs(smiles) do
+                s.Visible=smiling;s.Rotation=i==1 and 34 or -34;s.Position=UDim2.fromOffset(i==1 and 15 or 21,25)
+            end
+            mouth.Visible=m[7]>0 and not smiling
+            mouth.Size=mouth.Size:Lerp(UDim2.fromOffset(m[7],m[8]),.6)
+            mouth.Position=UDim2.fromOffset(18,26)
+            status.Text=m[9]
+            face.Position=UDim2.fromScale(.5,.5)
+        end
+    end)
+    return controller
+end
+PresetUI.livingNotch=PresetUI.createLivingNotch(gui,function(signal,callback) return track(signal:Connect(callback)) end,
+    function() PresetUI.activateLauncher() end,function() return S.uiMotion end,"Top",
+    function()
+        local dark=Lighting.Brightness<.6 and Lighting.ExposureCompensation<0
+        return dark,Performance.lastFPS>0 and Performance.lastFPS<S.targetFPS*.75
+    end)
+PresetUI.livingNotch:SetPosition("Top",.29)
+local launcher=PresetUI.livingNotch.Button
 -- The panel is free-floating; the launcher is a recoverable viewport control.
 function PresetUI.isClipped(x,y,w,h,vw,vh)
     return w>0 and h>0 and vw>0 and vh>0 and (x<0 or y<0 or x+w>vw or y+h>vh)
@@ -6114,7 +6367,6 @@ function PresetUI.updateLauncher()
     local blocked=not Suite.Alive or Suite.Creator.clean or (Suite.Freecam and Suite.Freecam.active)
     local clipped=main.Visible and PresetUI.headerClipped()
     launcher.Visible=not blocked and (not main.Visible or clipped)
-    launcher.Text=if main.Visible then "Center" else "XandMe."
 end
 function PresetUI.centerWindow()
     main.AnchorPoint=Vector2.new(.5,.5)
@@ -6581,7 +6833,6 @@ do
         end)
     end
 end
-local launcherDrag=nil
 local panelDrag=nil
 PresetUI.grip=make("TextButton",main,{AnchorPoint=Vector2.new(1,1),Position=UDim2.fromScale(1,1),Size=UDim2.fromOffset(21,21),Text="◢",TextSize=15,TextColor3=sub,BackgroundTransparency=1,ZIndex=20})
 track(PresetUI.grip.InputBegan:Connect(function(input)
@@ -6614,9 +6865,6 @@ local function dragStart(input,obj)
     return {input=input,touch=kind==Enum.UserInputType.Touch,
         origin=origin,start=start,object=obj,moved=false}
 end
-track(launcher.InputBegan:Connect(function(input)
-    if not launcherDrag then launcherDrag=dragStart(input,launcher)end
-end))
 track(topbar.InputBegan:Connect(function(input)
     if main.Visible and not panelDrag then panelDrag=dragStart(input,main)end
 end))
@@ -6640,19 +6888,14 @@ track(UIS.InputChanged:Connect(function(input)
             activeSlider.callback(input.Position.X)
         end
     end
-    for _,drag in pairs({launcherDrag,panelDrag})do
+    for _,drag in pairs({panelDrag})do
         if drag and ((drag.touch and input==drag.input) or
             (not drag.touch and input.UserInputType==Enum.UserInputType.MouseMovement)) then
             local delta=Vector2.new(input.Position.X,input.Position.Y)-drag.start
             if delta.Magnitude>6 then drag.moved=true end
             if drag.moved then
                 local p=drag.origin+delta
-                if drag.object==launcher then
-                    launcher.AnchorPoint=Vector2.new(0,0)
-                    p=positionClamped(launcher,p)
-                else
-                    main.AnchorPoint=Vector2.new(.5,.5)
-                end
+                main.AnchorPoint=Vector2.new(.5,.5)
                 drag.object.Position=UDim2.fromOffset(p.X,p.Y)
                 PresetUI.updateLauncher()
             end
@@ -6668,14 +6911,6 @@ track(UIS.InputEnded:Connect(function(input)
         if activeSlider.page then activeSlider.page.ScrollingEnabled=true end
         activeSlider=nil
     end
-    if launcherDrag and ((launcherDrag.touch and input==launcherDrag.input) or
-        (not launcherDrag.touch and input.UserInputType==Enum.UserInputType.MouseButton1)) then
-        local moved=launcherDrag.moved
-        launcherDrag=nil
-        if not moved then
-            PresetUI.activateLauncher()
-        end
-    end
     if panelDrag and ((panelDrag.touch and input==panelDrag.input) or
         (not panelDrag.touch and input.UserInputType==Enum.UserInputType.MouseButton1))then
         panelDrag=nil
@@ -6690,7 +6925,7 @@ track(UIS.WindowFocusReleased:Connect(function()
         if drag.page then drag.page.ScrollingEnabled=true end
         drag.commit()
     end
-    launcherDrag=nil;panelDrag=nil;PresetUI.resizeDrag=nil
+    panelDrag=nil;PresetUI.resizeDrag=nil
 end))
 track(UIS.InputBegan:Connect(function(input,processed)
     if UIS:GetFocusedTextBox() then return end
@@ -6741,12 +6976,6 @@ track(UIS.InputBegan:Connect(function(input,processed)
         PresetUI.setMenuOpen(not S.menuOpen)
     end
 end))
-track(launcher.Activated:Connect(function()
-    local t=UIS:GetLastInputType()
-    if t==Enum.UserInputType.Keyboard or t==Enum.UserInputType.Gamepad1 then
-        PresetUI.activateLauncher()
-    end
-end))
 local function resize()
     local camera=Workspace.CurrentCamera
     if not camera then return end
@@ -6767,7 +6996,7 @@ local function resize()
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
         PresetUI.brandFooter.Visible=false;PresetUI.brandMark.Size=UDim2.fromOffset(54,43)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-250,0,30);versionLabel.Size=UDim2.new(1,-250,0,16);versionLabel.Text="VISUAL V5.1.1"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-250,0,30);versionLabel.Size=UDim2.new(1,-250,0,16);versionLabel.Text="VISUAL V5.1.2"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -6779,17 +7008,13 @@ local function resize()
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.new(.24,0,0,63);content.Size=UDim2.new(.76,0,1,-63)
         PresetUI.brandFooter.Visible=true;PresetUI.brandMark.Size=UDim2.fromOffset(67,46)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-302,0,30);versionLabel.Size=UDim2.new(1,-302,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.1.1"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-302,0,30);versionLabel.Size=UDim2.new(1,-302,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.1.2"
         closeButton.Size=UDim2.fromOffset(60,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-78,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-118,.5,0)
     end
     if wasCompact~=compact then nav.CanvasSize=UDim2.new();nav.CanvasPosition=Vector2.zero end
     PresetUI.filter()
-    if launcher.AnchorPoint==Vector2.zero then
-        local p=positionClamped(launcher,launcher.AbsolutePosition-gui.AbsolutePosition)
-        launcher.Position=UDim2.fromOffset(p.X,p.Y)
-    end
     PresetUI.updateLauncher()
 end
 PresetUI.resize=resize
@@ -7101,4 +7326,4 @@ Suite.Brand.stage("Initializing visual effects",.9,true)
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
 Suite.Brand.finish(S.uiMotion,S.enabled and "Interface ready • visual effects scheduled" or "Interface ready")
-print("[XandMe Wet Visual Suite v5.1.1] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v5.1.2] Menu key: "..S.menuKey)
