@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v5.0.0 | Content Creator Edition
+-- XandMe Wet Visual Suite v5.1.0 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -93,6 +93,9 @@ local S={
     terrainWaterWaveSize=.16,terrainWaterWaveSpeed=14,
     quality="Adaptive Realism",mode="Auto",menuOpen=false,selectedTab="looks",advancedUI=true,uiScale=1,
     menuKey="RightAlt",freeCursor=true,
+    uiTheme="Dark",uiMotion="Balanced",uiCompact=false,uiWidth=880,uiHeight=600,
+    rainEnabled=false,rainIntensity=.55,rainDensity=.65,rainSpeed=65,rainWind=8,rainDirection=0,rainIndoor=true,rainSplash=true,rainRipple=true,rainDynamicWet=false,rainDrySeconds=45,rainLightning=false,
+    lensRainEnabled=false,lensRainSync=true,lensWetness=.5,lensSize=1,lensDensity=.55,lensOpacity=.55,lensFlow=.4,lensLifetime=9,lensEvaporation=.5,lensMotion=true,
 }
 Suite.Settings=S
 Suite.Creator={points={},samples={},sampleIndex=0,scenes={},playing=false,clean=false,freecamArmed=false}
@@ -344,6 +347,9 @@ local SAVE_FIELDS={
     "shotRoll","segmentSeconds","rackSeconds","focusA","focusB","verticalGuide","exposureLock",
     "adaptivePerformance","targetFPS","performanceMonitor","advancedUI","uiScale","performanceScaleOptics",
     "menuKey","freeCursor",
+    "uiTheme","uiMotion","uiCompact","uiWidth","uiHeight",
+    "rainEnabled","rainIntensity","rainDensity","rainSpeed","rainWind","rainDirection","rainIndoor","rainSplash","rainRipple","rainDynamicWet","rainDrySeconds","rainLightning",
+    "lensRainEnabled","lensRainSync","lensWetness","lensSize","lensDensity","lensOpacity","lensFlow","lensLifetime","lensEvaporation","lensMotion",
     "adaptiveGrade","adaptiveStrength","smartMaterials",
     "visualFidelity","textureDetail","specularBalance","preserveTextures","clarityStrength","colorCorrectionEnabled","respectSceneColor",
     "smartCorrectionEnabled","smartLook","smartStrength","smartTone","smartColor","smartPreserve",
@@ -385,6 +391,7 @@ local SAVE_FIELDS={
     "terrainWaterWaveSpeed","quality","mode"
 }
 local FIELD_RANGES={
+    uiWidth={420,1280},uiHeight={360,900},rainIntensity={0,1},rainDensity={0,1},rainSpeed={25,110},rainWind={0,30},rainDirection={-180,180},rainDrySeconds={10,120},lensWetness={0,1},lensSize={.5,2},lensDensity={0,1},lensOpacity={0,1},lensFlow={0,1},lensLifetime={2,20},lensEvaporation={0,1},
     shotRoll={-45,45},segmentSeconds={.5,15},rackSeconds={.25,10},focusA={1,200},focusB={1,200},
     textureDetail={0,1},specularBalance={0,1},enhancedMapGloss={0,1},clarityStrength={0,1},waterGuardStrength={0,1},giResponse={0,1},
     glossBodyWeight={0,1},glossAccessoryWeight={0,1},glossHairWeight={0,1},glossHeadWeight={0,1},
@@ -460,6 +467,8 @@ function PresetUI.validate(data)
                 local bounds=FIELD_RANGES[key]
                 if not bounds or value~=value or math.abs(value)==math.huge
                     or value<bounds[1] or value>bounds[2] then return nil,"Nilai di luar batas: "..key end
+            elseif key=="uiTheme" and not table.find({"Dark","AMOLED","Glass"},value) then return nil,"Invalid UI theme"
+            elseif key=="uiMotion" and not table.find({"Premium","Balanced","Performance"},value) then return nil,"Invalid UI motion"
             elseif key=="displayLook" and not (value=="Off" or value=="Natural OLED" or value=="AMOLED Premium" or value=="Cinema Cool") then return nil,"Display look tidak dikenal"
             elseif key=="menuKey" and not Suite.MenuKeyAllowed(value) then return nil,"Invalid or reserved menu key"
             elseif key=="wetMode" and value~="Original V9" and value~="Original V10" and value~="V9 Enhanced" and value~="Adaptive" then return nil,"Wet mode tidak dikenal"
@@ -485,6 +494,7 @@ end
 local function applySnapshot(data)
     if type(data)~="table" then return false end
     if (data.cinematicV4==true or data.quality==Suite.V4.name) and not Suite.V4.allowed() then return false end
+    local uiPrefs={uiTheme=S.uiTheme,uiMotion=S.uiMotion,uiCompact=S.uiCompact,uiWidth=S.uiWidth,uiHeight=S.uiHeight}
     for _,key in ipairs(SAVE_FIELDS) do S[key]=PresetUI.defaults[key] end
     -- Older saved wet configurations were authored for the thin film engine.
     if data.wetMode==nil then S.wetMode="Adaptive" end
@@ -498,6 +508,8 @@ local function applySnapshot(data)
             end
         elseif type(current)=="boolean" and type(value)=="boolean" then
             S[key]=value
+        elseif key=="uiTheme" and table.find({"Dark","AMOLED","Glass"},value) then S[key]=value
+        elseif key=="uiMotion" and table.find({"Premium","Balanced","Performance"},value) then S[key]=value
         elseif key=="displayLook" and (value=="Off" or value=="Natural OLED" or value=="AMOLED Premium" or value=="Cinema Cool") then
             S[key]=value
         elseif key=="menuKey" and Suite.MenuKeyAllowed(value) then
@@ -519,6 +531,7 @@ local function applySnapshot(data)
             S[key]=value
         end
     end
+    for key,value in pairs(uiPrefs) do S[key]=value end
     Suite.Creator.lock=nil;Suite.Creator.rack=nil
     if S.quality==Suite.V4.name then S.cinematicV4=true end
     if Suite.V4.active() then S.wetMode="Adaptive";S.manualWet=false end
@@ -639,6 +652,10 @@ local function importSaved(container)
         local active=savedSlots[tostring(selectedSlot)]
         if active and applySnapshot(active.data) then selectedName=active.name end
     end
+    if type(container.appearance)=="table" then
+        local clean=PresetUI.validate(container.appearance)
+        if clean then for _,k in ipairs({"uiTheme","uiMotion","uiCompact","uiWidth","uiHeight"}) do if clean[k]~=nil then S[k]=clean[k] end end end
+    end
 end
 local dataRead=false
 if diskSaveAvailable then
@@ -653,7 +670,7 @@ if not dataRead then
 end
 local function saveContainer()
     local out={version=4,slots=savedSlots,selectedSlot=selectedSlot,autoLoad=true,
-        cameraKeys=table.clone(Suite.Creator.keys),scenes=Suite.Creator.pack()}
+        cameraKeys=table.clone(Suite.Creator.keys),scenes=Suite.Creator.pack(),appearance={uiTheme=S.uiTheme,uiMotion=S.uiMotion,uiCompact=S.uiCompact,uiWidth=S.uiWidth,uiHeight=S.uiHeight}}
     _G.XandMeWetVisualSuiteSaved=out
     if diskSaveAvailable then
         local ok,encoded=pcall(function()return HttpService:JSONEncode(out)end)
@@ -773,6 +790,10 @@ local function ensureWetRoot()
     wetRoot.Parent=Workspace
 end
 local Terrain=Workspace.Terrain
+Suite.Rain={wetness=0,active=false,coverage=0,particles={},splashes={},lastFlash=0}
+function Suite.Rain.strength(base)
+    return if S.rainDynamicWet then base*Suite.Rain.wetness else base
+end
 -- Native SunRays/Bloom are global, not per-material shaders. Sample the
 -- visible environment at low frequency and attenuate only suite-authored additions.
 Suite.Water={coverage=0,last=-math.huge,valid=0,camera=nil}
@@ -2112,6 +2133,8 @@ local function restoreLighting()
     Suite.GI.reset()
     Suite.Optics.reset()
     Suite.Weather.reset()
+    if Suite.Rain then Suite.Rain.reset() end
+    if Suite.LensRain then Suite.LensRain.reset() end
     restoreManaged(Lighting)
     restoreManaged(Terrain)
     if oldAtmosphere then restoreManaged(oldAtmosphere);oldAtmosphere=nil end
@@ -2574,14 +2597,14 @@ function ReflectionEngine.enhancedKind(part)
     end
     return if S.enhancedDecor then "decor" else nil
 end
-function ReflectionEngine.enhancedNative(part,kind)
+function ReflectionEngine.enhancedNative(part,kind,baseOnly)
     local class=ReflectionEngine.materialClass(part)
     local cap=if kind=="vegetation" then (if MaterialEngine.classes[part.Material.Name]=="wood" then .20 else .12)
         elseif kind=="wood" then .30 elseif kind=="metal" then .65
         else ({stone=.24,polished=.45,plastic=.30,wood=.30,metal=.65,corroded=.28,matte=.08,fabric=.10,leather=.16})[class] or 0
     local weight=if kind=="vegetation" then S.foliageGloss elseif kind=="wood" then S.woodGloss elseif kind=="metal" then S.metalGloss else S.decorGloss
     local restraint=if S.preserveTextures and class~="metal" then .70+.30*S.specularBalance else 1
-    return cap*clamp(weight,0,1)*clamp(S.enhancedMapGloss,0,1)*clamp(S.wetStrength,0,1)*restraint
+    return cap*clamp(weight,0,1)*clamp(S.enhancedMapGloss,0,1)*clamp(if baseOnly then S.wetStrength else Suite.Rain.strength(S.wetStrength),0,1)*restraint
 end
 function ReflectionEngine.face(part)
     if S.wetMode=="V9 Enhanced" then
@@ -2660,7 +2683,7 @@ function ReflectionEngine.originalValues(color,mode,transparency,reflectance,str
 end
 function ReflectionEngine.filmValues(source,class)
     if S.wetMode~="Adaptive" then
-        local t,r,c=ReflectionEngine.originalValues(source.Color,if S.wetMode=="V9 Enhanced" then "Original V9" else S.wetMode,S.overlayTransparency,S.overlayReflectance,S.wetStrength)
+        local t,r,c=ReflectionEngine.originalValues(source.Color,if S.wetMode=="V9 Enhanced" then "Original V9" else S.wetMode,S.overlayTransparency,S.overlayReflectance,Suite.Rain.strength(S.wetStrength))
         -- Keep legacy Original V9 exact. Enhanced/V10 prioritize the original surface color.
         if S.preserveTextures and S.wetMode~="Original V9" then
             t=math.max(t,.86+.08*S.textureDetail);c=c:Lerp(source.Color,.45+.45*S.textureDetail)
@@ -2669,7 +2692,7 @@ function ReflectionEngine.filmValues(source,class)
     end
     local cap=if S.manualWet then .40 else ReflectionEngine.caps[class] or 0
     local weight=if S.manualWet then 1 else ReflectionEngine.weights[class] or 0
-    local strength=clamp(S.wetStrength,0,1)
+    local strength=clamp(Suite.Rain.strength(S.wetStrength),0,1)
     local balance=clamp(S.reflectionBalance,0,1)
     local value=select(3,source.Color:ToHSV())
     local daylight=clamp(math.sin((Lighting.ClockTime-6)*math.pi/12),0,1)
@@ -2717,7 +2740,7 @@ local function wetCandidate(part)
             if ok and type(variant)=="string" and variant~="" then return false end
             return ReflectionEngine.face(part)~=nil
         end
-        return ReflectionEngine.enhancedNative(part,kind)>(managedBase(part,"Reflectance") or 0)+.001
+        return ReflectionEngine.enhancedNative(part,kind,true)>(managedBase(part,"Reflectance") or 0)+.001
     end
     if S.wetMode~="Adaptive" then
         if part:GetAttribute("XWM_PreserveMaterial")==true or part.Material==Enum.Material.Glass then return false end
@@ -2783,7 +2806,7 @@ local function applyWetPart(part)
     if native then
         if layer and layer~=part then dropLayer(part);layer=nil end
         if not layer and layerCount>=Performance.budget() then return end
-        local reflectance=ReflectionEngine.enhancedNative(part,kind)
+        local reflectance=math.max(managedBase(part,"Reflectance") or 0,ReflectionEngine.enhancedNative(part,kind))
         if managedSet(part,"Reflectance",reflectance) then
             if not layer then layers[part]=part;layerCount+=1 end
         else dropLayer(part) end
@@ -3038,6 +3061,7 @@ local function applyQuality(name)
     if S.wetMode=="V9 Enhanced" then
         for _,key in ipairs({"applyToFloors","applyToWalls","applyToNamedObjects","wetStrength","overlayReflectance","overlayTransparency","manualWet","varnishEnabled","wetFilmEnabled"}) do keep[key]=true end
     end
+    for _,key in ipairs(SAVE_FIELDS) do if key:match("^rain") or key:match("^lensRain") or key:match("^lensWet") or key:match("^lensSize") or key:match("^lensDensity") or key:match("^lensOpacity") or key:match("^lensFlow") or key:match("^lensLifetime") or key:match("^lensEvaporation") or key:match("^lensMotion") or key:match("^ui") then keep[key]=true end end
     for _,fields in ipairs({Suite.CelestialFields,Suite.GIFields,Suite.OpticsFields,Suite.WeatherFields}) do
         for _,key in ipairs(fields) do keep[key]=true end
     end
@@ -3121,13 +3145,189 @@ end
 local function corner(obj,r)
     make("UICorner",obj,{CornerRadius=UDim.new(0,r)})
 end
+-- Owned weather particles and a separate simulated lens layer. No map-wide scans.
+do
+    local r=Suite.Rain
+    r.rng=Random.new()
+    r.params=RaycastParams.new()
+    r.params.FilterType=Enum.RaycastFilterType.Exclude
+    r.params.IgnoreWater=true
+    function r.budget(tier) return ({5,4,2,1})[math.clamp(tier,0,3)+1] end
+    function r.reset()
+        for _,p in pairs(r.particles) do p:Destroy() end
+        for _,p in ipairs(r.splashes) do p:Destroy() end
+        table.clear(r.particles);table.clear(r.splashes)
+        if r.flash then r.flash:Destroy();r.flash=nil end
+        r.active=false;r.cameraWet=false;r.coverage=0
+        if not Suite.Creator.before then r.wetness=0 end
+    end
+    function r.marker(name,size)
+        return make("Part",wetRoot,{Name=name,Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,CastShadow=false,Transparency=1,Size=size})
+    end
+    function r.source()
+        local p=r.marker("RainCell",Vector3.new(18,.2,18))
+        local e=make("ParticleEmitter",p,{Texture="rbxasset://textures/particles/particle_main.dds",Rate=0,Enabled=false,
+            EmissionDirection=Enum.NormalId.Bottom,Speed=NumberRange.new(55,75),Lifetime=NumberRange.new(.65,1),
+            Size=NumberSequence.new(.12),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.25),NumberSequenceKeypoint.new(.85,.4),NumberSequenceKeypoint.new(1,1)}),
+            Color=ColorSequence.new(Color3.fromRGB(190,211,228)),LightEmission=.12,LightInfluence=.65,SpreadAngle=Vector2.new(2,2)})
+        pcall(function() e.Orientation=Enum.ParticleOrientation.VelocityParallel;e.Squash=NumberSequence.new(-.75) end)
+        return p
+    end
+    function r.open(pos)
+        return not S.rainIndoor or Workspace:Raycast(pos,Vector3.new(0,80,0),r.params)==nil
+    end
+    function r.wetStep(old,amount,dt,drySeconds)
+        local rate=if amount>old then dt/12 else dt/math.max(10,drySeconds)
+        return math.clamp(old+math.clamp(amount-old,-rate,rate),0,1)
+    end
+    function r.step(dt)
+        local cam=Workspace.CurrentCamera
+        if not Suite.Alive or not S.enabled or not cam then
+            if next(r.particles) or #r.splashes>0 or r.flash then r.reset() end
+            return
+        end
+        local tier=Performance.level()
+        local count=r.budget(tier)
+        local cp=cam.CFrame.Position
+        local filter={wetRoot,cam}
+        if LocalPlayer.Character then table.insert(filter,LocalPlayer.Character) end
+        r.params.FilterDescendantsInstances=filter
+        local offsets={Vector3.zero,Vector3.new(18,0,0),Vector3.new(-18,0,0),Vector3.new(0,0,18),Vector3.new(0,0,-18)}
+        local outdoors=0
+        local enabled=S.rainEnabled and S.rainIntensity>0 and S.rainDensity>0
+        local a=math.rad(S.rainDirection)
+        local wind=Vector3.new(math.sin(a)*S.rainWind,0,math.cos(a)*S.rainWind)
+        for i=1,count do
+            local ground=cp+offsets[i]
+            local open=enabled and r.open(ground)
+            if open then
+                outdoors+=1
+                if not r.particles[i] then r.particles[i]=r.source() end
+                local p=r.particles[i];local e=p:FindFirstChildOfClass("ParticleEmitter")
+                p.Position=ground+Vector3.new(0,26,0)-wind*.3
+                e.Rate=math.floor((tier>=2 and 36 or 80)*S.rainIntensity*S.rainDensity)
+                e.Speed=NumberRange.new(S.rainSpeed*.85,S.rainSpeed*1.1)
+                e.Acceleration=wind*2+Vector3.new(0,-15,0)
+                e.Enabled=true
+            elseif r.particles[i] then r.particles[i]:FindFirstChildOfClass("ParticleEmitter").Enabled=false end
+        end
+        for i=count+1,5 do if r.particles[i] then r.particles[i]:FindFirstChildOfClass("ParticleEmitter").Enabled=false end end
+        r.coverage=outdoors/count;r.active=outdoors>0
+        r.cameraWet=enabled and r.open(cp)
+        r.wetness=r.wetStep(r.wetness,if r.active then S.rainIntensity*r.coverage else 0,dt,S.rainDrySeconds)
+        -- Bounded splash pool: one downward sample per tick; water gets a ring.
+        if r.active and tier<2 and (S.rainSplash or S.rainRipple) then
+            local pos=cp+Vector3.new(r.rng:NextNumber(-14,14),4,r.rng:NextNumber(-14,14))
+            r.params.IgnoreWater=false
+            local hit=Workspace:Raycast(pos,Vector3.new(0,-38,0),r.params)
+            r.params.IgnoreWater=true
+            if hit and hit.Normal.Y>.6 and r.open(hit.Position+Vector3.new(0,.2,0)) then
+                local isWater=hit.Material==Enum.Material.Water
+                if (isWater and S.rainRipple) or (not isWater and S.rainSplash) then
+                    r.splashIndex=(r.splashIndex or 0)%3+1
+                    local p=r.splashes[r.splashIndex]
+                    if not p then
+                        p=r.marker("RainSplash",Vector3.new(.1,.1,.1));r.splashes[r.splashIndex]=p
+                        make("ParticleEmitter",p,{Texture="rbxasset://textures/particles/particle_main.dds",Enabled=false,Rate=0,
+                            Lifetime=NumberRange.new(.15,.35),Speed=NumberRange.new(1,3),SpreadAngle=Vector2.new(50,50),Acceleration=Vector3.new(0,-12,0),
+                            Size=NumberSequence.new(.1),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.3),NumberSequenceKeypoint.new(1,1)}),
+                            Color=ColorSequence.new(Color3.fromRGB(200,215,230)),LightInfluence=.65})
+                        local surface=make("SurfaceGui",p,{Name="Ripple",Face=Enum.NormalId.Top,AlwaysOnTop=false,CanvasSize=Vector2.new(100,100),Enabled=false})
+                        local ring=make("Frame",surface,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(.2,.2),BackgroundTransparency=1})
+                        corner(ring,100);make("UIStroke",ring,{Thickness=2,Color=Color3.fromRGB(210,224,237),Transparency=.45})
+                    end
+                    p.Position=hit.Position+Vector3.new(0,.065,0)
+                    p.Size=if isWater then Vector3.new(2,.05,2) else Vector3.new(.1,.1,.1)
+                    local surface=p:FindFirstChild("Ripple")
+                    surface.Enabled=isWater
+                    if isWater then
+                        local ring=surface:FindFirstChildOfClass("Frame")
+                        local stroke=ring:FindFirstChildOfClass("UIStroke")
+                        ring.Size=UDim2.fromScale(.15,.15);stroke.Transparency=.45
+                        TweenService:Create(ring,TweenInfo.new(.45),{Size=UDim2.fromScale(.95,.95)}):Play()
+                        TweenService:Create(stroke,TweenInfo.new(.45),{Transparency=1}):Play()
+                    else p:FindFirstChildOfClass("ParticleEmitter"):Emit(4) end
+                end
+            end
+        end
+        -- Optional restrained simulated flash; no repeated strobe and no lighting overrides.
+        if enabled and r.active and S.rainLightning and tier<2 and not S.exposureLock and os.clock()-r.lastFlash>18 then
+            r.lastFlash=os.clock()+r.rng:NextNumber(4,14)
+            if not r.flash then
+                r.flash=make("ScreenGui",gui.Parent,{Name="XWM_WeatherFlash",IgnoreGuiInset=true,ResetOnSpawn=false,DisplayOrder=-2})
+                make("Frame",r.flash,{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(210,225,255),BorderSizePixel=0,BackgroundTransparency=1})
+            end
+            local f=r.flash:FindFirstChildOfClass("Frame")
+            f.BackgroundTransparency=.93;TweenService:Create(f,TweenInfo.new(.65),{BackgroundTransparency=1}):Play()
+        end
+    end
+end
+do
+    local l={drops={},rng=Random.new(),nextSpawn=0,cleanUntil=0}
+    Suite.LensRain=l
+    function l.cap(tier) return ({24,16,9,4})[math.clamp(tier,0,3)+1] end
+    function l.clean()
+        for _,d in ipairs(l.drops) do d.life=0;d.frame.Visible=false end
+        l.cleanUntil=os.clock()+2
+    end
+    function l.reset()
+        if l.gui then l.gui:Destroy();l.gui=nil end
+        table.clear(l.drops);l.lastLook=nil;l.nextSpawn=0
+    end
+    function l.create()
+        if not l.gui then l.gui=make("ScreenGui",gui.Parent,{Name="XWM_LensRaindrops",IgnoreGuiInset=true,ResetOnSpawn=false,DisplayOrder=-1,ZIndexBehavior=Enum.ZIndexBehavior.Sibling}) end
+        local f=make("Frame",l.gui,{AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=Color3.fromRGB(181,207,225),BackgroundTransparency=.88,Visible=false,BorderSizePixel=0})
+        corner(f,100)
+        local stroke=make("UIStroke",f,{Thickness=1,Color=Color3.fromRGB(220,232,245),Transparency=.6})
+        make("UIGradient",f,{Rotation=100,Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.12),NumberSequenceKeypoint.new(.55,.75),NumberSequenceKeypoint.new(1,.25)})})
+        local spec=make("Frame",f,{Position=UDim2.fromScale(.15,.12),Size=UDim2.fromScale(.42,.13),BackgroundColor3=Color3.new(1,1,1),BackgroundTransparency=.55,BorderSizePixel=0})
+        corner(spec,100)
+        return {frame=f,stroke=stroke,spec=spec,life=0}
+    end
+    function l.step(dt)
+        local cam=Workspace.CurrentCamera
+        if not Suite.Alive or not S.enabled or not S.lensRainEnabled or not cam then if l.gui then l.reset() end;return end
+        local now=os.clock()
+        local intensity=S.lensWetness*(if S.lensRainSync then (if Suite.Rain.cameraWet then S.rainIntensity else 0) else 1)
+        local cap=l.cap(Performance.opticalLevel())
+        local look=cam.CFrame.LookVector
+        local drift=if l.lastLook and S.lensMotion then clamp((look.X-l.lastLook.X)*.15,-.025,.025) else 0
+        l.lastLook=look
+        local spawn=now>=l.nextSpawn and now>=l.cleanUntil and intensity>0 and S.lensDensity>0
+        for i=1,cap do
+            local d=l.drops[i]
+            if not d and spawn then d=l.create();l.drops[i]=d end
+            if d then
+                if d.life<=0 and spawn then
+                    d.x=l.rng:NextNumber(.03,.97);d.y=l.rng:NextNumber(.02,.8);d.size=l.rng:NextNumber(7,24)
+                    d.total=S.lensLifetime*l.rng:NextNumber(.65,1.2);d.life=d.total;spawn=false
+                    l.nextSpawn=now+.12+(.85*(1-S.lensDensity))/math.max(.1,intensity)
+                end
+                if d.life>0 then
+                    d.life-=dt*(1+S.lensEvaporation*2)
+                    d.x+=drift;d.y+=dt*S.lensFlow*(.012+d.size*.0007)
+                    local fade=math.clamp(d.life/math.max(.01,d.total),0,1)
+                    local p=d.size*S.lensSize*(.55+.45*fade)
+                    local opacity=S.lensOpacity*math.min(1,fade*3)
+                    d.frame.Visible=d.life>0 and d.y<1.06 and d.x>-.05 and d.x<1.05
+                    if not d.frame.Visible then d.life=0 end
+                    d.frame.Position=UDim2.fromScale(d.x,d.y);d.frame.Size=UDim2.fromOffset(p,p*(1+S.lensFlow*.65))
+                    d.frame.BackgroundTransparency=1-.22*opacity;d.stroke.Transparency=1-.60*opacity
+                    d.spec.BackgroundTransparency=1-.65*opacity
+                else d.frame.Visible=false end
+            end
+        end
+        for i=cap+1,#l.drops do l.drops[i].life=0;l.drops[i].frame.Visible=false end
+    end
+end
+
 -- Visual identity adapted from XandMe's own Velion District Hub UI.
-local dark=Color3.fromRGB(7,7,7)
-local muted=Color3.fromRGB(21,21,21)
+local dark=Color3.fromRGB(16,16,16)
+local muted=Color3.fromRGB(26,26,26)
 local blue=Color3.fromRGB(255,255,255) -- monochrome accent
 local fg=Color3.fromRGB(245,245,245)
 local sub=Color3.fromRGB(165,165,165)
-PresetUI.theme={sidebar=Color3.fromRGB(12,12,12),button=Color3.fromRGB(32,32,32),
+PresetUI.theme={sidebar=Color3.fromRGB(20,20,20),button=Color3.fromRGB(34,34,34),
     border=Color3.fromRGB(49,49,49),danger=Color3.fromRGB(82,31,36)}
 local main=make("Frame",gui,{
     Name="XandMeVisualWindow",Size=UDim2.fromOffset(810,570),
@@ -3149,7 +3349,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-232,0,16),Position=UDim2.fromOffset(17,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.0.0",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.1.0",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -3191,7 +3391,7 @@ local nav=make("ScrollingFrame",sidebar,{
 })
 local navLayout=make("UIListLayout",nav,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
 local content=make("Frame",main,{
-    Position=UDim2.new(.24,0,0,63),Size=UDim2.new(.76,0,1,-63),BackgroundTransparency=1
+    Position=UDim2.new(.24,0,0,63),Size=UDim2.new(.76,0,1,-63),BackgroundColor3=dark,BackgroundTransparency=1
 })
 local title=make("TextLabel",content,{
     Position=UDim2.fromOffset(14,7),Size=UDim2.new(1,-28,0,25),
@@ -3250,14 +3450,16 @@ function PresetUI.notify(message)
     local group=PresetUI.toastGroup
     if PresetUI.toastTween then PresetUI.toastTween:Cancel() end
     PresetUI.toastLabel.Text=message
-    group.Visible=true;group.GroupTransparency=1
-    PresetUI.toastTween=TweenService:Create(group,TweenInfo.new(.14),{GroupTransparency=0})
-    PresetUI.toastTween:Play()
+    group.Visible=true
+    local duration=if PresetUI.duration then PresetUI.duration() else .14
+    group.GroupTransparency=if duration==0 then 0 else 1
+    if duration>0 then PresetUI.toastTween=TweenService:Create(group,TweenInfo.new(duration),{GroupTransparency=0});PresetUI.toastTween:Play() end
     task.delay(2.4,function()
         if not Suite.Alive or serial~=PresetUI.toastSerial or not group.Parent then return end
-        PresetUI.toastTween=TweenService:Create(group,TweenInfo.new(.14),{GroupTransparency=1})
+        if duration==0 then group.Visible=false;return end
+        PresetUI.toastTween=TweenService:Create(group,TweenInfo.new(duration),{GroupTransparency=1})
         PresetUI.toastTween:Play()
-        task.delay(.16,function()
+        task.delay(duration+.02,function()
             if Suite.Alive and serial==PresetUI.toastSerial and group.Parent then group.Visible=false end
         end)
     end)
@@ -3265,12 +3467,12 @@ end
 local pages={}
 local navButtons={}
 local names={
-    {"looks","Overview","GENERAL"},{"creator","Content Creator","GENERAL"},{"presets","My Presets","GENERAL"},
+    {"looks","Overview","GENERAL"},{"creator","Content Creator","GENERAL"},{"presets","My Presets","GENERAL"},{"recent","Recently Changed","GENERAL"},
     {"lighting","Lighting","RENDERING"},{"gi","Global Illumination","RENDERING"},
     {"color","Color Correction","RENDERING"},{"display","Display & Tone","RENDERING"},{"textures","Texture & Materials","RENDERING"},{"varnish","Reflection & Wet Surface","RENDERING"},{"water","Water & Light","RENDERING"},
-    {"optics","Camera & Optics","RENDERING"},{"blur","Focus & Blur","RENDERING"},{"fog","Sky & Weather","RENDERING"},{"shafts","Volumetric Lighting","RENDERING"},
+    {"optics","Camera & Optics","RENDERING"},{"blur","Focus & Blur","RENDERING"},{"fog","Sky & Weather","RENDERING"},{"rain","Weather & Rain","RENDERING"},{"lens","Lens Effects","RENDERING"},{"shafts","Volumetric Lighting","RENDERING"},
     {"characters","Characters","RENDERING"},
-    {"director","AI Visual Director","SYSTEM"},{"performance","Performance","SYSTEM"},{"system","Settings","SYSTEM"},{"keybinds","Keybinds","SYSTEM"},{"diagnostics","Diagnostics","SYSTEM"}
+    {"director","AI Visual Director","SYSTEM"},{"performance","Performance","SYSTEM"},{"appearance","Appearance","SYSTEM"},{"system","Settings","SYSTEM"},{"keybinds","Keybinds","SYSTEM"},{"diagnostics","Diagnostics","SYSTEM"}
 }
 PresetUI.groups={};PresetUI.sections={};PresetUI.holderIndex={}
 do
@@ -3287,7 +3489,7 @@ do
         local btn=make("TextButton",nav,{
             Size=UDim2.new(1,0,0,32),BackgroundColor3=PresetUI.theme.sidebar,BackgroundTransparency=0,
             Text=label,LayoutOrder=index*2,Font=Enum.Font.BuilderSansMedium,TextSize=11,
-            TextColor3=sub,AutoButtonColor=true,BorderSizePixel=0,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Center
+            TextColor3=sub,AutoButtonColor=true,BorderSizePixel=0,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left
         })
         corner(btn,6)
         make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
@@ -3307,7 +3509,7 @@ end
 PresetUI.noMatch=make("TextLabel",nav,{LayoutOrder=999,Size=UDim2.new(1,0,0,25),BackgroundTransparency=1,
     Text="No matching settings",TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=11,Visible=false})
 function PresetUI.isBasicTab(name)
-    return name=="looks" or name=="creator" or name=="presets" or name=="optics" or name=="blur" or name=="system" or name=="keybinds"
+    return name=="looks" or name=="creator" or name=="presets" or name=="optics" or name=="blur" or name=="system" or name=="keybinds" or name=="appearance" or name=="recent" or name=="rain" or name=="lens"
 end
 function PresetUI.index(holder,label,row)
     local data=PresetUI.holderIndex[holder]
@@ -3357,6 +3559,7 @@ function PresetUI.filter()
 end
 local function showTab(name)
     if not pages[name] or (not S.advancedUI and not PresetUI.isBasicTab(name)) then name="looks" end
+    local previousTab=S.selectedTab
     S.selectedTab=name
     for key,page in pairs(pages) do
         local selected=key==name
@@ -3372,6 +3575,10 @@ local function showTab(name)
     PresetUI.switch.BackgroundColor3=if S.advancedUI then blue else PresetUI.theme.button
     PresetUI.switch.TextColor3=if S.advancedUI then dark else fg
     PresetUI.filter()
+    if previousTab~=name and PresetUI.animate and main.Visible then
+        pages[name].Position=UDim2.fromOffset(19,53)
+        PresetUI.animate(pages[name],{Position=UDim2.fromOffset(14,53)})
+    end
 end
 track(PresetUI.search:GetPropertyChangedSignal("Text"):Connect(function()
     nav.CanvasPosition=Vector2.zero
@@ -3409,9 +3616,10 @@ end
 local redraw={}
 local activeSlider=nil
 local function syncControls()
+    if PresetUI.applyAppearance then PresetUI.applyAppearance() end
     for _,func in ipairs(redraw)do func()end
     if PresetUI.switch.Text~=(if S.advancedUI then "Advanced" else "Basic") then showTab(S.selectedTab) end
-    if PresetUI.resize and PresetUI.lastScale~=S.uiScale then PresetUI.resize() end
+    if PresetUI.resize and (PresetUI.lastScale~=S.uiScale or PresetUI.lastWidth~=S.uiWidth or PresetUI.lastHeight~=S.uiHeight) then PresetUI.resize() end
     statusLabel.Text=string.format("%s  |  %s · %s",status,if Suite.V4.active() and S.quality=="Custom" then "V4 Custom" else S.quality,S.mode)
     PresetUI.syncCursor()
     PresetUI.notify(status)
@@ -3430,6 +3638,12 @@ local function changed(kind)
         if not S.exposureLock and S.enabled and S.lightingEnabled then applyLighting() end
     elseif kind=="uiInput" then
         PresetUI.syncCursor()
+    elseif kind=="presentation" then
+        if PresetUI.applyAppearance then PresetUI.applyAppearance() end
+        saveContainer()
+    elseif kind=="rain" or kind=="lens" then
+        if not S.lensRainEnabled and Suite.LensRain then Suite.LensRain.reset() end
+        -- Existing bounded wet-film maintenance handles wetness changes.
     elseif kind=="ui" then
         if PresetUI.resize then PresetUI.resize() end
     elseif kind=="materials" then
@@ -3477,6 +3691,82 @@ local function changed(kind)
     end
     syncControls()
 end
+-- UI-only theme/motion state; never touches the scene's lighting or post effects.
+PresetUI.metrics=setmetatable({},{__mode="k"})
+PresetUI.tweens=setmetatable({},{__mode="k"})
+PresetUI.recent={}
+PresetUI.lastTheme="Dark"
+function PresetUI.duration()
+    if not main.Visible or S.uiMotion=="Performance" or Performance.level()>=2 then return 0 end
+    return if S.uiMotion=="Premium" then .19 else .10
+end
+function PresetUI.animate(obj,props,style)
+    local prior=PresetUI.tweens[obj]
+    if prior then prior:Cancel();PresetUI.tweens[obj]=nil end
+    local duration=PresetUI.duration()
+    if duration==0 then for key,value in pairs(props) do obj[key]=value end;return end
+    local tween=TweenService:Create(obj,TweenInfo.new(duration,style or Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props)
+    PresetUI.tweens[obj]=tween;tween:Play()
+end
+function PresetUI.buttonMotion(btn)
+    track(btn.MouseEnter:Connect(function() PresetUI.animate(btn,{BackgroundTransparency=.13}) end))
+    track(btn.MouseLeave:Connect(function() PresetUI.animate(btn,{BackgroundTransparency=0}) end))
+    track(btn.Activated:Connect(function()
+        if S.uiMotion~="Premium" or PresetUI.duration()==0 then return end
+        local ripple=make("Frame",btn,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+            Size=UDim2.fromOffset(4,4),BackgroundColor3=Color3.new(.65,.65,.65),BackgroundTransparency=.65,BorderSizePixel=0,ZIndex=btn.ZIndex+1})
+        corner(ripple,100);btn.ClipsDescendants=true
+        TweenService:Create(ripple,TweenInfo.new(.25),{Size=UDim2.fromOffset(btn.AbsoluteSize.X*1.5,btn.AbsoluteSize.X*1.5),BackgroundTransparency=1}):Play()
+        task.delay(.27,function() if ripple.Parent then ripple:Destroy() end end)
+    end))
+end
+function PresetUI.record(key,label,old,row)
+    if old==S[key] then return end
+    for i=#PresetUI.recent,1,-1 do if PresetUI.recent[i].key==key then table.remove(PresetUI.recent,i) end end
+    table.insert(PresetUI.recent,1,{key=key,label=label,tab=S.selectedTab,value=tostring(S[key]),row=row})
+    if #PresetUI.recent>12 then table.remove(PresetUI.recent) end
+end
+function PresetUI.resetControl(row,key,label,kind,x)
+    local btn=make("TextButton",row,{AnchorPoint=Vector2.new(1,.5),Position=UDim2.new(1,x,.5,0),
+        Size=UDim2.fromOffset(38,22),Text="Reset",TextSize=10,Font=Enum.Font.BuilderSans,TextColor3=sub,BackgroundColor3=PresetUI.theme.button,BorderSizePixel=0,AutoButtonColor=false})
+    corner(btn,5);PresetUI.buttonMotion(btn)
+    track(btn.Activated:Connect(function()
+        local old=S[key];S[key]=PresetUI.defaults[key];PresetUI.record(key,label,old,row)
+        if key=="uiWidth" or key=="uiHeight" then saveContainer() end
+        if key=="enabled" then if S.enabled then S.quality="Custom";fullApply() else S.quality="Off";restoreAll() end
+        else changed(kind) end
+        syncControls()
+    end))
+    return btn
+end
+function PresetUI.applyAppearance()
+    local theme=S.uiTheme
+    if PresetUI.lastTheme~=theme then
+        local old={dark,muted,PresetUI.theme.sidebar,PresetUI.theme.button,PresetUI.theme.border,fg,sub,blue}
+        local rgb=if theme=="AMOLED" then {0,9,4,19,37,247,163,255} elseif theme=="Glass" then {25,36,30,48,67,248,180,255} else {16,26,20,34,49,245,165,255}
+        local colors={}
+        for i,n in ipairs(rgb) do colors[i]=Color3.fromRGB(n,n,n) end
+        for _,obj in ipairs(gui:GetDescendants()) do
+            for _,prop in ipairs({"BackgroundColor3","TextColor3","Color","ScrollBarImageColor3"}) do
+                local ok,val=pcall(function() return obj[prop] end)
+                if ok then for i,c in ipairs(old) do if val==c then pcall(function() obj[prop]=colors[i] end);break end end end
+            end
+        end
+        dark,muted,PresetUI.theme.sidebar,PresetUI.theme.button,PresetUI.theme.border,fg,sub,blue=table.unpack(colors)
+        main.BackgroundTransparency=if theme=="Glass" then .22 else 0
+        topbar.BackgroundTransparency=if theme=="Glass" then .28 else 0
+        sidebar.BackgroundTransparency=if theme=="Glass" then .25 else 0
+        content.BackgroundColor3=dark;content.BackgroundTransparency=if theme=="Glass" then .70 else 1
+        PresetUI.lastTheme=theme
+    end
+    if PresetUI.lastCompact~=S.uiCompact then
+        for row,m in pairs(PresetUI.metrics) do
+            row.Size=UDim2.new(1,0,0,if S.uiCompact then m.compact else m.normal)
+            if m.track then m.track.Position=UDim2.fromOffset(12,if S.uiCompact then 43 else 53) end
+        end
+        PresetUI.lastCompact=S.uiCompact
+    end
+end
 local function rowButton(holder,label,callback,tint)
     local btn=make("TextButton",holder,{
         Size=UDim2.new(1,0,0,34),BackgroundColor3=tint or PresetUI.theme.button,
@@ -3487,12 +3777,7 @@ local function rowButton(holder,label,callback,tint)
     make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     PresetUI.index(holder,label,btn)
     track(btn.Activated:Connect(callback))
-    track(btn.MouseEnter:Connect(function()
-        TweenService:Create(btn,TweenInfo.new(.12),{BackgroundTransparency=.15}):Play()
-    end))
-    track(btn.MouseLeave:Connect(function()
-        TweenService:Create(btn,TweenInfo.new(.12),{BackgroundTransparency=0}):Play()
-    end))
+    PresetUI.buttonMotion(btn)
     return btn
 end
 local function toggle(holder,label,key,kind)
@@ -3501,7 +3786,7 @@ local function toggle(holder,label,key,kind)
     corner(row,8)
     make("UIStroke",row,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     make("TextLabel",row,{
-        Position=UDim2.fromOffset(10,0),Size=UDim2.new(1,-75,1,0),Text=label,
+        Position=UDim2.fromOffset(10,0),Size=UDim2.new(1,-117,1,0),Text=label,
         BackgroundTransparency=1,TextColor3=fg,TextWrapped=true,
         Font=Enum.Font.BuilderSansMedium,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left
     })
@@ -3512,6 +3797,9 @@ local function toggle(holder,label,key,kind)
     })
     corner(btn,6)
     make("UIStroke",btn,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+    PresetUI.metrics[row]={normal=54,compact=40}
+    PresetUI.resetControl(row,key,label,kind,-61)
+    PresetUI.buttonMotion(btn)
     local function draw()
         local on=S[key]
         btn.Text=if on then "ON" else "OFF"
@@ -3520,7 +3808,8 @@ local function toggle(holder,label,key,kind)
     end
     redraw[#redraw+1]=draw
     track(btn.Activated:Connect(function()
-        S[key]=not S[key]
+        local old=S[key];S[key]=not S[key];PresetUI.record(key,label,old,row)
+        if PresetUI.duration()>0 then btn.Size=UDim2.fromOffset(39,27);PresetUI.animate(btn,{Size=UDim2.fromOffset(43,30)},Enum.EasingStyle.Back) end
         if key=="enabled" then
             if S.enabled then S.quality="Custom";fullApply()
             else S.quality="Off";restoreAll() end
@@ -3534,7 +3823,7 @@ local function slider(holder,label,key,minValue,maxValue,kind)
     corner(row,8);make("UIStroke",row,{Color=PresetUI.theme.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     PresetUI.index(holder,label,row)
     make("TextLabel",row,{
-        Position=UDim2.fromOffset(10,6),Size=UDim2.new(1,-100,0,32),Text=label,TextWrapped=true,
+        Position=UDim2.fromOffset(10,6),Size=UDim2.new(1,-142,0,32),Text=label,TextWrapped=true,
         BackgroundTransparency=1,TextColor3=fg,
         Font=Enum.Font.BuilderSansMedium,TextSize=13,
         TextXAlignment=Enum.TextXAlignment.Left
@@ -3567,6 +3856,11 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         Size=UDim2.new(1,22,0,30),Position=UDim2.fromOffset(-11,-12),
         BackgroundTransparency=1,Text="",Selectable=true
     })
+    PresetUI.metrics[row]={normal=76,compact=64,track=trackFrame}
+    local reset=PresetUI.resetControl(row,key,label,kind,-91);reset.Position=UDim2.new(1,-91,0,22)
+    track(hit.MouseEnter:Connect(function() PresetUI.animate(knob,{Size=UDim2.fromOffset(19,19)}) end))
+    track(hit.MouseLeave:Connect(function() PresetUI.animate(knob,{Size=UDim2.fromOffset(15,15)}) end))
+    local dragOld=S[key]
     local function draw()
         local val=S[key]
         local alpha=clamp((val-minValue)/(maxValue-minValue),0,1)
@@ -3584,6 +3878,7 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         draw()
         local now=os.clock()
         -- Heavy edits apply on release; optical/color preview is throttled.
+        if commit then PresetUI.record(key,label,dragOld,row);if key=="uiWidth" or key=="uiHeight" then saveContainer() end end
         if commit or ((kind=="color" or kind=="camera") and now-lastApply>=.12) then
             lastApply=now;changed(kind)
         end
@@ -3591,7 +3886,8 @@ local function slider(holder,label,key,minValue,maxValue,kind)
     track(numeric.FocusLost:Connect(function()
         local value=tonumber(numeric.Text)
         if value and value==value and math.abs(value)<math.huge then
-            S[key]=clamp(value,minValue,maxValue)
+            local old=S[key];S[key]=clamp(value,minValue,maxValue);PresetUI.record(key,label,old,row)
+            if key=="uiWidth" or key=="uiHeight" then saveContainer() end
             changed(kind)
         end
         numeric.Text=string.format("%.3f",S[key])
@@ -3601,8 +3897,9 @@ local function slider(holder,label,key,minValue,maxValue,kind)
         if activeSlider then return end
         local typ=input.UserInputType
         if typ==Enum.UserInputType.Touch or typ==Enum.UserInputType.MouseButton1 then
+            dragOld=S[key]
             activeSlider={input=input,touch=typ==Enum.UserInputType.Touch,
-                callback=setX,page=pages[S.selectedTab],commit=function() changed(kind) end}
+                callback=setX,page=pages[S.selectedTab],commit=function() PresetUI.record(key,label,dragOld,row);changed(kind) end}
             if activeSlider.page then activeSlider.page.ScrollingEnabled=false end
             setX(input.Position.X)
         end
@@ -3639,8 +3936,9 @@ local function optionGrid(holder,values,field,callback,columns)
             btn.BackgroundTransparency=0
         end
         redraw[#redraw+1]=draw
+        PresetUI.buttonMotion(btn)
         track(btn.Activated:Connect(function()
-            callback(label)
+            local old=S[field];callback(label);PresetUI.record(field,label,old,btn)
             syncControls()
         end))
         draw()
@@ -4517,6 +4815,8 @@ function Suite.installDirector()
             Drama=has("drama","horror"),Record=has("record","rekam","obs","stream"),
             Fast=has("prioritas fps","performance","performa","low end"),Subject=has("subjek","subject","wajah","face"),
             Wet=has("basah","wet","hujan","rain") and not has("dry","kering","jangan basah","no wet"),
+            Rain=has("hujan turun","hujan deras","gerimis","active rain","falling rain","heavy rain","light rain") and not has("after rain","setelah hujan","no rain","tanpa hujan"),
+            LensRain=has("lens droplets","rain on lens","wet lens","tetesan lensa","air di lensa","air di kamera") and not has("no lens droplets","tanpa tetesan"),
             Gloss=has("gloss","aksesoris","accessor") and not has("no gloss","jangan glossy"),
             Shaft=has("volumetric","volumetrik","light shaft","cahaya jendela","god ray") and not has("no volumetric","jangan volumetric"),
             OLED=has("amoled","oled") and not has("no oled","jangan amoled"),
@@ -4591,6 +4891,8 @@ function Suite.installDirector()
             if o.Soft then p.shaftSoftness=math.max(s.shaftSoftness,.8) end
             if o.Record or o.Water or v.ExcessBloom then p.shaftIntensity=math.min(s.shaftIntensity,.42) end
         end
+        if o.Rain then p.rainEnabled=true;p.rainIntensity=({.35,.55,.7})[i];p.rainDensity=({.35,.55,.75})[i];p.rainIndoor=true;p.rainSplash=i>1;p.rainRipple=i>1 end
+        if o.LensRain then p.lensRainEnabled=true;p.lensRainSync=o.Rain or s.rainEnabled;p.lensWetness=({.3,.45,.55})[i];p.lensDensity=({.3,.5,.65})[i] end
         if o.OLED and s.colorCorrectionEnabled then
             p.displayLook="AMOLED Premium";p.displayStrength=if v.Crushed then .35 else .65
             p.displayShadowGuard=.85
@@ -5025,7 +5327,7 @@ rowButton(PresetUI.recordPerf,"Cancel benchmark",function() Suite.Benchmark.canc
 function Suite:GetVisualReport()
     local nativeSlots=0
     for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
-    local report={Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.0.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Rain={Enabled=S.rainEnabled,Active=Suite.Rain.active,Coverage=Suite.Rain.coverage,Wetness=Suite.Rain.wetness},LensRain={Enabled=S.lensRainEnabled,Sync=S.lensRainSync,Pool=#Suite.LensRain.drops},Appearance={Theme=S.uiTheme,Motion=S.uiMotion,Compact=S.uiCompact},Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.1.0",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,FrameP99Ms=Suite.Creator.p99,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
@@ -5144,6 +5446,16 @@ function Suite:RunStudioChecks()
         part.Reflectance=.25
         restoreManaged(part)
         assert(near(part.Reflectance,.25))
+    end)
+    check("Weather, lens and presentation settings",function()
+        assert(PresetUI.validate({rainEnabled=true,rainIntensity=.55,rainDirection=-180,lensSize=1.5,uiTheme="AMOLED",uiMotion="Premium",uiWidth=880,uiCompact=true}))
+        assert(PresetUI.validate({rainSpeed=1000})==nil and PresetUI.validate({lensLifetime=0})==nil)
+        assert(PresetUI.validate({uiTheme="Other"})==nil and PresetUI.validate({uiMotion="Other"})==nil)
+        assert(PresetUI.validate({rainDensity=0/0})==nil and PresetUI.validate({uiWidth=math.huge})==nil)
+        assert(Suite.Rain.budget(0)==5 and Suite.Rain.budget(3)==1)
+        assert(Suite.LensRain.cap(0)==24 and Suite.LensRain.cap(3)==4)
+        assert(near(Suite.Rain.wetStep(0,1,6,45),.5))
+        assert(near(Suite.Rain.wetStep(.5,0,45,45),0))
     end)
     check("Reject invalid configuration",function()
         assert(PresetUI.validate({shinyHead="true"})==nil)
@@ -5434,6 +5746,168 @@ rowButton(d,"Restore Original",function()
     restoreAll();syncControls()
 end,PresetUI.theme.danger)
 
+do
+    local function note(holder,txt,height)
+        return make("TextLabel",holder,{Size=UDim2.new(1,0,0,height or 38),BackgroundTransparency=1,Text=txt,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.BuilderSans,TextSize=12,TextColor3=sub})
+    end
+    local panel=section(pages.appearance,"MONOCHROME PRO")
+    optionGrid(panel,{"Dark","AMOLED","Glass"},"uiTheme",function(v) S.uiTheme=v;changed("presentation") end,3)
+    note(panel,"Glass uses translucent panels, not a full-screen blur.")
+    toggle(panel,"Compact Mode","uiCompact","presentation")
+    optionGrid(panel,{"Premium","Balanced","Performance"},"uiMotion",function(v) S.uiMotion=v;changed("presentation") end,3)
+    note(panel,"Premium: ripple, subtle parallax and spring motion. Balanced: subtle transitions. Performance: instant controls.")
+    slider(panel,"Window Width","uiWidth",420,1280,"ui")
+    slider(panel,"Window Height","uiHeight",360,900,"ui")
+    rowButton(panel,"Reset Window Size & Position",function()
+        S.uiWidth=880;S.uiHeight=600;S.uiScale=1
+        if PresetUI.resize then PresetUI.resize() end
+        if PresetUI.centerWindow then PresetUI.centerWindow() end
+        saveContainer();syncControls()
+    end)
+    rowButton(panel,"Save Interface Preferences",function() status=if saveContainer() then "Interface saved locally" else "Interface saved for this session";syncControls() end)
+    local rec=section(pages.recent,"RECENTLY CHANGED")
+    note(rec,"Last 12 manual edits in this session. Select an entry to reopen its category.")
+    for i=1,12 do
+        local btn=rowButton(rec,"",function()
+            local entry=PresetUI.recent[i]
+            if entry then
+                PresetUI.search.Text="";showTab(entry.tab);syncControls()
+                task.defer(function()
+                    local page=pages[entry.tab];local row=entry.row
+                    if Suite.Alive and page and row and row.Parent and row:IsDescendantOf(page) and S.selectedTab==entry.tab then
+                        local y=page.CanvasPosition.Y+(row.AbsolutePosition.Y-page.AbsolutePosition.Y)/math.max(.1,scale.Scale)
+                        page.CanvasPosition=Vector2.new(0,math.max(0,y-12))
+                    end
+                end)
+            end
+        end)
+        PresetUI.holderIndex[rec].rows[btn]=nil
+        redraw[#redraw+1]=function()
+            local entry=PresetUI.recent[i]
+            btn.Visible=entry~=nil
+            if entry then btn.Text=entry.label.."  ·  "..string.sub(entry.value,1,35) end
+        end
+    end
+    local empty=note(rec,"No manual changes yet.",28)
+    redraw[#redraw+1]=function() empty.Visible=#PresetUI.recent==0 end
+    rowButton(rec,"Clear History",function() table.clear(PresetUI.recent);syncControls() end)
+    local weather=section(pages.rain,"LOCAL RAIN SIMULATION")
+    note(weather,"Camera-local precipitation, roof sampling and pooled particles. Does not replace authored weather or simulate fluid physics.",52)
+    toggle(weather,"Enable Rain","rainEnabled","rain")
+    slider(weather,"Intensity","rainIntensity",0,1,"rain")
+    slider(weather,"Density","rainDensity",0,1,"rain")
+    slider(weather,"Fall Speed","rainSpeed",25,110,"rain")
+    slider(weather,"Wind Strength","rainWind",0,30,"rain")
+    slider(weather,"Wind Direction (degrees)","rainDirection",-180,180,"rain")
+    toggle(weather,"Protect Covered Areas","rainIndoor","rain")
+    toggle(weather,"Ground Splash","rainSplash","rain")
+    toggle(weather,"Water Ripple","rainRipple","rain")
+    toggle(weather,"Subtle Lightning Glow (optional)","rainLightning","rain")
+    toggle(weather,"Rain-driven Wetness","rainDynamicWet","rain")
+    slider(weather,"Drying Time (seconds)","rainDrySeconds",10,120,"rain")
+    note(weather,"Dynamic wetness scales the existing wet-film strength, not character gloss. Indoor detection is approximate.",48)
+    local live=note(weather,"Waiting for weather samples",32)
+    Suite.Rain.draw=function() live.Text=string.format("Outdoor cells %.0f%% • wetness %.0f%% • max cells %d",Suite.Rain.coverage*100,Suite.Rain.wetness*100,Suite.Rain.budget(Performance.level())) end
+    redraw[#redraw+1]=Suite.Rain.draw
+    local function weatherPreset(intensity,density,speed,wind)
+        S.rainEnabled=true;S.rainIntensity=intensity;S.rainDensity=density;S.rainSpeed=speed;S.rainWind=wind
+        status="Rain preset applied";syncControls()
+    end
+    rowButton(weather,"Light Rain",function() weatherPreset(.28,.4,45,3) end)
+    rowButton(weather,"Cinematic Rain",function() weatherPreset(.65,.7,65,8) end)
+    rowButton(weather,"Heavy Rain",function() weatherPreset(.9,.9,90,20) end)
+    rowButton(weather,"Stop Rain / Begin Drying",function() S.rainEnabled=false;status="Rain stopped";syncControls() end)
+    local lens=section(pages.lens,"LENS WATER DROPLETS")
+    note(lens,"Screen-space droplets slide and fade like water on a camera lens. Simulated glass appearance; no real scene refraction.",52)
+    toggle(lens,"Lens Droplets","lensRainEnabled","lens")
+    toggle(lens,"Sync With Rain / Roof","lensRainSync","lens")
+    slider(lens,"Lens Wetness","lensWetness",0,1,"lens")
+    slider(lens,"Droplet Size","lensSize",.5,2,"lens")
+    slider(lens,"Droplet Density","lensDensity",0,1,"lens")
+    slider(lens,"Droplet Visibility","lensOpacity",0,1,"lens")
+    slider(lens,"Flow / Streaks","lensFlow",0,1,"lens")
+    slider(lens,"Lifetime (seconds)","lensLifetime",2,20,"lens")
+    slider(lens,"Evaporation","lensEvaporation",0,1,"lens")
+    toggle(lens,"Camera Motion Response","lensMotion","lens")
+    rowButton(lens,"Clean Lens",function() Suite.LensRain.clean();status="Lens cleaned";syncControls() end)
+    rowButton(lens,"Test Lens Droplets (manual)",function() S.lensRainEnabled=true;S.lensRainSync=false;status="Manual lens preview enabled";syncControls() end)
+    local function preview(page,titleText,description,labels,drawFn)
+        local holder=section(page,titleText)
+        note(holder,description,42)
+        local frame=make("Frame",holder,{Size=UDim2.new(1,0,0,70),BackgroundColor3=muted,BorderSizePixel=0})
+        corner(frame,8)
+        local chips={}
+        for i,label in ipairs(labels) do
+            local chip=make("Frame",frame,{Position=UDim2.new((i-1)/#labels,4,0,5),Size=UDim2.new(1/#labels,-8,0,38),BorderSizePixel=0})
+            corner(chip,5)
+            make("TextLabel",frame,{Position=UDim2.new((i-1)/#labels,0,0,46),Size=UDim2.new(1/#labels,0,0,18),BackgroundTransparency=1,Text=label,TextColor3=sub,TextSize=10,Font=Enum.Font.BuilderSans})
+            chips[i]=chip
+        end
+        redraw[#redraw+1]=function() drawFn(chips) end
+        return holder
+    end
+    preview(pages.color,"LIVE COLOR SWATCH","Illustrative neutral patches respond to temperature, tint and saturation; not a sampled game image.",{"Reference","Warm / cool","Graded"},function(c)
+        local k=clamp((S.colorTemperature-6500)/3000,-1,1)
+        local t=S.colorTint*.1
+        c[1].BackgroundColor3=Color3.fromRGB(150,150,150)
+        c[2].BackgroundColor3=Color3.new(clamp(.59-k*.16,0,1),clamp(.59+t,0,1),clamp(.59+k*.16,0,1))
+        c[3].BackgroundColor3=c[2].BackgroundColor3:Lerp(Color3.new(.59,.59,.59),clamp(.4-S.saturation,0,1))
+    end)
+    preview(pages.varnish,"MATERIAL RESPONSE PREVIEW","Illustrative dry, wet and glossy swatches. These are not physical reflection samples.",{"Dry","Wet","Gloss"},function(c)
+        c[1].BackgroundColor3=Color3.fromRGB(100,105,109)
+        c[2].BackgroundColor3=Color3.fromRGB(100,105,109):Lerp(Color3.fromRGB(41,48,55),Suite.Rain.strength(S.wetStrength))
+        c[3].BackgroundColor3=Color3.fromRGB(100,105,109):Lerp(Color3.fromRGB(215,225,233),S.reflectionBalance)
+    end)
+    preview(pages.lighting,"LIGHTING RANGE PREVIEW","Illustrative shadow, midtone and highlight patches respond to the brightness/exposure controls.",{"Shadow","Midtone","Highlight"},function(c)
+        for i,v in ipairs({.15,.45,.82}) do local x=clamp(v*(S.brightness/1.95)*2^S.exposure,0,1);c[i].BackgroundColor3=Color3.new(x,x,x) end
+    end)
+    preview(pages.blur,"FOCUS RANGE PREVIEW","A distance indicator, not a simulated blur image. Bright patches indicate distances inside your manual focus radius.",{"Near 5","Subject 24","Far 80"},function(c)
+        for i,v in ipairs({5,24,80}) do local x=if not S.dofEnabled or math.abs(v-S.dofFocusDistance)<=S.dofInFocusRadius then .75 else .24;c[i].BackgroundColor3=Color3.new(x,x,x) end
+    end)
+    preview(pages.rain,"RAIN INTENSITY PREVIEW","Illustrative density comparison; the real effect remains visible in the scene.",{"Light","Current","Heavy"},function(c)
+        c[1].BackgroundColor3=Color3.fromRGB(44,54,63)
+        c[2].BackgroundColor3=Color3.fromRGB(44,54,63):Lerp(Color3.fromRGB(147,179,204),S.rainIntensity*S.rainDensity)
+        c[3].BackgroundColor3=Color3.fromRGB(147,179,204)
+    end)
+    local lensPreview=section(pages.lens,"LENS PREVIEW")
+    note(lensPreview,"Illustrative droplet size, visibility and streak length.",30)
+    local glass=make("Frame",lensPreview,{Size=UDim2.new(1,0,0,90),BackgroundColor3=Color3.fromRGB(37,51,64),BorderSizePixel=0,ClipsDescendants=true})
+    corner(glass,8)
+    local droplets={}
+    for i,pos in ipairs({{.12,.3},{.32,.7},{.51,.25},{.69,.6},{.87,.35}}) do
+        local drop=make("Frame",glass,{Position=UDim2.fromScale(pos[1],pos[2]),AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=Color3.fromRGB(180,207,229),BorderSizePixel=0})
+        corner(drop,100);local stroke=make("UIStroke",drop,{Color=Color3.fromRGB(221,235,249),Thickness=1})
+        droplets[i]={frame=drop,stroke=stroke}
+    end
+    redraw[#redraw+1]=function()
+        for i,d in ipairs(droplets) do
+            local x=(8+i*2)*S.lensSize
+            d.frame.Visible=i<=math.max(1,math.ceil(S.lensDensity*5))
+            d.frame.Size=UDim2.fromOffset(x,x*(1+S.lensFlow*.65))
+            d.frame.BackgroundTransparency=1-.22*S.lensOpacity
+            d.stroke.Transparency=1-.65*S.lensOpacity
+        end
+    end
+    local angle=section(pages.creator,"CAMERA ANGLE PREVIEW")
+    note(angle,"Overhead framing guide. Shows the current preset angle; not a replacement for the game view.",40)
+    local compass=make("Frame",angle,{Size=UDim2.new(1,0,0,130),BackgroundColor3=muted,BorderSizePixel=0})
+    corner(compass,8)
+    local subject=make("Frame",compass,{Position=UDim2.fromScale(.5,.5),AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(22,30),BackgroundColor3=sub,BorderSizePixel=0})
+    corner(subject,5)
+    local points={}
+    for i=1,8 do
+        local a=(i-1)*math.pi/4
+        local p=make("Frame",compass,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.new(.5,math.sin(a)*78,.5,-math.cos(a)*48),Size=UDim2.fromOffset(9,9),BackgroundColor3=PresetUI.theme.border,BorderSizePixel=0})
+        corner(p,10);points[i]=p
+    end
+    local caption=note(angle,"No angle selected",27)
+    redraw[#redraw+1]=function()
+        local f=Suite.Freecam
+        local idx=f and f.angleIndex or 0
+        for i,p in ipairs(points) do p.BackgroundColor3=if i==idx then fg else PresetUI.theme.border;p.Size=UDim2.fromOffset(if i==idx then 14 else 9,if i==idx then 14 else 9) end
+        caption.Text=if f and idx>0 and f.angles[idx] then f.angles[idx][1] else "No angle selected"
+    end
+end
 local launcher=make("TextButton",gui,{
     Name="Launcher",Size=UDim2.fromOffset(86,34),
     AnchorPoint=Vector2.new(1,.5),Position=UDim2.new(1,-14,.5,0),
@@ -5925,6 +6399,14 @@ do
 end
 local launcherDrag=nil
 local panelDrag=nil
+PresetUI.grip=make("TextButton",main,{AnchorPoint=Vector2.new(1,1),Position=UDim2.fromScale(1,1),Size=UDim2.fromOffset(21,21),Text="◢",TextSize=15,TextColor3=sub,BackgroundTransparency=1,ZIndex=20})
+track(PresetUI.grip.InputBegan:Connect(function(input)
+    local kind=input.UserInputType
+    if kind==Enum.UserInputType.MouseButton1 or kind==Enum.UserInputType.Touch then
+        PresetUI.resizeDrag={input=input,touch=kind==Enum.UserInputType.Touch,start=Vector2.new(input.Position.X,input.Position.Y),width=main.Size.X.Offset,height=main.Size.Y.Offset}
+    end
+end))
+
 local function positionClamped(obj,target)
     local vp=gui.AbsoluteSize
     local size=obj.AbsoluteSize
@@ -5955,9 +6437,19 @@ track(topbar.InputBegan:Connect(function(input)
     if main.Visible and not panelDrag then panelDrag=dragStart(input,main)end
 end))
 track(main:GetPropertyChangedSignal("Visible"):Connect(function()
-    if not main.Visible then panelDrag=nil end
+    if not main.Visible then panelDrag=nil;PresetUI.resizeDrag=nil;brand.Position=UDim2.fromOffset(16,7) end
 end))
 track(UIS.InputChanged:Connect(function(input)
+    local rd=PresetUI.resizeDrag
+    if rd and ((rd.touch and input==rd.input) or (not rd.touch and input.UserInputType==Enum.UserInputType.MouseMovement)) then
+        local delta=(Vector2.new(input.Position.X,input.Position.Y)-rd.start)/math.max(.1,scale.Scale)
+        S.uiWidth=clamp(rd.width+delta.X*2,420,1280);S.uiHeight=clamp(rd.height+delta.Y*2,360,900)
+        if PresetUI.resize then PresetUI.resize() end
+    end
+    if main.Visible and not rd and S.uiMotion=="Premium" and Performance.level()<2 and input.UserInputType==Enum.UserInputType.MouseMovement then
+        local offset=clamp((input.Position.X-main.AbsolutePosition.X)/math.max(1,main.AbsoluteSize.X),0,1)
+        brand.Position=UDim2.fromOffset(16+(offset-.5)*5,7)
+    elseif main.Visible then brand.Position=UDim2.fromOffset(16,7) end
     if activeSlider then
         if (activeSlider.touch and input==activeSlider.input)
             or (not activeSlider.touch and input.UserInputType==Enum.UserInputType.MouseMovement)then
@@ -5984,6 +6476,8 @@ track(UIS.InputChanged:Connect(function(input)
     end
 end))
 track(UIS.InputEnded:Connect(function(input)
+    local rd=PresetUI.resizeDrag
+    if rd and ((rd.touch and input==rd.input) or (not rd.touch and input.UserInputType==Enum.UserInputType.MouseButton1)) then PresetUI.resizeDrag=nil;saveContainer();syncControls() end
     if activeSlider and ((activeSlider.touch and input==activeSlider.input)
         or (not activeSlider.touch and input.UserInputType==Enum.UserInputType.MouseButton1))then
         activeSlider.callback(input.Position.X,true)
@@ -6012,7 +6506,7 @@ track(UIS.WindowFocusReleased:Connect(function()
         if drag.page then drag.page.ScrollingEnabled=true end
         drag.commit()
     end
-    launcherDrag=nil;panelDrag=nil
+    launcherDrag=nil;panelDrag=nil;PresetUI.resizeDrag=nil
 end))
 track(UIS.InputBegan:Connect(function(input,processed)
     if UIS:GetFocusedTextBox() then return end
@@ -6077,9 +6571,9 @@ local function resize()
     local wasCompact=PresetUI.compact
     local compact=vp.X<640
     local factor=if compact then math.min(.86,S.uiScale) else S.uiScale
-    local width=math.max(1,math.min(810,(vp.X*.94)/factor))
-    local height=math.max(1,math.min(570,(vp.Y*.88)/factor))
-    scale.Scale=factor;main.Size=UDim2.fromOffset(width,height);PresetUI.lastScale=S.uiScale
+    local width=math.max(1,math.min(S.uiWidth,(vp.X*.94)/factor))
+    local height=math.max(1,math.min(S.uiHeight,(vp.Y*.88)/factor))
+    scale.Scale=factor;main.Size=UDim2.fromOffset(width,height);PresetUI.lastScale=S.uiScale;PresetUI.lastWidth=S.uiWidth;PresetUI.lastHeight=S.uiHeight
     PresetUI.compact=compact
     if compact then
         sidebar.Position=UDim2.fromOffset(0,63);sidebar.Size=UDim2.new(1,0,0,88)
@@ -6088,7 +6582,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.X;nav.ScrollingDirection=Enum.ScrollingDirection.X
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V5.0.0"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-180,0,30);versionLabel.Size=UDim2.new(1,-180,0,16);versionLabel.Text="VISUAL V5.1.0"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -6099,7 +6593,7 @@ local function resize()
         nav.AutomaticCanvasSize=Enum.AutomaticSize.Y;nav.ScrollingDirection=Enum.ScrollingDirection.Y
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.new(.24,0,0,63);content.Size=UDim2.new(.76,0,1,-63)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.0.0"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-232,0,30);versionLabel.Size=UDim2.new(1,-232,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.1.0"
         closeButton.Size=UDim2.fromOffset(60,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-78,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-118,.5,0)
@@ -6345,6 +6839,32 @@ task.spawn(function()
     end
 end)
 
+-- Weather effects sample only a small camera-local region. Lens uses bounded 15 Hz updates.
+task.spawn(function()
+    local last=os.clock()
+    while Suite.Alive do
+        task.wait(.32+Performance.level()*.15)
+        if not Suite.Alive then break end
+        local now=os.clock();local dt=math.min(1,now-last);last=now
+        if S.rainEnabled or S.rainDynamicWet or next(Suite.Rain.particles) then
+            local ok,err=pcall(Suite.Rain.step,dt)
+            if not ok then Suite.LastVisualError=tostring(err);Suite.Rain.reset();S.rainEnabled=false end
+            if main.Visible and S.selectedTab=="rain" and Suite.Rain.draw then Suite.Rain.draw() end
+        end
+    end
+end)
+task.spawn(function()
+    local last=os.clock()
+    while Suite.Alive do
+        task.wait(if Performance.opticalLevel()>=2 then .12 else .066)
+        if not Suite.Alive then break end
+        local now=os.clock();local dt=math.min(.2,now-last);last=now
+        if S.lensRainEnabled or Suite.LensRain.gui then
+            local ok,err=pcall(Suite.LensRain.step,dt)
+            if not ok then Suite.LastVisualError=tostring(err);Suite.LensRain.reset();S.lensRainEnabled=false end
+        end
+    end
+end)
 -- Independent low-frequency maintenance; stops after Suite:Destroy().
 task.spawn(function()
     while Suite.Alive do
@@ -6391,4 +6911,4 @@ showTab(S.selectedTab)
 syncControls()
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
-print("[XandMe Wet Visual Suite v5.0.0] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v5.1.0] Menu key: "..S.menuKey)
