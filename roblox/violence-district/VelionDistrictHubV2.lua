@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.5.3 - MONOCHROME PRO BRANDING
+    VELION DISTRICT HUB V5.5.4 - MONOCHROME PRO BRANDING
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -536,15 +536,15 @@ create("UIStroke",alert,{
 local Native,Window=(function()
     local ui={Options={}}
     -- UI preferences are independent from the gameplay and shortcut state.
-    local fluidDefaults={style="Classic",edge="Top",along=.71,width=152,height=44,shoulder=16,bottom=14,tint=95,glass=false,expressions=true,tracking=true,sleep=32,personality="Adaptive",hover=true}
+    local fluidDefaults={style="Classic",edge="Top",along=.71,width=152,height=44,shoulder=16,bottom=14,tint=95,glass=false,expressions=true,tracking=true,sleep=32,personality="Adaptive",hover=true,living=true,glow=true,glowIntensity=65,glowColor="Adaptive",glowMotion="Breathing",display="Robot"}
     local function cleanFluid(raw)
         local out=table.clone(fluidDefaults)
         if type(raw)~="table" then return out end
-        for _,key in ipairs({"glass","expressions","tracking","hover"}) do if type(raw[key])=="boolean" then out[key]=raw[key] end end
-        for key,choices in pairs({style={"Classic","Floating"},edge={"Top","Bottom","Left","Right"},personality={"Adaptive","Cute","Playful","Chill","Professional","Robotic"}}) do
+        for _,key in ipairs({"glass","expressions","tracking","hover","living","glow"}) do if type(raw[key])=="boolean" then out[key]=raw[key] end end
+        for key,choices in pairs({style={"Classic","Floating"},edge={"Top","Bottom","Left","Right"},personality={"Adaptive","Cute","Playful","Chill","Professional","Robotic"},glowColor={"Adaptive","Aurora","Neon","Sunset","Emerald","Monochrome","Crimson"},glowMotion={"Static","Breathing","Wave"},display={"Robot","Information","Hybrid"}}) do
             if table.find(choices,raw[key]) then out[key]=raw[key] end
         end
-        for key,bounds in pairs({along={0,1},width={112,210},height={36,58},shoulder={8,22},bottom={8,18},tint={40,100},sleep={10,120}}) do
+        for key,bounds in pairs({along={0,1},width={112,210},height={36,58},shoulder={8,22},bottom={8,18},tint={40,100},sleep={10,120},glowIntensity={0,100}}) do
             local n=raw[key]
             if type(n)=="number" and n==n and math.abs(n)<math.huge then out[key]=math.clamp(n,bounds[1],bounds[2]) end
         end
@@ -698,7 +698,7 @@ local Native,Window=(function()
     Brand.place(header,{Name="BrandMark",Position=UDim2.fromOffset(12,8),Size=UDim2.fromOffset(67,46),ZIndex=2},"clean",1)
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(85,7);brand.Size=UDim2.new(1,-214,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.5.3",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.5.4",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(85,38);subtitle.Size=UDim2.new(1,-214,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -765,6 +765,46 @@ local Native,Window=(function()
         local rows={}
         local depth=44
         for i=1,depth do rows[i]=rect(shape,"ContourRow",35,black) end
+        local colors={
+            Aurora={Color3.fromRGB(0,153,255),Color3.fromRGB(111,47,255)},
+            Neon={Color3.fromRGB(0,223,190),Color3.fromRGB(0,121,255)},
+            Sunset={Color3.fromRGB(255,142,51),Color3.fromRGB(220,64,147)},
+            Emerald={Color3.fromRGB(0,172,126),Color3.fromRGB(111,240,158)},
+            Monochrome={Color3.fromRGB(109,111,122),Color3.fromRGB(230,231,240)},
+            Crimson={Color3.fromRGB(158,21,62),Color3.fromRGB(255,69,80)},
+        }
+        local function attachGlow(targetRows)
+            local strips={}
+            for i=25,depth do
+                local frame=rect(targetRows[i],"LiquidGlow",targetRows[i].ZIndex+1,Color3.new(1,1,1))
+                frame.Size=UDim2.fromScale(1,1);frame.BackgroundTransparency=1
+                strips[i]={frame=frame,gradient=new("UIGradient",frame,{Rotation=0})}
+            end
+            return strips
+        end
+        local function paintGlow(strips,cfg,expression,side,phase)
+            local key=cfg.glowColor
+            if key=="Adaptive" then
+                key=(expression=="error" or expression=="scared") and "Crimson" or
+                    (expression=="happy" or expression=="proud" or expression=="relieved") and "Emerald" or
+                    (expression=="dizzy" or expression=="nervous") and "Sunset" or "Aurora"
+            end
+            local palette=colors[key] or colors.Aurora
+            local vertical=side=="Left" or side=="Right"
+            for i,item in pairs(strips) do
+                local f=item.frame
+                f.Visible=cfg.living and cfg.glow
+                if not f.Visible then continue end
+                if item.key~=key then item.gradient.Color=ColorSequence.new(palette[1],palette[2]);item.key=key end
+                local alpha=((i-24)/(depth-24))^1.6*cfg.glowIntensity/100
+                local pulse=cfg.glowMotion=="Static" and 1 or (.85+.15*math.sin(phase))
+                if cfg.glowMotion=="Wave" then pulse=.82+.18*math.sin(phase+i*.22) end
+                f.BackgroundTransparency=1-math.clamp(alpha*pulse,0,1)
+                item.gradient.Rotation=vertical and 90 or 0
+            end
+        end
+        local glowStrips=attachGlow(rows)
+        local info=new("TextLabel",button,{Name="IslandInformation",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text="",TextColor3=white,TextSize=11,Font=Enum.Font.BuilderSansMedium,ZIndex=37,TextTruncate=Enum.TextTruncate.AtEnd,Visible=false})
         local face=new("Frame",button,{Name="Face",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
             Size=UDim2.fromOffset(36,33),BackgroundTransparency=1,ZIndex=37})
         local eyes={}
@@ -816,6 +856,7 @@ local Native,Window=(function()
         local untilTime=0
         local hovered=false
         local previousDark=nil
+        local information="XandMe"
         local darkSamples=0
         local slowSamples=0
         local nextIdle=lastActive+6
@@ -879,6 +920,7 @@ local Native,Window=(function()
             end
             if moveTween then moveTween:Cancel();moveTween=nil end
             contour(edge)
+            paintGlow(glowStrips,prefs,"idle",edge,0)
             local goal=UDim2.fromOffset(x,y)
             if animate and getMotion()~="Performance" then
                 moveTween=Tween:Create(button,TweenInfo.new(.22,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),{Position=goal,Size=targetSize})
@@ -910,7 +952,7 @@ local Native,Window=(function()
         end)
         subscribe(button.MouseEnter,function()
             hovered=true;resetActivity();controller:React("curious",.7)
-            if prefs.hover and getMotion()~="Performance" and not drag then enlarged=true;place(true) end
+            if prefs.living and prefs.hover and getMotion()~="Performance" and not drag then enlarged=true;place(true) end
         end)
         subscribe(button.MouseLeave,function()
             hovered=false
@@ -971,6 +1013,7 @@ local Native,Window=(function()
             shell.AnchorPoint=Vector2.new(.5,.5);shell.Position=UDim2.new(.5,0,0,27);shell.BackgroundTransparency=1
             local previewRows={}
             for i=1,depth do previewRows[i]=rect(shell,"PreviewRow",panel.ZIndex+1,black) end
+            local previewGlow=attachGlow(previewRows)
             local left=rect(shell,"LeftEye",panel.ZIndex+2,white);round(left,8)
             local right=rect(shell,"RightEye",panel.ZIndex+2,white);round(right,8)
             local mouthView=rect(shell,"Mouth",panel.ZIndex+2,white);round(mouthView,4)
@@ -991,6 +1034,7 @@ local Native,Window=(function()
                     eye.Rotation=i==1 and m[3] or m[5]
                 end
                 mouthView.AnchorPoint=Vector2.new(.5,.5);mouthView.Position=UDim2.new(.5,0,.5,8);mouthView.Size=UDim2.fromOffset(m[7],m[8]);mouthView.Visible=m[7]>0
+                paintGlow(previewGlow,cfg,name,"Top",0)
                 label.Text=name.."  /  "..cfg.style
             end
         end
@@ -1004,10 +1048,11 @@ local Native,Window=(function()
                 local elapsed=now-lastActive
                 local perf=getMotion()=="Performance"
                 local expression="idle"
-                if sampleVisual and not perf and now>=nextSample then
+                if sampleVisual and now>=nextSample then
                     nextSample=now+.5
-                    local ok,dark,slow=pcall(sampleVisual)
+                    local ok,dark,slow,summary=pcall(sampleVisual)
                     if ok then
+                        if type(summary)=="string" then information=summary end
                         darkSamples=dark and math.min(darkSamples+1,4) or math.max(darkSamples-1,0)
                         slowSamples=slow and math.min(slowSamples+1,4) or math.max(slowSamples-1,0)
                         if darkSamples>=3 and previousDark~=true then previousDark=true;controller:React("scared",2)
@@ -1051,14 +1096,23 @@ local Native,Window=(function()
                 mouth.Size=mouth.Size:Lerp(UDim2.fromOffset(m[7],m[8]),.6)
                 mouth.Position=UDim2.fromOffset(18,26)
                 status.Text=m[9]
-                face.Position=UDim2.fromScale(.5,.5)
+                local vertical=edge=="Left" or edge=="Right"
+                local hybrid=prefs.living and prefs.display=="Hybrid" and not vertical
+                face.Visible=prefs.living and prefs.display~="Information"
+                face.Position=hybrid and UDim2.fromScale(.25,.5) or UDim2.fromScale(.5,.5)
+                info.Visible=not prefs.living or prefs.display=="Information" or hybrid
+                info.Position=hybrid and UDim2.fromScale(.48,0) or UDim2.fromScale(0,0)
+                info.Size=hybrid and UDim2.fromScale(.50,1) or UDim2.fromScale(1,1)
+                info.Text=not prefs.living and "XandMe" or information
+                info.Rotation=vertical and 90 or 0
+                paintGlow(glowStrips,prefs,expression,drag and "Floating" or edge,perf and 0 or now*2)
             end
         end)
         return controller
     end
-                local livingNotch=createLivingNotch(screen,connect,function() window:Open() end,function() return prefs.motion end,"Top",function()
+                    local livingNotch=createLivingNotch(screen,connect,function() window:Open() end,function() return prefs.motion end,"Top",function()
         local light=game:GetService("Lighting")
-        return light.Brightness<.6 and light.ExposureCompensation<0,false
+        return light.Brightness<.6 and light.ExposureCompensation<0,false,"XandMe"
     end,function() return prefs.fluid end,function(edge,along)
         prefs.fluid.edge=edge;prefs.fluid.along=along;saveAppearance()
     end)
@@ -1537,7 +1591,13 @@ local Native,Window=(function()
             preview.LayoutOrder=nextRowOrder(fluid.Container)
         
             local controls={
-                {"style","Notch Style",{"Classic","Floating"}},
+                {"living","Living Island (off = plain launcher)",{false,true}},
+        {"style","Notch Style",{"Classic","Floating"}},
+        {"display","Display Mode",{"Robot","Information","Hybrid"}},
+        {"glow","Liquid Glow",{false,true}},
+        {"glowIntensity","Glow Intensity",{0,25,50,65,75,100}},
+        {"glowColor","Glow Color",{"Adaptive","Aurora","Neon","Sunset","Emerald","Monochrome","Crimson"}},
+        {"glowMotion","Glow Animation",{"Static","Breathing","Wave"}},
                 {"edge","Dock Edge",{"Top","Right","Bottom","Left"}},
                 {"width","Notch Width",{112,136,152,180,210}},
                 {"height","Notch Height",{36,44,50,58}},
@@ -4786,4 +4846,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 Brand.finish(Window:BrandMotion(),"Ready")
-print("[XandMe V5.5.3] Monochrome Pro UI; gameplay controllers unchanged; Roblox runtime not tested.")
+print("[XandMe V5.5.4] Monochrome Pro UI; gameplay controllers unchanged; Roblox runtime not tested.")
