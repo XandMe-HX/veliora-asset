@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v5.1.3 | Content Creator Edition
+-- XandMe Wet Visual Suite v5.1.4 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -451,15 +451,15 @@ local function snapshot()
     return data
 end
 local PresetUI={defaults=snapshot(),slotCount=6,format="XWM_CONFIG",version=1}
-PresetUI.fluidDefaults={style="Classic",edge="Top",along=.29,width=152,height=44,shoulder=16,bottom=14,tint=95,glass=false,expressions=true,tracking=true,sleep=32,personality="Adaptive",hover=true}
+PresetUI.fluidDefaults={style="Classic",edge="Top",along=.29,width=152,height=44,shoulder=16,bottom=14,tint=95,glass=false,expressions=true,tracking=true,sleep=32,personality="Adaptive",hover=true,living=true,glow=true,glowIntensity=65,glowColor="Adaptive",glowMotion="Breathing",display="Robot"}
 function PresetUI.cleanFluid(raw)
     local out=table.clone(PresetUI.fluidDefaults)
     if type(raw)~="table" then return out end
-    for _,key in ipairs({"glass","expressions","tracking","hover"}) do if type(raw[key])=="boolean" then out[key]=raw[key] end end
-    for key,choices in pairs({style={"Classic","Floating"},edge={"Top","Bottom","Left","Right"},personality={"Adaptive","Cute","Playful","Chill","Professional","Robotic"}}) do
+    for _,key in ipairs({"glass","expressions","tracking","hover","living","glow"}) do if type(raw[key])=="boolean" then out[key]=raw[key] end end
+    for key,choices in pairs({style={"Classic","Floating"},edge={"Top","Bottom","Left","Right"},personality={"Adaptive","Cute","Playful","Chill","Professional","Robotic"},glowColor={"Adaptive","Aurora","Neon","Sunset","Emerald","Monochrome","Crimson"},glowMotion={"Static","Breathing","Wave"},display={"Robot","Information","Hybrid"}}) do
         if table.find(choices,raw[key]) then out[key]=raw[key] end
     end
-    for key,bounds in pairs({along={0,1},width={112,210},height={36,58},shoulder={8,22},bottom={8,18},tint={40,100},sleep={10,120}}) do
+    for key,bounds in pairs({along={0,1},width={112,210},height={36,58},shoulder={8,22},bottom={8,18},tint={40,100},sleep={10,120},glowIntensity={0,100}}) do
         local n=raw[key]
         if type(n)=="number" and n==n and math.abs(n)<math.huge then out[key]=math.clamp(n,bounds[1],bounds[2]) end
     end
@@ -3546,7 +3546,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-302,0,16),Position=UDim2.fromOffset(85,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.1.3",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.1.4",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -5524,7 +5524,7 @@ rowButton(PresetUI.recordPerf,"Cancel benchmark",function() Suite.Benchmark.canc
 function Suite:GetVisualReport()
     local nativeSlots=0
     for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
-    local report={Rain={Enabled=S.rainEnabled,Active=Suite.Rain.active,Coverage=Suite.Rain.coverage,Wetness=Suite.Rain.wetness},LensRain={Enabled=S.lensRainEnabled,Sync=S.lensRainSync,Pool=#Suite.LensRain.drops},Appearance={Theme=S.uiTheme,Motion=S.uiMotion,Compact=S.uiCompact},Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.1.3",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Rain={Enabled=S.rainEnabled,Active=Suite.Rain.active,Coverage=Suite.Rain.coverage,Wetness=Suite.Rain.wetness},LensRain={Enabled=S.lensRainEnabled,Sync=S.lensRainSync,Pool=#Suite.LensRain.drops},Appearance={Theme=S.uiTheme,Motion=S.uiMotion,Compact=S.uiCompact},Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.1.4",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,FrameP99Ms=Suite.Creator.p99,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
@@ -6144,6 +6144,46 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
     local rows={}
     local depth=44
     for i=1,depth do rows[i]=rect(shape,"ContourRow",35,black) end
+    local colors={
+        Aurora={Color3.fromRGB(0,153,255),Color3.fromRGB(111,47,255)},
+        Neon={Color3.fromRGB(0,223,190),Color3.fromRGB(0,121,255)},
+        Sunset={Color3.fromRGB(255,142,51),Color3.fromRGB(220,64,147)},
+        Emerald={Color3.fromRGB(0,172,126),Color3.fromRGB(111,240,158)},
+        Monochrome={Color3.fromRGB(109,111,122),Color3.fromRGB(230,231,240)},
+        Crimson={Color3.fromRGB(158,21,62),Color3.fromRGB(255,69,80)},
+    }
+    local function attachGlow(targetRows)
+        local strips={}
+        for i=25,depth do
+            local frame=rect(targetRows[i],"LiquidGlow",targetRows[i].ZIndex+1,Color3.new(1,1,1))
+            frame.Size=UDim2.fromScale(1,1);frame.BackgroundTransparency=1
+            strips[i]={frame=frame,gradient=new("UIGradient",frame,{Rotation=0})}
+        end
+        return strips
+    end
+    local function paintGlow(strips,cfg,expression,side,phase)
+        local key=cfg.glowColor
+        if key=="Adaptive" then
+            key=(expression=="error" or expression=="scared") and "Crimson" or
+                (expression=="happy" or expression=="proud" or expression=="relieved") and "Emerald" or
+                (expression=="dizzy" or expression=="nervous") and "Sunset" or "Aurora"
+        end
+        local palette=colors[key] or colors.Aurora
+        local vertical=side=="Left" or side=="Right"
+        for i,item in pairs(strips) do
+            local f=item.frame
+            f.Visible=cfg.living and cfg.glow
+            if not f.Visible then continue end
+            if item.key~=key then item.gradient.Color=ColorSequence.new(palette[1],palette[2]);item.key=key end
+            local alpha=((i-24)/(depth-24))^1.6*cfg.glowIntensity/100
+            local pulse=cfg.glowMotion=="Static" and 1 or (.85+.15*math.sin(phase))
+            if cfg.glowMotion=="Wave" then pulse=.82+.18*math.sin(phase+i*.22) end
+            f.BackgroundTransparency=1-math.clamp(alpha*pulse,0,1)
+            item.gradient.Rotation=vertical and 90 or 0
+        end
+    end
+    local glowStrips=attachGlow(rows)
+    local info=new("TextLabel",button,{Name="IslandInformation",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text="",TextColor3=white,TextSize=11,Font=Enum.Font.BuilderSansMedium,ZIndex=37,TextTruncate=Enum.TextTruncate.AtEnd,Visible=false})
     local face=new("Frame",button,{Name="Face",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
         Size=UDim2.fromOffset(36,33),BackgroundTransparency=1,ZIndex=37})
     local eyes={}
@@ -6195,6 +6235,7 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
     local untilTime=0
     local hovered=false
     local previousDark=nil
+    local information="XandMe"
     local darkSamples=0
     local slowSamples=0
     local nextIdle=lastActive+6
@@ -6258,6 +6299,7 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
         end
         if moveTween then moveTween:Cancel();moveTween=nil end
         contour(edge)
+        paintGlow(glowStrips,prefs,"idle",edge,0)
         local goal=UDim2.fromOffset(x,y)
         if animate and getMotion()~="Performance" then
             moveTween=Tween:Create(button,TweenInfo.new(.22,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),{Position=goal,Size=targetSize})
@@ -6289,7 +6331,7 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
     end)
     subscribe(button.MouseEnter,function()
         hovered=true;resetActivity();controller:React("curious",.7)
-        if prefs.hover and getMotion()~="Performance" and not drag then enlarged=true;place(true) end
+        if prefs.living and prefs.hover and getMotion()~="Performance" and not drag then enlarged=true;place(true) end
     end)
     subscribe(button.MouseLeave,function()
         hovered=false
@@ -6350,6 +6392,7 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
         shell.AnchorPoint=Vector2.new(.5,.5);shell.Position=UDim2.new(.5,0,0,27);shell.BackgroundTransparency=1
         local previewRows={}
         for i=1,depth do previewRows[i]=rect(shell,"PreviewRow",panel.ZIndex+1,black) end
+        local previewGlow=attachGlow(previewRows)
         local left=rect(shell,"LeftEye",panel.ZIndex+2,white);round(left,8)
         local right=rect(shell,"RightEye",panel.ZIndex+2,white);round(right,8)
         local mouthView=rect(shell,"Mouth",panel.ZIndex+2,white);round(mouthView,4)
@@ -6370,6 +6413,7 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
                 eye.Rotation=i==1 and m[3] or m[5]
             end
             mouthView.AnchorPoint=Vector2.new(.5,.5);mouthView.Position=UDim2.new(.5,0,.5,8);mouthView.Size=UDim2.fromOffset(m[7],m[8]);mouthView.Visible=m[7]>0
+            paintGlow(previewGlow,cfg,name,"Top",0)
             label.Text=name.."  /  "..cfg.style
         end
     end
@@ -6383,10 +6427,11 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
             local elapsed=now-lastActive
             local perf=getMotion()=="Performance"
             local expression="idle"
-            if sampleVisual and not perf and now>=nextSample then
+            if sampleVisual and now>=nextSample then
                 nextSample=now+.5
-                local ok,dark,slow=pcall(sampleVisual)
+                local ok,dark,slow,summary=pcall(sampleVisual)
                 if ok then
+                    if type(summary)=="string" then information=summary end
                     darkSamples=dark and math.min(darkSamples+1,4) or math.max(darkSamples-1,0)
                     slowSamples=slow and math.min(slowSamples+1,4) or math.max(slowSamples-1,0)
                     if darkSamples>=3 and previousDark~=true then previousDark=true;controller:React("scared",2)
@@ -6430,7 +6475,16 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
             mouth.Size=mouth.Size:Lerp(UDim2.fromOffset(m[7],m[8]),.6)
             mouth.Position=UDim2.fromOffset(18,26)
             status.Text=m[9]
-            face.Position=UDim2.fromScale(.5,.5)
+            local vertical=edge=="Left" or edge=="Right"
+            local hybrid=prefs.living and prefs.display=="Hybrid" and not vertical
+            face.Visible=prefs.living and prefs.display~="Information"
+            face.Position=hybrid and UDim2.fromScale(.25,.5) or UDim2.fromScale(.5,.5)
+            info.Visible=not prefs.living or prefs.display=="Information" or hybrid
+            info.Position=hybrid and UDim2.fromScale(.48,0) or UDim2.fromScale(0,0)
+            info.Size=hybrid and UDim2.fromScale(.50,1) or UDim2.fromScale(1,1)
+            info.Text=not prefs.living and "XandMe" or information
+            info.Rotation=vertical and 90 or 0
+            paintGlow(glowStrips,prefs,expression,drag and "Floating" or edge,perf and 0 or now*2)
         end
     end)
     return controller
@@ -6439,7 +6493,7 @@ PresetUI.livingNotch=PresetUI.createLivingNotch(gui,function(signal,callback) re
     function() PresetUI.activateLauncher() end,function() return S.uiMotion end,"Top",
     function()
         local dark=Lighting.Brightness<.6 and Lighting.ExposureCompensation<0
-        return dark,Performance.lastFPS>0 and Performance.lastFPS<S.targetFPS*.75
+        return dark,Performance.lastFPS>0 and Performance.lastFPS<S.targetFPS*.75,string.format("%.0f FPS",Performance.lastFPS)
     end,function() return PresetUI.fluid end,function(edge,along)
         PresetUI.fluid.edge=edge;PresetUI.fluid.along=along;saveContainer()
     end)
@@ -6451,7 +6505,13 @@ do
     PresetUI.index(panel,"Living Notch Live Preview",preview)
 
     local controls={
+        {"living","Living Island (off = plain launcher)",{false,true}},
         {"style","Notch Style",{"Classic","Floating"}},
+        {"display","Display Mode",{"Robot","Information","Hybrid"}},
+        {"glow","Liquid Glow",{false,true}},
+        {"glowIntensity","Glow Intensity",{0,25,50,65,75,100}},
+        {"glowColor","Glow Color",{"Adaptive","Aurora","Neon","Sunset","Emerald","Monochrome","Crimson"}},
+        {"glowMotion","Glow Animation",{"Static","Breathing","Wave"}},
         {"edge","Dock Edge",{"Top","Right","Bottom","Left"}},
         {"width","Notch Width",{112,136,152,180,210}},
         {"height","Notch Height",{36,44,50,58}},
@@ -7137,7 +7197,7 @@ local function resize()
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
         PresetUI.brandFooter.Visible=false;PresetUI.brandMark.Size=UDim2.fromOffset(54,43)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-250,0,30);versionLabel.Size=UDim2.new(1,-250,0,16);versionLabel.Text="VISUAL V5.1.3"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-250,0,30);versionLabel.Size=UDim2.new(1,-250,0,16);versionLabel.Text="VISUAL V5.1.4"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -7149,7 +7209,7 @@ local function resize()
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.new(.24,0,0,63);content.Size=UDim2.new(.76,0,1,-63)
         PresetUI.brandFooter.Visible=true;PresetUI.brandMark.Size=UDim2.fromOffset(67,46)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-302,0,30);versionLabel.Size=UDim2.new(1,-302,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.1.3"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-302,0,30);versionLabel.Size=UDim2.new(1,-302,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.1.4"
         closeButton.Size=UDim2.fromOffset(60,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-78,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-118,.5,0)
@@ -7467,4 +7527,4 @@ Suite.Brand.stage("Initializing visual effects",.9,true)
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
 Suite.Brand.finish(S.uiMotion,S.enabled and "Interface ready • visual effects scheduled" or "Interface ready")
-print("[XandMe Wet Visual Suite v5.1.3] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v5.1.4] Menu key: "..S.menuKey)
