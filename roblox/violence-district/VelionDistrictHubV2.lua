@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.4.9 - VAULT ACTIVATION DIAGNOSTICS
+    VELION DISTRICT HUB V5.5.0 - MONOCHROME PRO UI
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -356,16 +356,52 @@ create("UIStroke",alert,{
 -- No external loader, library theme, or global input hooks.
 local Native,Window=(function()
     local ui={Options={}}
-    local animationDuration=.14
-    local activeUITweens={}
+    -- UI preferences are independent from the gameplay and shortcut state.
+    local prefs={theme="Dark",motion="Balanced",compact=false,width=880,height=600}
+    local saved=environment.VelionVDUIPrefs
+    local appearancePath="VelionDistrict/xandme-appearance.json"
+    local appearanceService=game:GetService("HttpService")
+    local appearanceDisk=type(isfolder)=="function" and type(makefolder)=="function" and type(writefile)=="function" and type(readfile)=="function" and type(isfile)=="function"
+    if appearanceDisk then pcall(function()
+        if isfile(appearancePath) then local raw=readfile(appearancePath);if type(raw)=="string" and #raw<=16384 then local decoded=appearanceService:JSONDecode(raw);if type(decoded)=="table" then saved=decoded end end end
+    end) end
+    local function validSize(v,lo,hi)
+        return type(v)=="number" and v==v and math.abs(v)<math.huge and v>=lo and v<=hi
+    end
+    if type(saved)=="table" then
+        if table.find({"Dark","AMOLED","Glass"},saved.theme) then prefs.theme=saved.theme end
+        if table.find({"Premium","Balanced","Performance"},saved.motion) then prefs.motion=saved.motion end
+        if type(saved.compact)=="boolean" then prefs.compact=saved.compact end
+        if validSize(saved.width,420,1280) then prefs.width=saved.width end
+        if validSize(saved.height,360,900) then prefs.height=saved.height end
+    end
+    local saveSerial=0
+    local function saveAppearance()
+        environment.VelionVDUIPrefs=table.clone(prefs)
+        if not appearanceDisk then return end
+        saveSerial+=1;local serial=saveSerial
+        task.delay(.35,function()
+            if not state.alive or serial~=saveSerial then return end
+            local ok,err=pcall(function()
+                if not isfolder("VelionDistrict") then makefolder("VelionDistrict") end
+                writefile(appearancePath,appearanceService:JSONEncode(prefs))
+            end)
+            if not ok then runtimeLog.record("appearance save",err) end
+        end)
+    end
+    local activeUITweens=setmetatable({},{__mode="k"})
+    local fixedColors=setmetatable({},{__mode="k"})
+    local rowMetrics=setmetatable({},{__mode="k"})
+    local recent={}
+    local repainters={}
     local rowOrder={}
     local function nextRowOrder(container)
         rowOrder[container]=(rowOrder[container] or 0)+1
         return rowOrder[container]
     end
     local C={
-        black=Color3.fromRGB(7,7,7),sidebar=Color3.fromRGB(12,12,12),
-        row=Color3.fromRGB(21,21,21),button=Color3.fromRGB(32,32,32),
+        black=Color3.fromRGB(16,16,16),sidebar=Color3.fromRGB(20,20,20),
+        row=Color3.fromRGB(26,26,26),button=Color3.fromRGB(34,34,34),
         border=Color3.fromRGB(49,49,49),text=Color3.fromRGB(245,245,245),
         muted=Color3.fromRGB(165,165,165),white=Color3.fromRGB(255,255,255),
     }
@@ -373,6 +409,41 @@ local Native,Window=(function()
         Name="VelionDistrictHubV2",ResetOnSpawn=false,IgnoreGuiInset=false,
         DisplayOrder=10000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
     })
+    local function motionDuration()
+        local panel=screen:FindFirstChild("XandMeWindow")
+        if prefs.motion=="Performance" or (panel and not panel.Visible) then return 0 end
+        return prefs.motion=="Premium" and .19 or .10
+    end
+    local function animate(obj,goals,style)
+        local channel=goals.BackgroundTransparency~=nil and "hover" or goals.Position~=nil and "position" or goals.Size~=nil and "size" or "color"
+        local bucket=activeUITweens[obj]
+        if not bucket then bucket={};activeUITweens[obj]=bucket end
+        local old=bucket[channel]
+        if old then old:Cancel();bucket[channel]=nil end
+        local duration=motionDuration()
+        if duration==0 then
+            for key,value in pairs(goals) do obj[key]=value end
+            return
+        end
+        local tween=TweenService:Create(obj,TweenInfo.new(duration,style or Enum.EasingStyle.Quad,Enum.EasingDirection.Out),goals)
+        bucket[channel]=tween
+        tween:Play()
+    end
+    local ripples=setmetatable({},{__mode="k"})
+    local function buttonMotion(b)
+        b.AutoButtonColor=false
+        connect(b.MouseEnter,function() animate(b,{BackgroundTransparency=.14}) end)
+        connect(b.MouseLeave,function() animate(b,{BackgroundTransparency=0}) end)
+        connect(b.Activated,function()
+            if prefs.motion~="Premium" or not b.Visible or not b.Parent then return end
+            if ripples[b] then ripples[b]:Destroy() end
+            local ripple=create("Frame",b,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(4,4),
+                BackgroundColor3=Color3.fromRGB(175,175,175),BackgroundTransparency=.7,BorderSizePixel=0,ZIndex=b.ZIndex+1})
+            ripples[b]=ripple;round(ripple,100);b.ClipsDescendants=true
+            TweenService:Create(ripple,TweenInfo.new(.24),{Size=UDim2.fromOffset(b.AbsoluteSize.X*1.5,b.AbsoluteSize.X*1.5),BackgroundTransparency=1}):Play()
+            task.delay(.26,function() if ripples[b]==ripple then ripples[b]=nil end;if ripple.Parent then ripple:Destroy() end end)
+        end)
+    end
     local function stroke(item)
         create("UIStroke",item,{Color=C.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
     end
@@ -391,7 +462,7 @@ local Native,Window=(function()
             BackgroundColor3=C.button,BackgroundTransparency=0,AutoButtonColor=true,
             BorderSizePixel=0,Size=UDim2.fromOffset(width,height)
         })
-        round(b,6);stroke(b)
+        round(b,6);stroke(b);buttonMotion(b)
         return b
     end
     local function list(parent,padding,direction)
@@ -427,11 +498,11 @@ local Native,Window=(function()
         ClipsDescendants=true,Visible=true
     })
     round(root,12);stroke(root)
-    create("UISizeConstraint",root,{MaxSize=Vector2.new(810,570)})
+    local bounds=create("UISizeConstraint",root,{MaxSize=Vector2.new(prefs.width,prefs.height)})
     local header=create("Frame",root,{Size=UDim2.new(1,0,0,62),BackgroundColor3=C.black,BorderSizePixel=0,Active=true})
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(16,7);brand.Size=UDim2.new(1,-144,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.4.9",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.5.0",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(17,38);subtitle.Size=UDim2.new(1,-144,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -453,6 +524,7 @@ local Native,Window=(function()
         BackgroundColor3=C.black,BackgroundTransparency=0,BorderSizePixel=0
     })
     local window={Root=root,Screen=screen,Minimized=false,Tabs={}}
+    function window:MotionDuration() return motionDuration() end
     function window:Open()
         self:ResetPosition()
         self.Minimized=false
@@ -499,6 +571,13 @@ local Native,Window=(function()
     local Methods={}
     local drag=nil
     local windowDrag=nil
+    local resizeDrag=nil
+    local grip=create("TextButton",root,{AnchorPoint=Vector2.new(1,1),Position=UDim2.fromScale(1,1),Size=UDim2.fromOffset(22,22),Text="◢",TextSize=15,TextColor3=C.muted,BackgroundTransparency=1,ZIndex=25})
+    connect(grip.InputBegan,function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            resizeDrag={input=input,start=Vector2.new(input.Position.X,input.Position.Y),size=root.AbsoluteSize}
+        end
+    end)
     local searchRows={}
     local searchBox=nil
     local function moveWindowPosition(point)
@@ -508,7 +587,7 @@ local Native,Window=(function()
         windowDrag=nil;root.Position=UDim2.fromScale(.5,.5)
     end
     connect(screen:GetPropertyChangedSignal("AbsoluteSize"),function() window:ResetPosition() end)
-    connect(root:GetPropertyChangedSignal("Visible"),function() if not root.Visible then windowDrag=nil;drag=nil end end)
+    connect(root:GetPropertyChangedSignal("Visible"),function() if not root.Visible then windowDrag=nil;drag=nil;resizeDrag=nil;brand.Position=UDim2.fromOffset(16,7) end end)
     connect(header.InputBegan,function(input)
         if not state.alive or not root.Visible or windowDrag then return end
         if input.UserInputType~=Enum.UserInputType.MouseButton1 and input.UserInputType~=Enum.UserInputType.Touch then return end
@@ -521,6 +600,18 @@ local Native,Window=(function()
     end)
     connect(UserInputService.InputChanged,function(input)
         if not state.alive then return end
+        if resizeDrag then
+            local held=resizeDrag.input
+            if input==held or (held.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement) then
+                local delta=Vector2.new(input.Position.X,input.Position.Y)-resizeDrag.start
+                prefs.width=math.clamp(resizeDrag.size.X+2*delta.X,420,1280)
+                prefs.height=math.clamp(resizeDrag.size.Y+2*delta.Y,360,900)
+                bounds.MaxSize=Vector2.new(prefs.width,prefs.height)
+            end
+        elseif root.Visible and prefs.motion=="Premium" and input.UserInputType==Enum.UserInputType.MouseMovement then
+            local x=math.clamp((input.Position.X-root.AbsolutePosition.X)/math.max(1,root.AbsoluteSize.X),0,1)
+            brand.Position=UDim2.fromOffset(16+(x-.5)*5,7)
+        end
         if windowDrag then
             local held=windowDrag.input
             if input==held or (held.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement) then
@@ -534,6 +625,7 @@ local Native,Window=(function()
         end
     end)
     connect(UserInputService.InputEnded,function(input)
+        if resizeDrag and (input==resizeDrag.input or input.UserInputType==Enum.UserInputType.MouseButton1) then resizeDrag=nil;saveAppearance();if window.RecordResize then window:RecordResize() end;if window.RefreshAppearance then window:RefreshAppearance() end end
         if drag and (input==drag.input or input.UserInputType==Enum.UserInputType.MouseButton1) then drag=nil end
         if windowDrag and (input==windowDrag.input or input.UserInputType==Enum.UserInputType.MouseButton1) then windowDrag=nil end
     end)
@@ -550,8 +642,11 @@ local Native,Window=(function()
             Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y
         })
         round(frame,8);stroke(frame);pad(frame,10)
-        create("UISizeConstraint",frame,{MinSize=Vector2.new(0,54)})
-        list(frame,8)
+        local minSize=create("UISizeConstraint",frame,{MinSize=Vector2.new(0,prefs.compact and 42 or 54)})
+        local rowList=list(frame,prefs.compact and 5 or 8)
+        local rowPadding=frame:FindFirstChildOfClass("UIPadding")
+        rowMetrics[frame]={constraint=minSize,layout=rowList,padding=rowPadding}
+        if prefs.compact and rowPadding then for _,key in ipairs({"PaddingTop","PaddingBottom","PaddingLeft","PaddingRight"}) do rowPadding[key]=UDim.new(0,7) end end
         local top=create("Frame",frame,{LayoutOrder=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1})
         create("UISizeConstraint",top,{MinSize=Vector2.new(0,34)})
         local left=create("Frame",top,{
@@ -606,14 +701,12 @@ local Native,Window=(function()
         function obj:SetBindText(value) key.Text=value or "Unbound" end
         function obj:SetBindCallback(fn) self._bind=fn end
         bindClick(key,id.." shortcut",function() if obj._bind then obj._bind() end end)
-        local toggleTween=nil
-        local function paint(animate)
+        local function paint(shouldAnimate)
             toggle.Text=obj.Value and "ON" or "OFF"
             local goal={BackgroundColor3=obj.Value and C.white or C.button,TextColor3=obj.Value and C.black or C.muted}
-            if toggleTween then activeUITweens[toggleTween]=nil;toggleTween:Cancel();toggleTween=nil end
-            if animate then
-                toggleTween=TweenService:Create(toggle,TweenInfo.new(animationDuration,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),goal)
-                activeUITweens[toggleTween]=true;toggleTween:Play()
+            if shouldAnimate then
+                animate(toggle,goal)
+                if prefs.motion=="Premium" and motionDuration()>0 then toggle.Size=UDim2.fromOffset(39,27);animate(toggle,{Size=UDim2.fromOffset(43,30)},Enum.EasingStyle.Back) end
             else
                 toggle.BackgroundColor3=goal.BackgroundColor3;toggle.TextColor3=goal.TextColor3
             end
@@ -622,6 +715,7 @@ local Native,Window=(function()
             self.Value=value==true;paint(true);safe(id,cfg.Callback,self.Value)
         end
         bindClick(toggle,id,function() obj:SetValue(not obj.Value) end)
+        repainters[#repainters+1]=function() paint(false);toggle.Size=UDim2.fromOffset(43,30) end
         paint();ui.Options[id]=obj;self.lastToggle=obj
         return obj
     end
@@ -644,6 +738,10 @@ local Native,Window=(function()
         round(fill,4)
         local knob=create("Frame",rail,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(0,.5),Size=UDim2.fromOffset(15,15),BackgroundColor3=C.white,BorderSizePixel=0})
         round(knob,8)
+        rowMetrics[row.Frame].rail=railFrame
+        if prefs.compact then railFrame.Size=UDim2.new(1,0,0,25) end
+        connect(rail.MouseEnter,function() animate(knob,{Size=UDim2.fromOffset(19,19)}) end)
+        connect(rail.MouseLeave,function() animate(knob,{Size=UDim2.fromOffset(15,15)}) end)
         local obj={Type="Slider",Value=cfg.Default}
         local min,max,precision=cfg.Min,cfg.Max,math.clamp(cfg.Rounding or 0,0,3)
         local function normalize(v)
@@ -698,7 +796,7 @@ local Native,Window=(function()
     function Methods:AddColorpicker(id,cfg)
         local parentRow=self.lastToggle
         local row=parentRow and parentRow.Actions and parentRow or newRow(self.Container,cfg.Title,cfg.Description,54)
-        local swatch=btn(row.Actions,"",22,24);swatch.LayoutOrder=2;swatch.AutoButtonColor=false
+        local swatch=btn(row.Actions,"",22,24);swatch.LayoutOrder=2;swatch.AutoButtonColor=false;fixedColors[swatch]=true
         local panel=create("Frame",row.Frame,{
             LayoutOrder=2,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,
             BackgroundColor3=C.button,BorderSizePixel=0,Visible=false
@@ -733,7 +831,7 @@ local Native,Window=(function()
             feedback.Text=ok==false and "Color callback error. See Diagnostics." or "Selected: "..hexString(v)
         end
         for _,v in ipairs({cfg.Default,Color3.fromRGB(255,80,91),Color3.fromRGB(78,173,252),Color3.fromRGB(112,222,154),Color3.fromRGB(244,203,85),Color3.fromRGB(190,128,255),C.white}) do
-            local color=v;local chip=btn(chips,"",23,25);chip.BackgroundColor3=color
+            local color=v;local chip=btn(chips,"",23,25);chip.BackgroundColor3=color;fixedColors[chip]=true
             bindClick(chip,id,function() obj:SetValue(color) end)
         end
         connect(hex.FocusLost,function() obj:SetValue(hex.Text) end)
@@ -752,7 +850,8 @@ local Native,Window=(function()
         end
         local nav=btn(sidebar,cfg.Title,100,32)
         nav.Size=UDim2.new(1,0,0,32);nav.LayoutOrder=index*10
-        nav.TextSize=11;nav.TextWrapped=true
+        nav.TextSize=11;nav.TextWrapped=true;nav.TextXAlignment=Enum.TextXAlignment.Left
+        create("UIPadding",nav,{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,4)})
         local page=create("ScrollingFrame",content,{
             Name=cfg.Title,Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
             BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,
@@ -776,11 +875,13 @@ local Native,Window=(function()
         return tab
     end
     function window:SelectTab(index)
+        local changed=self.SelectedTab~=index;self.SelectedTab=index
         for i,tab in ipairs(self.Tabs) do
             local active=i==index
             tab.Container.Visible=active
             tab.Nav.BackgroundColor3=active and C.white or C.sidebar
             tab.Nav.TextColor3=active and C.black or C.muted
+            if active and changed and root.Visible and motionDuration()>0 then tab.Container.Position=UDim2.fromOffset(5,0);animate(tab.Container,{Position=UDim2.fromOffset(0,0)}) else tab.Container.Position=UDim2.fromOffset(0,0) end
         end
     end
     local notice=nil
@@ -799,22 +900,131 @@ local Native,Window=(function()
         create("UISizeConstraint",toast,{MaxSize=Vector2.new(340,1000)})
         text(toast,cfg.Title or "XandMe",13,true)
         text(toast,cfg.Content or "",11,false,C.muted)
-        noticeTween=TweenService:Create(toast,TweenInfo.new(animationDuration),{GroupTransparency=0});noticeTween:Play()
+        local duration=motionDuration()
+        if duration>0 then noticeTween=TweenService:Create(toast,TweenInfo.new(duration),{GroupTransparency=0});noticeTween:Play() else toast.GroupTransparency=0 end
         task.delay(cfg.Duration or 3,function()
             if not state.alive or notice~=toast or not toast.Parent then return end
             if noticeTween then noticeTween:Cancel() end
-            noticeTween=TweenService:Create(toast,TweenInfo.new(animationDuration),{GroupTransparency=1});noticeTween:Play()
-            task.delay(animationDuration,function()
+            if duration>0 then noticeTween=TweenService:Create(toast,TweenInfo.new(duration),{GroupTransparency=1});noticeTween:Play() else toast.GroupTransparency=1 end
+            task.delay(duration,function()
                 if notice==toast then notice=nil;noticeTween=nil end
                 if toast.Parent then toast:Destroy() end
             end)
         end)
     end
+    -- Monochrome Pro presentation controls, isolated from all feature state.
+    local activeTheme="Dark"
+    local function record(key,value)
+        for i=#recent,1,-1 do if recent[i].key==key then table.remove(recent,i) end end
+        table.insert(recent,1,{key=key,value=tostring(value)})
+        if #recent>12 then table.remove(recent) end
+    end
+    local function applyTheme()
+        if activeTheme==prefs.theme then return end
+        -- Cancel in-flight cosmetic tweens before remapping the palette.
+        for _,bucket in pairs(activeUITweens) do for _,t in pairs(bucket) do t:Cancel() end end
+        table.clear(activeUITweens)
+        local slots={"black","sidebar","row","button","border","text","muted","white"}
+        local rgb=prefs.theme=="AMOLED" and {0,4,9,19,37,247,163,255}
+            or prefs.theme=="Glass" and {25,30,36,48,67,248,180,255} or {16,20,26,34,49,245,165,255}
+        local previous,new={},{}
+        for i,key in ipairs(slots) do previous[key]=C[key];new[key]=Color3.fromRGB(rgb[i],rgb[i],rgb[i]) end
+        for _,item in ipairs(screen:GetDescendants()) do
+            for _,prop in ipairs({"BackgroundColor3","TextColor3","Color","ScrollBarImageColor3","PlaceholderColor3"}) do
+                if not (prop=="BackgroundColor3" and fixedColors[item]) then
+                    local ok,value=pcall(function() return item[prop] end)
+                    if ok then for _,key in ipairs(slots) do if value==previous[key] then pcall(function() item[prop]=new[key] end);break end end end
+                end
+            end
+        end
+        for _,key in ipairs(slots) do C[key]=new[key] end
+        root.BackgroundTransparency=prefs.theme=="Glass" and .18 or 0
+        header.BackgroundTransparency=prefs.theme=="Glass" and .26 or 0
+        sidebar.BackgroundTransparency=prefs.theme=="Glass" and .24 or 0
+        content.BackgroundTransparency=prefs.theme=="Glass" and .58 or 0
+        activeTheme=prefs.theme
+        for _,paint in ipairs(repainters) do paint() end
+        if window.SelectedTab then window:SelectTab(window.SelectedTab) end
+    end
+    function window:BuildAppearance(tab)
+        local section=tab:AddSection("MONOCHROME PRO")
+        local info=section:AddParagraph({Title="Appearance",Content=""})
+        local sample=create("Frame",section.Container,{Size=UDim2.new(1,0,0,56),BackgroundColor3=C.row,BorderSizePixel=0,LayoutOrder=nextRowOrder(section.Container)})
+        round(sample,8);stroke(sample)
+        local swatches={}
+        for i,key in ipairs({"black","sidebar","row","white"}) do
+            local chip=create("Frame",sample,{Position=UDim2.new((i-1)/4,6,0,6),Size=UDim2.new(.25,-12,1,-12),BorderSizePixel=0,BackgroundColor3=C[key]})
+            round(chip,5);fixedColors[chip]=true;swatches[key]=chip
+        end
+        local history=tab:AddParagraph({Title="Recently Changed",Content="No appearance changes in this session."})
+        local widthControl,heightControl
+        local updating=false
+        local lastCompact=nil
+        function window:RecordResize() record("window",string.format("%d × %d",math.floor(prefs.width+.5),math.floor(prefs.height+.5))) end
+        function window:RefreshAppearance()
+            applyTheme()
+            bounds.MaxSize=Vector2.new(prefs.width,prefs.height)
+            if lastCompact~=prefs.compact then
+            for frame,m in pairs(rowMetrics) do
+                m.constraint.MinSize=Vector2.new(0,prefs.compact and 42 or 54)
+                m.layout.Padding=UDim.new(0,prefs.compact and 5 or 8)
+                if m.padding then for _,key in ipairs({"PaddingTop","PaddingBottom","PaddingLeft","PaddingRight"}) do m.padding[key]=UDim.new(0,prefs.compact and 7 or 10) end end
+                if m.rail then m.rail.Size=UDim2.new(1,0,0,prefs.compact and 25 or 31) end
+            end
+            lastCompact=prefs.compact
+            end
+            for key,chip in pairs(swatches) do chip.BackgroundColor3=C[key] end
+            info:SetDesc(string.format("%s  •  %s  •  %s  •  %d × %d",prefs.theme,prefs.motion,prefs.compact and "Compact" or "Comfortable",math.floor(prefs.width+.5),math.floor(prefs.height+.5)))
+            local lines={}
+            for _,entry in ipairs(recent) do lines[#lines+1]=entry.key.."  ·  "..entry.value end
+            history:SetDesc(#lines>0 and table.concat(lines,"\n") or "No appearance changes in this session.")
+            if not updating then
+                updating=true
+                if widthControl and widthControl.Value~=math.floor(prefs.width+.5) then widthControl:SetValue(prefs.width) end
+                if heightControl and heightControl.Value~=math.floor(prefs.height+.5) then heightControl:SetValue(prefs.height) end
+                updating=false
+            end
+        end
+        local function change(key,value)
+            if prefs[key]~=value then prefs[key]=value;record(key,value);saveAppearance() end
+            window:RefreshAppearance()
+        end
+        for _,name in ipairs({"Dark","AMOLED","Glass"}) do
+            local theme=name
+            section:AddButton({Title=theme,Description=theme=="Glass" and "Translucent panels. Does not blur the game." or "Apply the monochrome theme.",ButtonText="APPLY",Callback=function() change("theme",theme) end})
+        end
+        for _,name in ipairs({"Premium","Balanced","Performance"}) do
+            local mode=name
+            section:AddButton({Title=mode,Description=mode=="Premium" and "Spring, ripple and subtle parallax." or mode=="Balanced" and "Short, subtle transitions." or "Disable decorative motion.",ButtonText="APPLY",Callback=function()
+                change("motion",mode)
+                if mode=="Performance" then
+                    for _,bucket in pairs(activeUITweens) do for _,t in pairs(bucket) do t:Cancel() end end
+                    table.clear(activeUITweens)
+                    for _,paint in ipairs(repainters) do paint() end
+                    for _,entry in ipairs(window.Tabs) do entry.Container.Position=UDim2.fromOffset(0,0);entry.Nav.BackgroundTransparency=0 end
+                end
+                brand.Position=UDim2.fromOffset(16,7)
+            end})
+        end
+        section:AddButton({Title="Compact Mode",Description="Toggle reduced control spacing.",ButtonText="TOGGLE",Callback=function() change("compact",not prefs.compact) end})
+        widthControl=section:AddSlider("AppearanceWidth",{Title="Window Width",Description="Or drag the lower-right corner.",Default=prefs.width,Min=420,Max=1280,Rounding=0,Callback=function(v) if not updating then change("width",v) end end})
+        heightControl=section:AddSlider("AppearanceHeight",{Title="Window Height",Description="Or drag the lower-right corner.",Default=prefs.height,Min=360,Max=900,Rounding=0,Callback=function(v) if not updating then change("height",v) end end})
+        for _,item in ipairs({{"theme","Dark"},{"motion","Balanced"},{"compact",false},{"width",880},{"height",600}}) do
+            local key,value=item[1],item[2]
+            section:AddButton({Title="Reset "..key,Description="Restore this appearance setting only.",ButtonText="RESET",Callback=function() change(key,value) end})
+        end
+        section:AddButton({Title="Reset Window",Description="Restore the default size and center position.",ButtonText="RESET",Callback=function()
+            prefs.width=880;prefs.height=600;record("window","880 × 600");saveAppearance();window:RefreshAppearance();window:ResetPosition()
+        end})
+        section:AddButton({Title="Clear Recently Changed",Description="Clears only the appearance history.",ButtonText="CLEAR",Callback=function() table.clear(recent);window:RefreshAppearance() end})
+        section:AddParagraph({Title="Preference storage",Content=appearanceDisk and "Saved independently to the local appearance file." or "Retained for this client session."})
+        window:RefreshAppearance()
+    end
     function ui:Destroy()
-        drag=nil;windowDrag=nil
+        drag=nil;windowDrag=nil;resizeDrag=nil
         if noticeTween then noticeTween:Cancel();noticeTween=nil end
-        for tween in pairs(activeUITweens) do pcall(function() tween:Cancel() end) end
-        table.clear(activeUITweens);table.clear(rowOrder);table.clear(searchRows);screen:Destroy()
+        for _,bucket in pairs(activeUITweens) do for _,tween in pairs(bucket) do pcall(function() tween:Cancel() end) end end
+        table.clear(activeUITweens);table.clear(rowOrder);table.clear(searchRows);table.clear(repainters);table.clear(rowMetrics);screen:Destroy()
     end
     return ui,window
 end)()
@@ -834,8 +1044,10 @@ local Tabs={
     Crosshair=Window:AddTab({Title="Crosshair",Icon="crosshair"}),
     Keybinds=Window:AddTab({Title="Keybinds",Icon="keyboard",Group="SYSTEM"}),
     Settings=Window:AddTab({Title="Settings",Icon="settings"}),
+    Appearance=Window:AddTab({Title="Appearance",Icon="palette"}),
     Diagnostics=Window:AddTab({Title="Diagnostics",Icon="activity"})
 }
+Window:BuildAppearance(Tabs.Appearance)
 local Options=Native.Options
 local controls={}
 local toggles={}
@@ -3530,9 +3742,9 @@ connect(Window.Root:GetPropertyChangedSignal("Visible"),function()
     local ok,err=pcall(function()
         if not Window.Root.Visible then captureId=nil;refreshKeyRows() end
         if openTween then openTween:Cancel() end
-        if Window.Root.Visible then
+        if Window.Root.Visible and Window:MotionDuration()>0 then
             menuScale.Scale=.96
-            openTween=TweenService:Create(menuScale,TweenInfo.new(.23,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Scale=1})
+            openTween=TweenService:Create(menuScale,TweenInfo.new(Window:MotionDuration(),Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Scale=1})
             openTween:Play()
         else menuScale.Scale=1 end
     end)
@@ -4039,4 +4251,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 playIntro()
-print("[XandMe V5.4.9] Vault prompt discovery and activation diagnostics; Roblox runtime not tested.")
+print("[XandMe V5.5.0] Monochrome Pro UI; gameplay controllers unchanged; Roblox runtime not tested.")
