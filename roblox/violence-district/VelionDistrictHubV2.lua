@@ -1,6 +1,6 @@
 --!strict
 --[[
-    VELION DISTRICT HUB V5.5.4 - MONOCHROME PRO BRANDING
+    VELION DISTRICT HUB V5.5.5 - MONOCHROME PRO BRANDING
     For Roblox Violence District - client-side utility module.
     Native Roblox UI; no external interface library.
     IMPORTANT: Does not spoof server state or grant server-side immunity.
@@ -698,7 +698,7 @@ local Native,Window=(function()
     Brand.place(header,{Name="BrandMark",Position=UDim2.fromOffset(12,8),Size=UDim2.fromOffset(67,46),ZIndex=2},"clean",1)
     local brand=text(header,"XandMe.",26,true)
     brand.Position=UDim2.fromOffset(85,7);brand.Size=UDim2.new(1,-214,0,30);brand.AutomaticSize=Enum.AutomaticSize.None
-    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.5.4",10,false,C.muted)
+    local subtitle=text(header,"VELION DISTRICT  /  NATIVE V5.5.5",10,false,C.muted)
     subtitle.Position=UDim2.fromOffset(85,38);subtitle.Size=UDim2.new(1,-214,0,15);subtitle.AutomaticSize=Enum.AutomaticSize.None
     local minimize=btn(header,"−",34,30)
     minimize.AnchorPoint=Vector2.new(1,.5);minimize.Position=UDim2.new(1,-78,.5,0)
@@ -790,12 +790,29 @@ local Native,Window=(function()
                     (expression=="dizzy" or expression=="nervous") and "Sunset" or "Aurora"
             end
             local palette=colors[key] or colors.Aurora
+            local state=strips[25]
+            if not state then return end
+            local now=os.clock()
+            local seq
+            if state.target~=key or phase==0 then
+                state.fromA,state.fromB=state.a or palette[1],state.b or palette[2]
+                state.target,state.start=key,now
+                state.done=false
+            end
+            if not state.done then
+                local t=phase==0 and 1 or math.clamp((now-state.start)/.42,0,1)
+                local mix=t*t*(3-2*t)
+                state.a,state.b=state.fromA:Lerp(palette[1],mix),state.fromB:Lerp(palette[2],mix)
+                seq=ColorSequence.new(state.a,state.b)
+                state.done=t>=1
+            end
             local vertical=side=="Left" or side=="Right"
             for i,item in pairs(strips) do
                 local f=item.frame
+                if seq then item.gradient.Color=seq end
                 f.Visible=cfg.living and cfg.glow
                 if not f.Visible then continue end
-                if item.key~=key then item.gradient.Color=ColorSequence.new(palette[1],palette[2]);item.key=key end
+                
                 local alpha=((i-24)/(depth-24))^1.6*cfg.glowIntensity/100
                 local pulse=cfg.glowMotion=="Static" and 1 or (.85+.15*math.sin(phase))
                 if cfg.glowMotion=="Wave" then pulse=.82+.18*math.sin(phase+i*.22) end
@@ -851,7 +868,7 @@ local Native,Window=(function()
         local moveTween=nil
         local lastActive=os.clock()
         local lastBlink=lastActive+2.5
-        local blinkUntil=0
+        local blinkUntil,previousPose=0,os.clock()
         local override=nil
         local untilTime=0
         local hovered=false
@@ -1073,20 +1090,23 @@ local Native,Window=(function()
                 end
                 if not prefs.expressions then expression="idle" end
                 if now>=lastBlink then
-                    blinkUntil=now+.12;lastBlink=now+rng:NextNumber(2.3,5.8)
+                    blinkUntil=now+rng:NextNumber(.10,.16);lastBlink=now+rng:NextNumber(2.3,5.8)
                 end
                 local m=modes[expression] or modes.idle
                 local p=UIS:GetMouseLocation()-(button.AbsolutePosition+button.AbsoluteSize/2)
                 local desired=Vector2.new(math.clamp(p.X/65,-3,3),math.clamp(p.Y/65,-2,2))
                 if not prefs.tracking or not hovered or perf or expression=="sleep" then desired=Vector2.zero end
-                look=look:Lerp(desired,.38)
+                local dt=math.clamp(now-previousPose,0,.25)
+                previousPose=now
+                local ease=perf and 1 or 1-math.exp(-10*dt)
+                look=look:Lerp(desired,1-math.exp(-6*dt))
                 local blink=prefs.expressions and not perf and now<blinkUntil
                 for i,eye in ipairs(eyes) do
                     local h=(blink or (expression=="wink" and i==2)) and 2 or m[2]
                     local x=i==1 and 10 or 26
-                    eye.Size=eye.Size:Lerp(UDim2.fromOffset(m[1],h),perf and 1 or .58)
-                    eye.Position=eye.Position:Lerp(UDim2.fromOffset(x+look.X,13+look.Y+(i==1 and m[4] or m[6])),perf and 1 or .55)
-                    eye.Rotation=i==1 and m[3] or m[5]
+                    eye.Size=eye.Size:Lerp(UDim2.fromOffset(m[1],h),blink and .9 or ease)
+                    eye.Position=eye.Position:Lerp(UDim2.fromOffset(x+look.X,13+look.Y+(i==1 and m[4] or m[6])),ease)
+                    eye.Rotation+=((i==1 and m[3] or m[5])-eye.Rotation)*ease
                 end
                 local smiling=expression=="happy" or expression=="friendly" or expression=="proud" or expression=="excited" or expression=="relieved" or expression=="wink"
                 for i,s in ipairs(smiles) do
@@ -4846,4 +4866,4 @@ local function cleanup()
 end
 environment.VelionVDCleanup=cleanup
 Brand.finish(Window:BrandMotion(),"Ready")
-print("[XandMe V5.5.4] Monochrome Pro UI; gameplay controllers unchanged; Roblox runtime not tested.")
+print("[XandMe V5.5.5] Monochrome Pro UI; gameplay controllers unchanged; Roblox runtime not tested.")
