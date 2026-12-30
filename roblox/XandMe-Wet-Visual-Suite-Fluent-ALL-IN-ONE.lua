@@ -1,5 +1,5 @@
 --!nocheck
--- XandMe Wet Visual Suite v5.1.4 | Content Creator Edition
+-- XandMe Wet Visual Suite v5.1.5 | Content Creator Edition
 -- V4 reference is opt-in, for personally owned experiences only.
 -- Self-contained client Luau. Native Roblox effects, not SSR or neural upscaling.
 -- Install as a LocalScript in StarterPlayerScripts in owned games, or run client-side.
@@ -2449,15 +2449,33 @@ function Suite.Shafts.update()
             e.part.CFrame=CFrame.new(start)
             e.finish.Position=finish-start
             local fade=clamp((S.shaftDistance-item.distance)/math.max(8,S.shaftDistance*.2),0,1)
+            fade=fade*fade*(3-2*fade)
             if waterHit then waterStops+=1;fade=fade*(1-.55*S.waterGuardStrength) end
             local layersCount=if Performance.opticalLevel()==0 then 3 elseif Performance.opticalLevel()==1 then 2 else 1
+            e.alpha=e.alpha or {}
+            if e.lastColor~=color then
+                e.lastColor=color
+                local tint=ColorSequence.new(color)
+                for _,beam in ipairs(e.beams) do beam.Color=tint end
+            end
             for j,beam in ipairs(e.beams) do
                 local alpha=shafts.alpha(S.shaftIntensity,S.shaftSoftness,daylight,j)*fade
-                local extent=width*({1,.78,.48})[j]*(.82+.18*S.shaftSoftness)
+                if j<=3-layersCount or alpha<=.001 then
+                    if beam.Enabled then beam.Enabled=false end
+                    continue
+                end
+                local extent=width*(j==1 and 1 or j==2 and .78 or .48)*(.82+.18*S.shaftSoftness)
                 beam.Width0=extent;beam.Width1=extent*.86
-                beam.Color=ColorSequence.new(color)
-                beam.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1-alpha*.12),NumberSequenceKeypoint.new(.10,1-alpha*.68),NumberSequenceKeypoint.new(.24,1-alpha),NumberSequenceKeypoint.new(.6,1-alpha*.72),NumberSequenceKeypoint.new(.84,1-alpha*.32),NumberSequenceKeypoint.new(1,1)})
-                beam.Enabled=j>3-layersCount and alpha>.001
+                if not e.alpha[j] or math.abs(alpha-e.alpha[j])>.0005 then
+                    e.alpha[j]=alpha
+                    beam.Transparency=NumberSequence.new({
+                        NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.045,1-alpha*.26),
+                        NumberSequenceKeypoint.new(.12,1-alpha*.78),NumberSequenceKeypoint.new(.24,1-alpha),
+                        NumberSequenceKeypoint.new(.4,1-alpha*.95),NumberSequenceKeypoint.new(.6,1-alpha*.72),
+                        NumberSequenceKeypoint.new(.84,1-alpha*.25),NumberSequenceKeypoint.new(.94,1-alpha*.05),
+                        NumberSequenceKeypoint.new(1,1)})
+                end
+                if not beam.Enabled then beam.Enabled=true end
             end
             keep[source]=true;active+=1
         end
@@ -2729,7 +2747,14 @@ function ReflectionEngine.filmValues(source,class)
     -- Cap it separately; make the film nearly clear and source-colored.
     local manual=S.manualWet and not Suite.V4.active()
     local opacity=clamp((1-S.overlayTransparency)*strength*weight*restraint,0,if manual then .45 elseif Suite.V4.active() then .065 else .12)
-    if S.preserveTextures and not manual then opacity=opacity*(1-.48*S.textureDetail) end
+    if S.preserveTextures and not manual then
+        opacity=opacity*(1-.48*S.textureDetail)
+        if S.wetMode=="Adaptive" and not Suite.V4.active() then
+            local roughness=class=="stone" and .65 or class=="plastic" and .85 or .12
+            opacity*=1-.35*roughness*S.textureDetail
+            reflectance*=1-.45*roughness*risk*balance
+        end
+    end
     if opacity<.001 and reflectance<.001 then return 1,0,source.Color end
     local transparency=clamp(1-math.max(opacity,.001),if manual then .55 else .88,.999)
     local darkness=clamp(S.overlayDarkness*strength*weight,0,if manual then .35 elseif Suite.V4.active() then .045 else .07)
@@ -2985,7 +3010,10 @@ function Performance.evaluate()
     local frames,total=Performance.frames,Performance.total
     if frames<1 or total<=0 then return end
     local c=Suite.Creator
-    local ordered=table.clone(c.samples)
+    local ordered=Performance.sortBuffer or {}
+    Performance.sortBuffer=ordered
+    table.clear(ordered)
+    table.move(c.samples,1,#c.samples,1,ordered)
     if #ordered>0 then
         table.sort(ordered)
         c.sampleCount=#ordered
@@ -3546,7 +3574,7 @@ local brand=make("TextLabel",topbar,{
 })
 local versionLabel=make("TextLabel",topbar,{
     Size=UDim2.new(1,-302,0,16),Position=UDim2.fromOffset(85,38),
-    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.1.4",
+    BackgroundTransparency=1,Text="VISUAL SUITE  /  NATIVE V5.1.5",
     TextColor3=sub,Font=Enum.Font.BuilderSans,TextSize=10,
     TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
 })
@@ -5524,7 +5552,7 @@ rowButton(PresetUI.recordPerf,"Cancel benchmark",function() Suite.Benchmark.canc
 function Suite:GetVisualReport()
     local nativeSlots=0
     for source,layer in pairs(layers) do if source==layer then nativeSlots+=1 end end
-    local report={Rain={Enabled=S.rainEnabled,Active=Suite.Rain.active,Coverage=Suite.Rain.coverage,Wetness=Suite.Rain.wetness},LensRain={Enabled=S.lensRainEnabled,Sync=S.lensRainSync,Pool=#Suite.LensRain.drops},Appearance={Theme=S.uiTheme,Motion=S.uiMotion,Compact=S.uiCompact},Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.1.4",Studio=RunService:IsStudio(),Enabled=S.enabled,
+    local report={Rain={Enabled=S.rainEnabled,Active=Suite.Rain.active,Coverage=Suite.Rain.coverage,Wetness=Suite.Rain.wetness},LensRain={Enabled=S.lensRainEnabled,Sync=S.lensRainSync,Pool=#Suite.LensRain.drops},Appearance={Theme=S.uiTheme,Motion=S.uiMotion,Compact=S.uiCompact},Water={Guard=S.waterLightGuard,Override=S.waterOverride,Coverage=Suite.Water.coverage,ValidSamples=Suite.Water.valid},Shafts=Suite.ShaftDiagnostics,DisplayLook=S.displayLook,Benchmark=Suite.Benchmark.result,NativeMapGlossCount=nativeSlots,GlassOverlayCount=layerCount-nativeSlots,Version="5.1.5",Studio=RunService:IsStudio(),Enabled=S.enabled,
         Recommendation=Suite.Recommend.report and table.clone(Suite.Recommend.report) or nil,
         FrameP95Ms=Suite.Creator.p95,FrameP99Ms=Suite.Creator.p99,PeakSampleMs=Suite.Creator.worst,SlowFrames=Suite.Creator.spikes,
         PathPoints=#Suite.Creator.points,ExposureLocked=S.exposureLock,VerticalGuide=S.verticalGuide,
@@ -6169,12 +6197,29 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
                 (expression=="dizzy" or expression=="nervous") and "Sunset" or "Aurora"
         end
         local palette=colors[key] or colors.Aurora
+        local state=strips[25]
+        if not state then return end
+        local now=os.clock()
+        local seq
+        if state.target~=key or phase==0 then
+            state.fromA,state.fromB=state.a or palette[1],state.b or palette[2]
+            state.target,state.start=key,now
+            state.done=false
+        end
+        if not state.done then
+            local t=phase==0 and 1 or math.clamp((now-state.start)/.42,0,1)
+            local mix=t*t*(3-2*t)
+            state.a,state.b=state.fromA:Lerp(palette[1],mix),state.fromB:Lerp(palette[2],mix)
+            seq=ColorSequence.new(state.a,state.b)
+            state.done=t>=1
+        end
         local vertical=side=="Left" or side=="Right"
         for i,item in pairs(strips) do
             local f=item.frame
+            if seq then item.gradient.Color=seq end
             f.Visible=cfg.living and cfg.glow
             if not f.Visible then continue end
-            if item.key~=key then item.gradient.Color=ColorSequence.new(palette[1],palette[2]);item.key=key end
+            
             local alpha=((i-24)/(depth-24))^1.6*cfg.glowIntensity/100
             local pulse=cfg.glowMotion=="Static" and 1 or (.85+.15*math.sin(phase))
             if cfg.glowMotion=="Wave" then pulse=.82+.18*math.sin(phase+i*.22) end
@@ -6230,7 +6275,7 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
     local moveTween=nil
     local lastActive=os.clock()
     local lastBlink=lastActive+2.5
-    local blinkUntil=0
+    local blinkUntil,previousPose=0,os.clock()
     local override=nil
     local untilTime=0
     local hovered=false
@@ -6452,20 +6497,23 @@ function PresetUI.createLivingNotch(host, subscribe, onOpen, getMotion, initialE
             end
             if not prefs.expressions then expression="idle" end
             if now>=lastBlink then
-                blinkUntil=now+.12;lastBlink=now+rng:NextNumber(2.3,5.8)
+                blinkUntil=now+rng:NextNumber(.10,.16);lastBlink=now+rng:NextNumber(2.3,5.8)
             end
             local m=modes[expression] or modes.idle
             local p=UIS:GetMouseLocation()-(button.AbsolutePosition+button.AbsoluteSize/2)
             local desired=Vector2.new(math.clamp(p.X/65,-3,3),math.clamp(p.Y/65,-2,2))
             if not prefs.tracking or not hovered or perf or expression=="sleep" then desired=Vector2.zero end
-            look=look:Lerp(desired,.38)
+            local dt=math.clamp(now-previousPose,0,.25)
+            previousPose=now
+            local ease=perf and 1 or 1-math.exp(-10*dt)
+            look=look:Lerp(desired,1-math.exp(-6*dt))
             local blink=prefs.expressions and not perf and now<blinkUntil
             for i,eye in ipairs(eyes) do
                 local h=(blink or (expression=="wink" and i==2)) and 2 or m[2]
                 local x=i==1 and 10 or 26
-                eye.Size=eye.Size:Lerp(UDim2.fromOffset(m[1],h),perf and 1 or .58)
-                eye.Position=eye.Position:Lerp(UDim2.fromOffset(x+look.X,13+look.Y+(i==1 and m[4] or m[6])),perf and 1 or .55)
-                eye.Rotation=i==1 and m[3] or m[5]
+                eye.Size=eye.Size:Lerp(UDim2.fromOffset(m[1],h),blink and .9 or ease)
+                eye.Position=eye.Position:Lerp(UDim2.fromOffset(x+look.X,13+look.Y+(i==1 and m[4] or m[6])),ease)
+                eye.Rotation+=((i==1 and m[3] or m[5])-eye.Rotation)*ease
             end
             local smiling=expression=="happy" or expression=="friendly" or expression=="proud" or expression=="excited" or expression=="relieved" or expression=="wink"
             for i,s in ipairs(smiles) do
@@ -7197,7 +7245,7 @@ local function resize()
         for _,btn in pairs(navButtons) do btn.Size=UDim2.fromOffset(132,32) end
         content.Position=UDim2.fromOffset(0,151);content.Size=UDim2.new(1,0,1,-151)
         PresetUI.brandFooter.Visible=false;PresetUI.brandMark.Size=UDim2.fromOffset(54,43)
-        brand.TextSize=20;brand.Size=UDim2.new(1,-250,0,30);versionLabel.Size=UDim2.new(1,-250,0,16);versionLabel.Text="VISUAL V5.1.4"
+        brand.TextSize=20;brand.Size=UDim2.new(1,-250,0,30);versionLabel.Size=UDim2.new(1,-250,0,16);versionLabel.Text="VISUAL V5.1.5"
         closeButton.Size=UDim2.fromOffset(44,30);closeButton.Position=UDim2.new(1,-8,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(28,30);PresetUI.minimize.Position=UDim2.new(1,-58,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(72,30);PresetUI.switch.Position=UDim2.new(1,-91,.5,0)
@@ -7209,7 +7257,7 @@ local function resize()
         for _,btn in pairs(navButtons) do btn.Size=UDim2.new(1,0,0,32) end
         content.Position=UDim2.new(.24,0,0,63);content.Size=UDim2.new(.76,0,1,-63)
         PresetUI.brandFooter.Visible=true;PresetUI.brandMark.Size=UDim2.fromOffset(67,46)
-        brand.TextSize=26;brand.Size=UDim2.new(1,-302,0,30);versionLabel.Size=UDim2.new(1,-302,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.1.4"
+        brand.TextSize=26;brand.Size=UDim2.new(1,-302,0,30);versionLabel.Size=UDim2.new(1,-302,0,16);versionLabel.Text="VISUAL SUITE  /  NATIVE V5.1.5"
         closeButton.Size=UDim2.fromOffset(60,30);closeButton.Position=UDim2.new(1,-12,.5,0)
         PresetUI.minimize.Size=UDim2.fromOffset(34,30);PresetUI.minimize.Position=UDim2.new(1,-78,.5,0)
         PresetUI.switch.Size=UDim2.fromOffset(86,30);PresetUI.switch.Position=UDim2.new(1,-118,.5,0)
@@ -7527,4 +7575,4 @@ Suite.Brand.stage("Initializing visual effects",.9,true)
 if S.enabled and S.quality~="Off" then fullApply() else S.enabled=false end
 syncControls()
 Suite.Brand.finish(S.uiMotion,S.enabled and "Interface ready • visual effects scheduled" or "Interface ready")
-print("[XandMe Wet Visual Suite v5.1.4] Menu key: "..S.menuKey)
+print("[XandMe Wet Visual Suite v5.1.5] Menu key: "..S.menuKey)
